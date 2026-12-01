@@ -141,6 +141,14 @@ tracked = workdir / "tracked.txt"
 if tracked.exists():
     with tracked.open("a", encoding="utf-8") as stream:
         stream.write(prompt + "\\n")
+    if prompt.startswith("commit:"):
+        subprocess.run(["git", "add", "tracked.txt"], cwd=workdir, check=True)
+        subprocess.run(
+            ["git", "-c", "user.name=Codex", "-c", "user.email=codex@example.invalid",
+             "-c", "commit.gpgSign=false", "commit", "-qm", prompt],
+            cwd=workdir,
+            check=True,
+        )
 report = {
     "status": "completed",
     "summary": "Handled " + prompt,
@@ -793,6 +801,21 @@ class ServerTests(ServerHarness):
         self.assertEqual(listed["total"], 1)
         self.assertEqual(listed["tasks"][0]["task_id"], "direct")
         self.assertEqual(listed["tasks"][0]["status"], "completed")
+
+    def test_direct_workdir_preserves_diff_stat_when_codex_commits(self):
+        workdir = self.make_repo()
+        initial_head = self.git(workdir, "rev-parse", "--short", "HEAD")
+
+        first = self.call("codex_dispatch", task_id="committed", workdir=str(workdir), spec="commit: round one")
+        self.assertFalse(first["worktree"]["enabled"])
+        self.assertIsNone(first["worktree"]["base_commit"])
+        self.assertNotEqual(first["git"]["head"], initial_head)
+        self.assertEqual(first["git"]["status_short"], "")
+        self.assertIn("tracked.txt", first["git"]["diff_stat"])
+
+        second = self.call("codex_resume", task_id="committed", feedback="commit: round two")
+        self.assertEqual(second["git"]["status_short"], "")
+        self.assertIn("tracked.txt", second["git"]["diff_stat"])
 
     def test_model_resolution_user_project_override_and_resume_inheritance(self):
         config = self.codex_home / "config.toml"

@@ -159,6 +159,13 @@ def detect_git_root(workdir: Path) -> Optional[Path]:
     return None
 
 
+def resolve_git_head(workdir: Path) -> Optional[str]:
+    if detect_git_root(workdir) is None:
+        return None
+    rc, commit, _ = run_git(["rev-parse", "--verify", "HEAD"], workdir)
+    return commit if rc == 0 and commit else None
+
+
 def codex_home_dir() -> Path:
     return Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
 
@@ -1062,7 +1069,7 @@ def execute_codex_round(
     notify_activity(meta, progress_token, event_count + 1)
 
     report = parse_report_file(report_path, last_agent_message)
-    base_commit = meta.get("worktree", {}).get("base_commit")
+    base_commit = (meta.get("worktree") or {}).get("base_commit") or meta.get("base_commit")
     git_summary = collect_git_summary(effective_workdir, base_commit=base_commit)
 
     stderr_tail = ""
@@ -1194,6 +1201,7 @@ def handle_codex_dispatch(
         "--json",
     ]
 
+    direct_base_commit = None if use_worktree else resolve_git_head(effective_workdir)
     meta: Dict[str, Any] = {
         "task_id": task_id,
         "created_at": utc_now_iso(),
@@ -1204,6 +1212,7 @@ def handle_codex_dispatch(
         "session_id": None,
         "requested_workdir": str(workdir),
         "effective_workdir": str(effective_workdir),
+        "base_commit": worktree_info["base_commit"] or direct_base_commit,
         "worktree": worktree_info,
         "pid": None,
     }
@@ -1269,8 +1278,11 @@ def resume_codex_round(
         if args.get("task_id"):
             effective_workdir = Path(meta["effective_workdir"]).resolve()
         else:
+            previous_workdir = meta.get("effective_workdir")
             effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
             meta.update(requested_workdir=str(effective_workdir), effective_workdir=str(effective_workdir))
+            if str(effective_workdir) != previous_workdir:
+                meta["base_commit"] = resolve_git_head(effective_workdir)
     else:
         task_dir.mkdir(parents=True, exist_ok=True)
         effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
@@ -1284,6 +1296,7 @@ def resume_codex_round(
             "session_id": str(session_id),
             "requested_workdir": str(effective_workdir),
             "effective_workdir": str(effective_workdir),
+            "base_commit": resolve_git_head(effective_workdir),
             "worktree": {"enabled": False, "repo_root": None, "path": None, "branch": None, "base_commit": None},
         }
 
