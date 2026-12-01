@@ -159,11 +159,27 @@ def detect_git_root(workdir: Path) -> Optional[Path]:
     return None
 
 
-def resolve_git_head(workdir: Path) -> Optional[str]:
+def detect_git_root_for_path(path: Path) -> Optional[Path]:
+    probe = path
+    while not probe.is_dir():
+        parent = probe.parent
+        if parent == probe:
+            return None
+        probe = parent
+    return detect_git_root(probe)
+
+
+def resolve_git_diff_base(workdir: Path) -> Optional[str]:
     if detect_git_root(workdir) is None:
         return None
     rc, commit, _ = run_git(["rev-parse", "--verify", "HEAD"], workdir)
-    return commit if rc == 0 and commit else None
+    if rc == 0 and commit:
+        return commit
+    rc, _, _ = run_git(["symbolic-ref", "--quiet", "HEAD"], workdir)
+    if rc != 0:
+        return None
+    rc, empty_tree, _ = run_git(["hash-object", "-t", "tree", "--stdin"], workdir)
+    return empty_tree if rc == 0 and empty_tree else None
 
 
 def codex_home_dir() -> Path:
@@ -1201,7 +1217,7 @@ def handle_codex_dispatch(
         "--json",
     ]
 
-    direct_base_commit = None if use_worktree else resolve_git_head(effective_workdir)
+    direct_base_commit = None if use_worktree else resolve_git_diff_base(effective_workdir)
     meta: Dict[str, Any] = {
         "task_id": task_id,
         "created_at": utc_now_iso(),
@@ -1265,6 +1281,7 @@ def resume_codex_round(
     loaded = read_json_safe(task_dir / "meta.json")
     if args.get("task_id") and not loaded:
         raise ValueError(f"Unknown task_id: {task_id}")
+    previous_workdir: Optional[Path] = None
     if loaded:
         if not args.get("task_id") and session_id != loaded.get("session_id"):
             raise ValueError(f"Task ID '{task_id}' is already used by another session. Pass the intended task_id.")
@@ -1278,11 +1295,11 @@ def resume_codex_round(
         if args.get("task_id"):
             effective_workdir = Path(meta["effective_workdir"]).resolve()
         else:
-            previous_workdir = meta.get("effective_workdir")
+            previous_workdir_raw = meta.get("effective_workdir")
+            if isinstance(previous_workdir_raw, str) and previous_workdir_raw:
+                previous_workdir = Path(previous_workdir_raw).expanduser().resolve()
             effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
             meta.update(requested_workdir=str(effective_workdir), effective_workdir=str(effective_workdir))
-            if str(effective_workdir) != previous_workdir:
-                meta["base_commit"] = resolve_git_head(effective_workdir)
     else:
         task_dir.mkdir(parents=True, exist_ok=True)
         effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
@@ -1296,7 +1313,7 @@ def resume_codex_round(
             "session_id": str(session_id),
             "requested_workdir": str(effective_workdir),
             "effective_workdir": str(effective_workdir),
-            "base_commit": resolve_git_head(effective_workdir),
+            "base_commit": None,
             "worktree": {"enabled": False, "repo_root": None, "path": None, "branch": None, "base_commit": None},
         }
 
@@ -1304,6 +1321,18 @@ def resume_codex_round(
         raise ValueError(f"No Codex session_id recorded for task '{task_id}'; cannot resume.")
     if not effective_workdir.is_dir():
         raise ValueError(f"Working directory no longer exists: {effective_workdir}")
+
+    if loaded:
+        existing_base = (meta.get("worktree") or {}).get("base_commit") or meta.get("base_commit")
+        if not args.get("task_id"):
+            previous_git_root = detect_git_root_for_path(previous_workdir) if previous_workdir else None
+            current_git_root = detect_git_root(effective_workdir)
+            if current_git_root != previous_git_root or not existing_base:
+                meta["base_commit"] = resolve_git_diff_base(effective_workdir)
+        elif not existing_base:
+            meta["base_commit"] = resolve_git_diff_base(effective_workdir)
+    else:
+        meta["base_commit"] = resolve_git_diff_base(effective_workdir)
 
     feedback_text = args.get("feedback")
     feedback_file_raw = args.get("feedback_file")

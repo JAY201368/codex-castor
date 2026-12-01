@@ -138,7 +138,7 @@ if args[1] == "resume":
 else:
     assert Path(args[args.index("-C") + 1]) == workdir, args
 tracked = workdir / "tracked.txt"
-if tracked.exists():
+if tracked.exists() or prompt.startswith("commit:"):
     with tracked.open("a", encoding="utf-8") as stream:
         stream.write(prompt + "\\n")
     if prompt.startswith("commit:"):
@@ -804,6 +804,7 @@ class ServerTests(ServerHarness):
 
     def test_direct_workdir_preserves_diff_stat_when_codex_commits(self):
         workdir = self.make_repo()
+        initial_full = self.git(workdir, "rev-parse", "HEAD")
         initial_head = self.git(workdir, "rev-parse", "--short", "HEAD")
 
         first = self.call("codex_dispatch", task_id="committed", workdir=str(workdir), spec="commit: round one")
@@ -812,10 +813,89 @@ class ServerTests(ServerHarness):
         self.assertNotEqual(first["git"]["head"], initial_head)
         self.assertEqual(first["git"]["status_short"], "")
         self.assertIn("tracked.txt", first["git"]["diff_stat"])
+        self.assertIn("1 insertion(+)", first["git"]["diff_stat"])
+        self.assertEqual(first["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
 
         second = self.call("codex_resume", task_id="committed", feedback="commit: round two")
         self.assertEqual(second["git"]["status_short"], "")
         self.assertIn("tracked.txt", second["git"]["diff_stat"])
+        self.assertIn("2 insertions(+)", second["git"]["diff_stat"])
+        self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
+
+    def test_direct_workdir_initializes_baseline_when_resuming_legacy_task(self):
+        workdir = self.make_repo()
+        self.call("codex_dispatch", task_id="legacy", workdir=str(workdir), spec="commit: before upgrade")
+        meta_path = self.state / "tasks" / "legacy" / "meta.json"
+        meta = read_json(meta_path)
+        meta.pop("base_commit", None)
+        meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        resumed_base = self.git(workdir, "rev-parse", "HEAD")
+
+        second = self.call("codex_resume", task_id="legacy", feedback="commit: after upgrade one")
+        self.assertEqual(read_json(meta_path).get("base_commit"), resumed_base)
+        self.assertEqual(second["git"]["status_short"], "")
+        self.assertIn("tracked.txt", second["git"]["diff_stat"])
+        self.assertIn("1 insertion(+)", second["git"]["diff_stat"])
+        self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", resumed_base))
+
+        third = self.call("codex_resume", task_id="legacy", feedback="commit: after upgrade two")
+        self.assertEqual(third["git"]["status_short"], "")
+        self.assertIn("2 insertions(+)", third["git"]["diff_stat"])
+        self.assertEqual(third["git"]["diff_stat"], self.git(workdir, "diff", "--stat", resumed_base))
+
+    def test_direct_workdir_includes_first_commit_in_newly_initialized_repo(self):
+        workdir = self.root / "unborn-repo"
+        workdir.mkdir()
+        self.git(workdir, "init", "-q")
+
+        first = self.call("codex_dispatch", task_id="unborn", workdir=str(workdir), spec="commit: initial commit")
+        self.assertTrue(first["git"]["is_git_repo"])
+        self.assertTrue(first["git"]["head"])
+        self.assertEqual(first["git"]["status_short"], "")
+        self.assertIn("tracked.txt", first["git"]["diff_stat"])
+        self.assertIn("1 insertion(+)", first["git"]["diff_stat"])
+
+        second = self.call("codex_resume", task_id="unborn", feedback="commit: second commit")
+        self.assertEqual(second["git"]["status_short"], "")
+        self.assertIn("tracked.txt", second["git"]["diff_stat"])
+        self.assertIn("2 insertions(+)", second["git"]["diff_stat"])
+
+    def test_direct_workdir_preserves_baseline_across_subdirectories_in_same_worktree(self):
+        workdir = self.make_repo()
+        initial_full = self.git(workdir, "rev-parse", "HEAD")
+        subdir = workdir / "nested"
+        subdir.mkdir()
+
+        first = self.call("codex_resume", session_id=SESSION, workdir=str(workdir), feedback="commit: root round")
+        self.assertEqual(first["git"]["status_short"], "")
+        self.assertIn("tracked.txt", first["git"]["diff_stat"])
+        self.assertIn("1 insertion(+)", first["git"]["diff_stat"])
+
+        # Same worktree, subdirectory resume with no new commit keeps previous commit visible.
+        second = self.call("codex_resume", session_id=SESSION, workdir=str(subdir), feedback="inspect only")
+        self.assertEqual(second["git"]["head"], first["git"]["head"])
+        self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
+        self.assertIn("tracked.txt", second["git"]["diff_stat"])
+
+        # Deleting the previous subdirectory and resuming at repo root still preserves the worktree baseline.
+        subdir.rmdir()
+        third = self.call("codex_resume", session_id=SESSION, workdir=str(workdir), feedback="commit: back at root")
+        self.assertEqual(third["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
+        self.assertIn("2 insertions(+)", third["git"]["diff_stat"])
+
+        # Switching to a different Git worktree resets the baseline to the new worktree.
+        other_repo = self.root / "other-repo"
+        other_repo.mkdir()
+        self.git(other_repo, "init", "-q")
+        (other_repo / "tracked.txt").write_text("other\n", encoding="utf-8")
+        self.git(other_repo, "add", "tracked.txt")
+        self.git(other_repo, "-c", "user.name=Test User", "-c", "user.email=test@example.invalid",
+                 "-c", "commit.gpgSign=false", "commit", "-qm", "Initial other commit")
+        other_initial = self.git(other_repo, "rev-parse", "HEAD")
+
+        fourth = self.call("codex_resume", session_id=SESSION, workdir=str(other_repo), feedback="commit: other repo")
+        self.assertEqual(fourth["git"]["diff_stat"], self.git(other_repo, "diff", "--stat", other_initial))
+        self.assertIn("1 insertion(+)", fourth["git"]["diff_stat"])
 
     def test_model_resolution_user_project_override_and_resume_inheritance(self):
         config = self.codex_home / "config.toml"
