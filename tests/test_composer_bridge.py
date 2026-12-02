@@ -1,0 +1,273 @@
+"""Exercise the composer bridge against a local HTTP and WebSocket CDP fixture."""
+
+import base64
+import hashlib
+import json
+import os
+import queue
+import struct
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "mcp"))
+import composer_bridge as bridge
+
+
+def server_frame(opcode, payload, final=True):
+    head = bytes([(0x80 if final else 0) | opcode])
+    if len(payload) < 126:
+        head += bytes([len(payload)])
+    elif len(payload) <= 65535:
+        head += b"\x7e" + struct.pack("!H", len(payload))
+    else:
+        head += b"\x7f" + struct.pack("!Q", len(payload))
+    return head + payload
+
+
+class CdpFixtureHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        if self.path == "/json/list":
+            payload = json.dumps(self.server.targets).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        elif self.path == "/devtools/page/hub":
+            self.websocket()
+        else:
+            self.send_error(404)
+
+    def websocket(self):
+        key = self.headers["Sec-WebSocket-Key"]
+        accept = hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "keep-alive, Upgrade")
+        self.send_header("Sec-WebSocket-Accept", "incorrect" if self.server.bad_accept else base64.b64encode(accept).decode())
+        self.end_headers()
+        self.close_connection = True
+        self.write_lock = threading.Lock()
+        self.server.connections.put(self)
+        try:
+            while True:
+                head = self.rfile.read(2)
+                if not head:
+                    break
+                first, second = head
+                code, opcode = second & 0x7f, first & 0x0f
+                length = struct.unpack("!H", self.rfile.read(2))[0] if code == 126 else code
+                if code == 127:
+                    length = struct.unpack("!Q", self.rfile.read(8))[0]
+                if not second & 0x80:
+                    raise ValueError("Unmasked frame")
+                mask = self.rfile.read(4)
+                data = bytes(byte ^ mask[index % 4] for index, byte in enumerate(self.rfile.read(length)))
+                if opcode != 1:
+                    self.server.control.put((opcode, data))
+                    continue
+                message = json.loads(data)
+                method = message["method"]
+                self.server.requests.put(message)
+                if method == "deferred":
+                    continue
+                results = {
+                    "Page.getFrameTree": {"frameTree": {"frame": {"id": "top"}}},
+                    "Page.createIsolatedWorld": {"executionContextId": 7},
+                    "echo": {"value": message["params"].get("value")},
+                }
+                reply = {"id": message["id"], "result": results.get(method, {})}
+                if method == "fragmented":
+                    payload = json.dumps(reply).encode()
+                    self.write_frames(server_frame(1, payload[:5], False), server_frame(9, b"ping"),
+                                      server_frame(0, payload[5:]))
+                elif method == "error":
+                    self.reply({"id": message["id"], "error": {"message": "CDP error"}})
+                else:
+                    self.reply(reply)
+        except OSError:
+            pass
+
+    def write_frames(self, *frames):
+        with self.write_lock:
+            self.wfile.write(b"".join(frames))
+
+    def reply(self, message):
+        self.write_frames(server_frame(1, json.dumps(message).encode()))
+
+    def binding(self, request, *, context=7, name=bridge.BINDING):
+        self.reply({"method": "Runtime.bindingCalled", "params": {
+            "name": name, "executionContextId": context,
+            "payload": request if isinstance(request, str) else json.dumps(request, ensure_ascii=False),
+        }})
+
+
+class TargetDiscoveryTests(unittest.TestCase):
+    def test_port_overrides_and_active_port_parsing(self):
+        with mock.patch.dict(os.environ, {"ANTIGRAVITY_CDP_PORT_FILE": "~/one",
+                                         "AGY_BROWSER_ACTIVE_PORT_FILE": "/two"}):
+            self.assertEqual(bridge.devtools_port_file(), Path.home() / "one")
+        with mock.patch.dict(os.environ, {"ANTIGRAVITY_CDP_PORT_FILE": "",
+                                         "AGY_BROWSER_ACTIVE_PORT_FILE": "/two"}):
+            self.assertEqual(bridge.devtools_port_file(), Path("/two"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "DevToolsActivePort"
+            self.assertIsNone(bridge.read_devtools_port(path))
+            for content, port in (("\n 65535  \n/devtools/browser/id\n", 65535), ("0", None), ("-1", None),
+                                  ("65536", None), ("bad\n9222", None), ("\n", None)):
+                with self.subTest(content=content):
+                    path.write_text(content, encoding="utf-8")
+                    self.assertEqual(bridge.read_devtools_port(path), port)
+
+    def test_only_loopback_antigravity_hub_pages_match(self):
+        target = {"type": "page", "webSocketDebuggerUrl": "ws://127.0.0.1:9222/devtools/page/1"}
+        for url, title in (("http://127.0.0.1:1234/", ""), ("https://[::1]:443/c/abc-d_12", ""),
+                           ("http://localhost/powertools/settings", ""), ("http://localhost/customizations", ""),
+                           ("http://localhost/automations", ""), ("http://localhost/other", "Project (SSH: host)"),
+                           ("http://localhost/other", "Project (WSL: Linux)"), ("http://localhost/other", "Antigravity")):
+            with self.subTest(url=url, title=title):
+                self.assertTrue(bridge.is_hub_target({**target, "url": url, "title": title}))
+        for url in ("http://127.0.0.1.other/", "file://localhost/", "https://example.com/c/project", "https://[broken"):
+            self.assertFalse(bridge.is_hub_target({**target, "url": url, "title": "Antigravity"}))
+        for path in ("/extension", "/c/", "/c/_invalid", "/customizations-other"):
+            self.assertFalse(bridge.is_hub_target({**target, "url": "http://localhost" + path}))
+        self.assertFalse(bridge.is_hub_target({**target, "url": "http://localhost/", "type": "iframe"}))
+        self.assertFalse(bridge.is_hub_target({"url": "http://localhost/", "type": "page"}))
+
+
+class LocalCdpTests(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), CdpFixtureHandler)
+        self.addCleanup(self.server.server_close)
+        self.port = self.server.server_address[1]
+        self.ws = f"ws://127.0.0.1:{self.port}/devtools/page/hub"
+        self.origin = f"http://localhost:{self.port}"
+        self.server.requests = queue.Queue()
+        self.server.connections = queue.Queue()
+        self.server.control = queue.Queue()
+        self.server.bad_accept = False
+        target = {"type": "page", "title": "Antigravity", "url": self.origin + "/c/thread",
+                  "webSocketDebuggerUrl": self.ws}
+        self.server.targets = [target, {**target, "type": "iframe"}, {**target, "url": "https://example.com/"}]
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+
+    def await_request(self, method, expression=None):
+        deadline = time.monotonic() + 4
+        while True:
+            request = self.server.requests.get(timeout=max(0, deadline - time.monotonic()))
+            if request["method"] == method and (expression is None or expression in request["params"].get("expression", "")):
+                return request
+
+    def test_client_matches_replies_and_handles_all_frame_sizes_and_fragmentation(self):
+        events = queue.Queue()
+        client = bridge.CdpClient(self.ws, lambda _, event: events.put(event))
+        self.addCleanup(client.close)
+        channel = self.server.connections.get(timeout=2)
+        for size in (1, 256, 67000):
+            value = "x" * size
+            self.assertEqual(client.send("echo", {"value": value}), {"value": value})
+        self.assertEqual(client.send("fragmented"), {})
+        self.assertEqual(self.server.control.get(timeout=2), (10, b"ping"))
+        channel.reply({"method": "Example.event", "params": {"ok": True}})
+        self.assertEqual(events.get(timeout=2)["params"], {"ok": True})
+        with self.assertRaisesRegex(RuntimeError, "CDP error"):
+            client.send("error")
+        with self.assertRaises(TimeoutError):
+            client.send("deferred", timeout=0.05)
+        channel.write_frames(server_frame(8, struct.pack("!H", 1000)))
+        self.assertEqual(self.server.control.get(timeout=2), (8, struct.pack("!H", 1000)))
+        self.assertTrue(client._closed.wait(2))
+
+    def test_client_rejects_an_invalid_upgrade_and_nonlocal_endpoint(self):
+        self.server.bad_accept = True
+        with self.assertRaisesRegex(ConnectionError, "upgrade rejected"):
+            bridge.CdpClient(self.ws)
+        with self.assertRaisesRegex(ValueError, "loopback"):
+            bridge.CdpClient("ws://example.com/devtools/page/hub")
+
+    def test_bridge_injects_and_handles_rpc_without_blocking_the_reader(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "DevToolsActivePort"
+        widget = path.with_name("composer_widget.js")
+        widget.write_text("globalThis.__fixtureLoaded = true;", encoding="utf-8")
+        state = {"settings": {"fast_mode": False}, "quota": None}
+        refreshing = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def refresh():
+            refreshing.set()
+            if not release.wait(4):
+                raise TimeoutError("test refresh")
+            state["quota"] = {"windows": [{"label": "5h", "remaining_percent": 50}]}
+            return state
+
+        def fast(enabled):
+            state["settings"]["fast_mode"] = enabled
+
+        log = mock.Mock()
+        composer = bridge.ComposerBridge(lambda: state, refresh, fast, widget_path=widget,
+                                         port_file=path, log=log, poll_interval=0.03)
+        composer.start()
+        self.addCleanup(composer.stop)
+        path.write_text(str(self.port), encoding="utf-8")
+        channel = self.server.connections.get(timeout=4)
+        self.await_request("Page.enable")
+        self.await_request("Runtime.enable")
+        self.assertEqual(self.await_request("Runtime.addBinding")["params"],
+                         {"name": bridge.BINDING, "executionContextName": bridge.WORLD})
+        install = self.await_request("Page.addScriptToEvaluateOnNewDocument")["params"]
+        self.assertEqual(install["worldName"], bridge.WORLD)
+        self.assertIn(self.origin, install["source"])
+        self.assertIn('globalThis.__codexCastorInitialState = {"settings": {"fast_mode": false}, "quota": null}', install["source"])
+        evaluate = self.await_request("Runtime.evaluate", "__fixtureLoaded")["params"]
+        self.assertEqual(evaluate, {"expression": install["source"], "contextId": 7})
+        self.await_request("Runtime.evaluate", "onHostState")
+
+        channel.binding('{"id":"malformed","method":')
+        channel.binding({"id": "oversize", "method": "set_fast_mode",
+                         "params": {"fast_mode": True, "pad": "界" * 23000}})
+        channel.binding({"id": "different", "method": "set_fast_mode", "params": {"fast_mode": True}}, name="anotherBinding")
+        channel.binding({"id": "refresh", "method": "refresh_quota"})
+        self.assertTrue(refreshing.wait(2))
+        channel.binding({"id": "state", "method": "state"})
+        reply = self.await_request("Runtime.evaluate", 'onHostReply("state", true')
+        self.assertIn('"fast_mode": false', reply["params"]["expression"])
+        channel.binding({"id": "invalid", "method": "set_fast_mode", "params": {"fast_mode": "false"}})
+        self.await_request("Runtime.evaluate", 'onHostReply("invalid", false')
+
+        channel.reply({"method": "Runtime.executionContextsCleared", "params": {}})
+        channel.binding({"id": "set", "method": "set_fast_mode", "params": {"fast_mode": True}}, context=19)
+        updated = {}
+        for _ in range(2):
+            params = self.await_request("Runtime.evaluate")["params"]
+            updated["reply" if "onHostReply" in params["expression"] else "push"] = params
+        self.assertIn('onHostReply("set", true', updated["reply"]["expression"])
+        for params in updated.values():
+            self.assertEqual(params["contextId"], 19)
+            self.assertIn('"fast_mode": true', params["expression"])
+
+        release.set()
+        reply = self.await_request("Runtime.evaluate", 'onHostReply("refresh", true')
+        self.assertIn('"remaining_percent": 50', reply["params"]["expression"])
+        composer.broadcast_state()
+        push = self.await_request("Runtime.evaluate", "onHostState")
+        self.assertIn('"remaining_percent": 50', push["params"]["expression"])
+
+        channel.write_frames(server_frame(8, b""))
+        self.server.connections.get(timeout=4)
+        self.await_request("Runtime.evaluate", "__fixtureLoaded")
+        composer.stop()
+        log.assert_not_called()

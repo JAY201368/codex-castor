@@ -90,6 +90,7 @@ svg { flex: none; vertical-align: middle; }
 .quota-meter { width: 24px; height: 4px; border-radius: 4px; overflow: hidden; background: var(--line); }
 .quota-fill { display: block; height: 100%; border-radius: inherit; background-color: var(--quota-color);
   transition: width 240ms ease, background-color 240ms ease; }
+.fast-pill { color: var(--warning); background: var(--warm); }
 .running, .starting, .info { color: var(--accent); background-color: var(--wash); }
 .completed, .saved { color: var(--success); background-color: var(--good); }
 .failed, .error { color: var(--danger); background-color: var(--bad); }
@@ -584,7 +585,11 @@ async function refreshQuota() {
 function sourceLabel(source) {
   return ({runtime_rollout: "runtime", config_toml: "config", request_override: "override",
     requested: "override", user_config: "config", project_config: "config",
-    previous_round: "previous round"})[source] || source || "unknown";
+    previous_round: "previous round", castor_settings: "castor settings"})[source] || source || "unknown";
+}
+
+function fastMode(task) {
+  return Boolean(task.fast_mode) || ["fast", "priority"].includes(String(task.effective_service_tier || "").toLowerCase());
 }
 
 const feedbackVerdicts = ["accepted", "partial", "rework", "rejected", "abandoned"];
@@ -907,6 +912,7 @@ function cardModel(task, row = node("div", "card-model")) {
     row.insertBefore(pill, control);
   }
   if (!model && !effort) row.insertBefore(node("span", "muted", "Model —"), control);
+  if (fastMode(task)) row.insertBefore(node("span", "pill fast-pill", "Fast"), control);
   return row;
 }
 function taskCard(task, card) {
@@ -964,7 +970,8 @@ function renderCards(grid, members) {
     cards.delete(task.task_id);
     const key = JSON.stringify([task.task_title, task.prompt_preview, task.task_summary, task.status,
       task.round, task.latest_activity, projectName(task), task.effective_model || task.model,
-      task.effective_reasoning_effort || task.reasoning_effort, taskTokens(task), !live(task) && cardSeconds(task)]);
+      task.effective_reasoning_effort || task.reasoning_effort, fastMode(task),
+      taskTokens(task), !live(task) && cardSeconds(task)]);
     if (!card || card.renderKey !== key) {
       card = taskCard(task, card);
       card.renderKey = key;
@@ -1178,6 +1185,12 @@ function configuration(c) {
   }
   pair("Task ID", c.task_id, "mono"); pair("Session ID", c.session_id, "mono");
   pair("Model", sourced("model")); pair("Reasoning effort", sourced("reasoning_effort"));
+  if (c.effective_service_tier || c.fast_mode != null) {
+    const effective = String(c.effective_service_tier || "default");
+    const tier = fastMode(c) ? "Fast" : effective.charAt(0).toUpperCase() + effective.slice(1);
+    const source = c.service_tier_source;
+    pair("Service tier", source && tier !== "Default" ? `${tier} (${sourceLabel(source)})` : tier);
+  }
   const workspace = node("div");
   const dir = c.effective_workdir || c.requested_workdir || c.workdir || "";
   workspace.append(c.project || dir.split(/[\\/]/).filter(Boolean).pop() || "—", node("div", "muted mono", dir));
@@ -1536,7 +1549,8 @@ function renderDetail(task) {
   }
   const c = detail?.config || task;
   const rt = detail?.runtime || task;
-  detailSection("configuration", [c.task_id, c.session_id, c.effective_model, c.effective_reasoning_effort, detail?.config],
+  detailSection("configuration", [c.task_id, c.session_id, c.effective_model, c.effective_reasoning_effort,
+    c.effective_service_tier, c.fast_mode, c.service_tier_source, detail?.config],
     () => configuration(c));
   detailSection("runtime", [rt, live(task) && task.receivedAt], () => runtimePanel(task, rt));
   detailSection("prompt", promptKey, promptPanel);
@@ -1893,7 +1907,7 @@ if (preview) {
 } else {
   render();
   post({id: 1, method: "ui/initialize", params: {
-    appInfo: {name: "codex-castor-monitor", version: "1.1.0"},
+    appInfo: {name: "codex-castor-monitor", version: "1.2.0"},
     appCapabilities: {availableDisplayModes: ["inline"]}, protocolVersion: protocol,
   }});
 }
