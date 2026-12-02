@@ -55,6 +55,7 @@ TASKS_ROOT = STATE_ROOT / "tasks"
 WORKTREES_ROOT = STATE_ROOT / "worktrees"
 QUOTA_PATH = STATE_ROOT / "quota.json"
 QUOTA_LOCK = threading.Lock()
+QUOTA_STOPPING = threading.Event()
 QUOTA_REFRESH_IN_FLIGHT: Optional[Future[Optional[Dict[str, Any]]]] = None
 QUOTA_BOOTSTRAP_ATTEMPTED = False
 SETTINGS_PATH = STATE_ROOT / "settings.json"
@@ -535,13 +536,13 @@ def terminate_process_group(proc: Optional[subprocess.Popen], pid: Optional[int]
     return sent
 
 
-def launch_codex(args, *, cwd=None, input_path=None, stderr=subprocess.DEVNULL):
+def launch_codex(args, *, cwd=None, input_path=None, stderr=subprocess.DEVNULL, keep_job_open=False):
     command = [resolve_codex_bin(), *args]
     options = dict(cwd=cwd, stdout=subprocess.PIPE, stderr=stderr, env=build_env(), bufsize=0)
     if WINDOWS:
         from windows_process import launch_in_job
 
-        return launch_in_job(command, input_path=input_path, **options)
+        return launch_in_job(command, input_path=input_path, keep_job_open=keep_job_open, **options)
     if input_path is None:
         return subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=True, **options)
     with input_path.open("rb") as prompt:
@@ -589,7 +590,7 @@ class PipeReader:
 
 def query_codex_quota(timeout: float = 8.0) -> Optional[Dict[str, Any]]:
     deadline = time.monotonic() + timeout
-    proc = launch_codex(["app-server", "--listen", "stdio://"])
+    proc = launch_codex(["app-server", "--listen", "stdio://"], keep_job_open=True)
     assert proc.stdin is not None and proc.stdout is not None
     reader = PipeReader(proc.stdout)
     pending = b""
@@ -600,6 +601,8 @@ def query_codex_quota(timeout: float = 8.0) -> Optional[Dict[str, Any]]:
     def read_reply(request_id: int) -> Any:
         nonlocal pending
         while True:
+            if QUOTA_STOPPING.is_set():
+                raise InterruptedError("Codex app-server quota query interrupted by shutdown")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("Codex app-server quota query timed out")
@@ -617,9 +620,9 @@ def query_codex_quota(timeout: float = 8.0) -> Optional[Dict[str, Any]]:
                     return reply.get("result")
                 continue
 
-            chunk = reader.read(remaining)
+            chunk = reader.read(min(remaining, 0.1))
             if chunk is None:
-                raise TimeoutError("Codex app-server quota query timed out")
+                continue
             if not chunk:
                 raise RuntimeError("Codex app-server closed stdout before replying")
             pending += chunk
@@ -633,12 +636,16 @@ def query_codex_quota(timeout: float = 8.0) -> Optional[Dict[str, Any]]:
         send({"id": 2, "method": "account/rateLimits/read"})
         return normalize_quota_payload(read_reply(2))
     finally:
-        proc.stdin.close()
-        if proc.poll() is None:
-            terminate_process_group(proc)
         try:
+            proc.stdin.close()
+            if WINDOWS or proc.poll() is None:
+                terminate_process_group(proc)
             proc.wait(timeout=2)
+            if WINDOWS:
+                proc.castor_job.wait_until_empty(timeout=2)
         finally:
+            if WINDOWS:
+                proc.castor_job.close()
             reader.close()
             proc.stdout.close()
 
@@ -664,18 +671,25 @@ def refresh_codex_quota(
     def worker() -> None:
         result = None
         try:
+            if QUOTA_STOPPING.is_set():
+                return
             quota = query_codex_quota(timeout=timeout)
             if quota is not None:
                 telemetry.write_meta(quota_cache_path(), quota)
                 result = quota
                 if bridge := COMPOSER_BRIDGE:
                     bridge.broadcast_state()
+        except InterruptedError as exc:
+            if not QUOTA_STOPPING.is_set():
+                log_err(f"Could not refresh Codex quota: {exc}")
         except Exception as exc:
             log_err(f"Could not refresh Codex quota: {exc}")
         finally:
             release(result)
 
     with QUOTA_LOCK:
+        if QUOTA_STOPPING.is_set():
+            return None
         pending = QUOTA_REFRESH_IN_FLIGHT
         start = pending is None
         if start:
@@ -697,6 +711,14 @@ def refresh_codex_quota(
             result = None
         return (result or load_cached_quota()) if fallback_on_error else result
     return None
+
+
+def stop_quota_refresh() -> None:
+    with QUOTA_LOCK:
+        QUOTA_STOPPING.set()
+        pending = QUOTA_REFRESH_IN_FLIGHT
+    if pending is not None:
+        pending.result()
 
 
 def composer_state() -> Dict[str, Any]:
@@ -2563,6 +2585,7 @@ def main() -> int:
             bridge, COMPOSER_BRIDGE = COMPOSER_BRIDGE, None
             bridge.stop()
         cleanup_all_active()
+        stop_quota_refresh()
     return 0
 
 

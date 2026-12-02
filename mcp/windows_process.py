@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from ctypes import wintypes as wt
 from pathlib import Path
@@ -22,6 +23,8 @@ kernel = ct.WinDLL("kernel32", use_last_error=True)
 create_job = kernel_function("CreateJobObjectW", wt.HANDLE, wt.LPVOID, wt.LPCWSTR)
 open_job = kernel_function("OpenJobObjectW", wt.HANDLE, wt.DWORD, wt.BOOL, wt.LPCWSTR)
 set_job_info = kernel_function("SetInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD)
+query_job_info = kernel_function("QueryInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int,
+                                wt.LPVOID, wt.DWORD, ct.POINTER(wt.DWORD))
 assign_job = kernel_function("AssignProcessToJobObject", wt.BOOL, wt.HANDLE, wt.HANDLE)
 terminate_job = kernel_function("TerminateJobObject", wt.BOOL, wt.HANDLE, wt.UINT)
 open_process = kernel_function("OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
@@ -36,6 +39,7 @@ set_console_mode = kernel_function("SetConsoleMode", wt.BOOL, wt.HANDLE, wt.DWOR
 JOB_OBJECT_QUERY = 0x0004
 JOB_OBJECT_TERMINATE = 0x0008
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 PROCESS_TERMINATE = 0x0001
 PROCESS_SET_QUOTA = 0x0100
@@ -53,6 +57,15 @@ class BasicLimitInformation(ct.Structure):
         ("LimitFlags", wt.DWORD), ("MinimumWorkingSetSize", ct.c_size_t), ("MaximumWorkingSetSize", ct.c_size_t),
         ("ActiveProcessLimit", wt.DWORD), ("Affinity", ct.c_size_t), ("PriorityClass", wt.DWORD),
         ("SchedulingClass", wt.DWORD),
+    ]
+
+
+class BasicAccountingInformation(ct.Structure):
+    _fields_ = [
+        ("TotalUserTime", ct.c_longlong), ("TotalKernelTime", ct.c_longlong),
+        ("ThisPeriodTotalUserTime", ct.c_longlong), ("ThisPeriodTotalKernelTime", ct.c_longlong),
+        ("TotalPageFaultCount", wt.DWORD), ("TotalProcesses", wt.DWORD),
+        ("ActiveProcesses", wt.DWORD), ("TotalTerminatedProcesses", wt.DWORD),
     ]
 
 
@@ -92,6 +105,20 @@ class Job:
         with self.lock:
             return bool(self.handle and terminate_job(self.handle, CANCEL_EXIT_CODE))
 
+    def wait_until_empty(self, timeout):
+        """Wait for descendants as well as the launcher to exit before releasing the job."""
+        deadline = time.monotonic() + timeout
+        info = BasicAccountingInformation()
+        while True:
+            if not query_job_info(self.handle, JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
+                                  ct.byref(info), ct.sizeof(info), None):
+                raise ct.WinError(ct.get_last_error())
+            if info.ActiveProcesses == 0:
+                return
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Windows Job Object still has active processes")
+            time.sleep(0.01)
+
     def close(self):
         with self.lock:
             if self.handle:
@@ -99,8 +126,8 @@ class Job:
                 self.handle = None
 
 
-def launch_in_job(command, *, input_path=None, **options):
-    """Hold the launcher at a one-byte gate until the worker and its descendants are tracked."""
+def launch_in_job(command, *, input_path=None, keep_job_open=False, **options):
+    """Assign the launcher before opening its gate. With keep_job_open, the caller closes the job."""
     job = Job()
     process = None
     try:
@@ -126,7 +153,8 @@ def launch_in_job(command, *, input_path=None, **options):
         process.wait()
         job.close()
 
-    threading.Thread(target=release_job, daemon=True).start()
+    if not keep_job_open:
+        threading.Thread(target=release_job, daemon=True).start()
     return process
 
 

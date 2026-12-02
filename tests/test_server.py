@@ -62,7 +62,7 @@ if args[0] == "app-server":
     print(json.dumps({"id": 1, "result": {}}), flush=True)
     assert json.loads(sys.stdin.readline()) == {"method": "initialized"}
     assert json.loads(sys.stdin.readline()) == {"id": 2, "method": "account/rateLimits/read"}
-    if os.environ.get("MOCK_CODEX_QUOTA_STALL"):
+    if os.environ.get("MOCK_CODEX_QUOTA_STALL") or (sync / "quota-stall").exists():
         sys.stdout.write('{"id":2,')
         sys.stdout.flush()
         (sync / "quota-partial-response").touch()
@@ -584,6 +584,19 @@ class ServerTests(ServerHarness):
         self.assertLess(time.monotonic() - start, 4)
         self.assertTrue((self.sync / "quota-partial-response").is_file())
         self.wait_for_pid_exit(server, int(self.quota_calls.read_text()))
+
+    def test_closing_stdio_reaps_background_quota_before_exit(self):
+        (self.sync / "quota-stall").touch()
+        snapshot, _ = self.monitor()
+        self.assertIsNone(snapshot["quota"])
+        self.await_files(self.sync / "quota-partial-response")
+        pid = int(self.quota_calls.read_text())
+        server = load_server()
+        self.assertTrue(server.pid_alive(pid))
+
+        self.process.stdin.close()
+        self.assertEqual(self.process.wait(timeout=5), 0, self.server_log())
+        self.assertFalse(server.pid_alive(pid), f"Quota worker {pid} survived MCP shutdown")
 
     def test_monitor_on_demand_multi_round_detail(self):
         task = self.state / "tasks" / "review"
