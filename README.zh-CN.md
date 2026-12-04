@@ -2,6 +2,12 @@
 
 [English](README.md) · **简体中文**
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo.png">
+  <img alt="Codex Castor 徽记" src="docs/assets/logo.png" width="148" height="148">
+</picture>
+
 # Codex Castor
 
 *面向 Gemini（Antigravity）与本地 Codex CLI 的零依赖异步 MCP 服务端，配套编排技能和工作流工具。Gemini 担任架构师，Codex 负责实现。*

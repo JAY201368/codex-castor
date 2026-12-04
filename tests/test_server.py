@@ -777,10 +777,10 @@ class ServerTests(ServerHarness):
         invocation = read_json(task / "mock-report-r1.json")
         self.assertEqual(invocation["prompt"], "implement")
         self.assertEqual(invocation["args"], [
-            "exec", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
-            "--skip-git-repo-check", "-C", str(workdir), "--output-schema",
+            "exec", "--skip-git-repo-check", "-C", str(workdir), "--output-schema",
             str(SERVER.with_name("report.schema.json")), "-o", str(task / "report-r1.json"),
             "--json", "-m", "mock-model", "-c", 'model_reasoning_effort="medium"',
+            "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
             "--add-dir", str(self.root), "-",
         ])
 
@@ -840,7 +840,7 @@ class ServerTests(ServerHarness):
         self.assertIn("fast_mode must be a boolean", self.call("codex_dispatch", error=True, fast_mode=1, **dispatch)["error"])
         self.assertFalse((self.state / "tasks" / "tier").exists())
         check(self.call("codex_dispatch", **dispatch), "default", "castor_settings", "fast", "default")
-        self.assertEqual(self.monitor()[0]["settings"], {"fast_mode": False})
+        self.assertEqual(self.monitor()[0]["settings"], {"fast_mode": False, "permission_mode": "full_access"})
 
         project = workdir / ".codex" / "config.toml"
         project.parent.mkdir()
@@ -850,7 +850,7 @@ class ServerTests(ServerHarness):
         server = load_server()
         with mock.patch.object(server, "STATE_ROOT", self.state):
             server.save_settings({"fast_mode": True})
-            self.assertEqual(read_json(settings), {"fast_mode": True})
+            self.assertEqual(read_json(settings), {"fast_mode": True, "permission_mode": "full_access"})
             check(self.call("codex_resume", fast_mode=None, **resume), "fast", "castor_settings", "priority", "fast")
             check(self.call("codex_resume", fast_mode=False, **resume), "default", "override", "priority", "default")
             self.assertIn("fast_mode must be a boolean",
@@ -861,6 +861,72 @@ class ServerTests(ServerHarness):
             check(self.call("codex_resume", **resume), "default", "castor_settings", "default", None)
         self.assertEqual(user.read_text(encoding="utf-8"), user_source)
         self.assertEqual(project.read_text(encoding="utf-8"), 'service_tier = "default"\n')
+
+    def test_permission_modes_apply_to_each_dispatch_and_resume(self):
+        full_access = ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
+        no_approval = ["-c", 'approval_policy="never"']
+        flags = {
+            "full_access": (full_access, full_access),
+            "approve_for_me": (["--approve-for-me"], [
+                "-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="on-request"',
+                "-c", 'approvals_reviewer="auto_review"',
+            ]),
+            "workspace_write": (["-s", "workspace-write", *no_approval],
+                                ["-c", 'sandbox_mode="workspace-write"', *no_approval]),
+            "read_only": (["-s", "read-only", *no_approval],
+                          ["-c", 'sandbox_mode="read-only"', *no_approval]),
+        }
+        tools = {tool["name"]: tool for tool in self.receive(self.send("tools/list"))["result"]["tools"]}
+        for name in ("codex_dispatch", "codex_resume"):
+            schema = tools[name]["inputSchema"]
+            self.assertEqual(schema["properties"]["permission_mode"]["type"], "string")
+            self.assertEqual(schema["properties"]["permission_mode"]["enum"], list(flags))
+            self.assertNotIn("permission_mode", schema.get("required", ()))
+
+        dispatch = {"workdir": str(self.root), "spec": "check permissions"}
+        message = "permission_mode must be one of: " + ", ".join(flags)
+        for invalid in ("unknown", 1):
+            with self.subTest(invalid=invalid):
+                result = self.call("codex_dispatch", error=True, task_id="invalid", permission_mode=invalid, **dispatch)
+                self.assertIn(message, result["error"])
+                self.assertFalse((self.state / "tasks" / "invalid").exists())
+                result = self.call("codex_resume", error=True, session_id="bad-session", workdir=str(self.root),
+                                   feedback="check validation", permission_mode=invalid)
+                self.assertIn(message, result["error"])
+                self.assertFalse((self.state / "tasks" / "resume-bad-sess").exists())
+
+        def check(result, mode, source, *, resumed=False):
+            task = self.state / "tasks" / result["task_id"]
+            number = result["round"]
+            args = read_json(task / f"mock-report-r{number}.json")["args"]
+            prefix = ["exec", "resume", "--all", "--skip-git-repo-check"] if resumed else [
+                "exec", "--skip-git-repo-check", "-C", str(self.root),
+            ]
+            self.assertEqual(args, [
+                *prefix, "--output-schema", str(SERVER.with_name("report.schema.json")),
+                "-o", str(task / f"report-r{number}.json"), "--json", *flags[mode][resumed],
+                *([SESSION] if resumed else []), "-",
+            ])
+            expected = {"permission_mode": mode, "effective_permission_mode": mode, "permission_mode_source": source}
+            snapshot, _ = self.monitor(task_id=result["task_id"], include_detail=True)
+            for payload in (result, read_json(task / "meta.json"), snapshot["selected_task"],
+                            snapshot["task_detail"]["config"]):
+                self.assertEqual({field: payload[field] for field in expected}, expected)
+
+        server = load_server()
+        with mock.patch.object(server, "STATE_ROOT", self.state):
+            check(self.call("codex_dispatch", task_id="settings", **dispatch), "full_access", "castor_settings")
+            resume = {"task_id": "settings", "feedback": "check the next round"}
+            for mode in flags:
+                with self.subTest(mode=mode):
+                    check(self.call("codex_dispatch", task_id=mode, permission_mode=mode, **dispatch),
+                          mode, "override")
+                    server.save_settings({"permission_mode": mode})
+                    check(self.call("codex_resume", **resume), mode, "castor_settings", resumed=True)
+            check(self.call("codex_dispatch", task_id="restricted", **dispatch), "read_only", "castor_settings")
+            check(self.call("codex_resume", permission_mode="workspace_write", **resume),
+                  "workspace_write", "override", resumed=True)
+            check(self.call("codex_resume", permission_mode=None, **resume), "read_only", "castor_settings", resumed=True)
 
     def test_service_tier_uses_runtime_settings_and_respects_resume_boundary(self):
         self.append_rollout(
@@ -919,8 +985,10 @@ class ServerTests(ServerHarness):
         task_dir = self.state / "tasks" / "overridden"
         meta = read_json(task_dir / "meta.json")
         self.assertEqual((meta["model"], meta["reasoning_effort"]), ("round-two", "xhigh"))
-        self.assertEqual(read_json(task_dir / "mock-report-r2.json")["args"][-6:],
-                         ["-m", "round-two", "-c", 'model_reasoning_effort="xhigh"', SESSION, "-"])
+        args = read_json(task_dir / "mock-report-r2.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "round-two", "-c", 'model_reasoning_effort="xhigh"'])
         third = self.call("codex_resume", task_id="overridden", feedback="follow up")
         self.assertEqual((third["effective_model"], third["model_source"]), ("round-two", "override"))
         self.assertEqual((third["effective_reasoning_effort"], third["reasoning_effort_source"]), ("xhigh", "override"))
@@ -1237,17 +1305,29 @@ class FastModeTests(unittest.TestCase):
         bridge = mock.Mock()
         with mock.patch.multiple(self.server, STATE_ROOT=self.root, COMPOSER_BRIDGE=bridge):
             path = self.root / "settings.json"
+            defaults = {"fast_mode": False, "permission_mode": "full_access"}
             self.assertEqual(self.server.settings_path(), path)
-            self.assertEqual(self.server.load_settings(), {"fast_mode": False})
+            self.assertEqual(self.server.load_settings(), defaults)
             path.write_text("{invalid", encoding="utf-8")
-            self.assertEqual(self.server.load_settings(), {"fast_mode": False})
-            self.assertEqual(self.server.save_settings({"fast_mode": True}), {"fast_mode": True})
-            self.assertEqual(self.server.save_settings({"fast_mode": 0}), {"fast_mode": True})
+            self.assertEqual(self.server.load_settings(), defaults)
+            path.write_text('{"fast_mode": true}', encoding="utf-8")
+            legacy = {**defaults, "fast_mode": True}
+            self.assertEqual(self.server.load_settings(), legacy)
+            path.write_text('{"fast_mode": true, "permission_mode": ["bad"]}', encoding="utf-8")
+            self.assertEqual(self.server.load_settings(), legacy)
+            saved = {**legacy, "permission_mode": "read_only"}
+            self.assertEqual(self.server.set_composer_permission_mode("read_only"), saved)
+            self.assertEqual(self.server.save_settings({"fast_mode": 0, "permission_mode": []}), saved)
+            with self.assertRaisesRegex(ValueError, "permission_mode must be one of:"):
+                self.server.set_composer_permission_mode("unknown")
             with mock.patch.object(self.server.telemetry, "atomic_output", side_effect=OSError("write failed")):
                 with self.assertRaisesRegex(OSError, "write failed"):
-                    self.server.save_settings({"fast_mode": False})
-            self.assertEqual(read_json(path), {"fast_mode": True})
-            self.assertEqual(bridge.broadcast_state.call_count, 2)
+                    self.server.save_settings({"fast_mode": False, "permission_mode": "workspace_write"})
+            self.assertEqual(read_json(path), saved)
+            saved["fast_mode"] = False
+            self.assertEqual(self.server.save_settings({"fast_mode": False}), saved)
+            self.assertEqual(read_json(path), saved)
+            self.assertEqual(bridge.broadcast_state.call_count, 3)
 
     def test_service_tier_config_uses_top_level_value_and_regex_fallback(self):
         path = self.root / ".codex" / "config.toml"

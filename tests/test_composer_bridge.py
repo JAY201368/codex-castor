@@ -202,7 +202,7 @@ class LocalCdpTests(unittest.TestCase):
         path = Path(directory.name) / "DevToolsActivePort"
         widget = path.with_name("composer_widget.js")
         widget.write_text("globalThis.__fixtureLoaded = true;", encoding="utf-8")
-        state = {"settings": {"fast_mode": False}, "quota": None}
+        state = {"settings": {"fast_mode": False, "permission_mode": "full_access"}, "quota": None}
         refreshing = threading.Event()
         release = threading.Event()
         self.addCleanup(release.set)
@@ -217,8 +217,11 @@ class LocalCdpTests(unittest.TestCase):
         def fast(enabled):
             state["settings"]["fast_mode"] = enabled
 
+        def permission(mode):
+            state["settings"]["permission_mode"] = mode
+
         log = mock.Mock()
-        composer = bridge.ComposerBridge(lambda: state, refresh, fast, widget_path=widget,
+        composer = bridge.ComposerBridge(lambda: state, refresh, fast, set_permission_mode=permission, widget_path=widget,
                                          port_file=path, log=log, poll_interval=0.03)
         composer.start()
         self.addCleanup(composer.stop)
@@ -231,7 +234,7 @@ class LocalCdpTests(unittest.TestCase):
         install = self.await_request("Page.addScriptToEvaluateOnNewDocument")["params"]
         self.assertEqual(install["worldName"], bridge.WORLD)
         self.assertIn(self.origin, install["source"])
-        self.assertIn('globalThis.__codexCastorInitialState = {"settings": {"fast_mode": false}, "quota": null}', install["source"])
+        self.assertIn(f"globalThis.__codexCastorInitialState = {json.dumps(state)}", install["source"])
         evaluate = self.await_request("Runtime.evaluate", "__fixtureLoaded")["params"]
         self.assertEqual(evaluate, {"expression": install["source"], "contextId": 7})
         self.await_request("Runtime.evaluate", "onHostState")
@@ -259,6 +262,25 @@ class LocalCdpTests(unittest.TestCase):
             self.assertEqual(params["contextId"], 19)
             self.assertIn('"fast_mode": true', params["expression"])
 
+        for invalid in (None, [], {"permission_mode": 1}, {"permission_mode": "  "}):
+            with self.subTest(params=invalid):
+                channel.binding({"id": "invalid-permission", "method": "set_permission_mode", "params": invalid},
+                                context=19)
+                reply = self.await_request("Runtime.evaluate", 'onHostReply("invalid-permission", false')
+                self.assertIn("permission_mode must be a non-empty string", reply["params"]["expression"])
+        self.assertEqual(state["settings"]["permission_mode"], "full_access")
+        channel.binding({"id": "permission", "method": "set_permission_mode",
+                         "params": {"permission_mode": "read_only"}}, context=19)
+        updated = {}
+        for _ in range(2):
+            params = self.await_request("Runtime.evaluate")["params"]
+            updated["reply" if "onHostReply" in params["expression"] else "push"] = params
+        self.assertIn('onHostReply("permission", true', updated["reply"]["expression"])
+        for params in updated.values():
+            self.assertEqual(params["contextId"], 19)
+            self.assertIn('"permission_mode": "read_only"', params["expression"])
+            self.assertIn('"fast_mode": true', params["expression"])
+
         release.set()
         reply = self.await_request("Runtime.evaluate", 'onHostReply("refresh", true')
         self.assertIn('"remaining_percent": 50', reply["params"]["expression"])
@@ -271,3 +293,17 @@ class LocalCdpTests(unittest.TestCase):
         self.await_request("Runtime.evaluate", "__fixtureLoaded")
         composer.stop()
         log.assert_not_called()
+
+    def test_permission_rpc_without_callback(self):
+        composer = bridge.ComposerBridge(mock.Mock(), mock.Mock(), mock.Mock())
+        self.assertTrue(composer._workers.acquire(blocking=False))
+        with mock.patch.object(composer, "_evaluate") as evaluate:
+            composer._serve(mock.sentinel.client, 7, {
+                "id": "permission", "method": "set_permission_mode", "params": {"permission_mode": "read_only"},
+            })
+        client, context, expression = evaluate.call_args.args
+        self.assertEqual((client, context), (mock.sentinel.client, 7))
+        self.assertIn('onHostReply("permission", false', expression)
+        self.assertIn("Permission mode updates are not supported", expression)
+        composer.get_state.assert_not_called()
+        self.assertFalse(composer._state_changed.is_set())

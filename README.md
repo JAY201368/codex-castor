@@ -2,6 +2,12 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo.png">
+  <img alt="Codex Castor logo" src="docs/assets/logo.png" width="148" height="148">
+</picture>
+
 # Codex Castor
 
 *Zero-dependency async MCP server, orchestrator skill, and workflow toolkit pairing Gemini (Antigravity) as Architect with local Codex CLI as Implementation Worker.*

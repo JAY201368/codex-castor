@@ -76,6 +76,9 @@ MODEL_RESULT_FIELDS = tuple(
 )
 SERVICE_TIER_FIELDS = ("fast_mode", "service_tier", "effective_service_tier", "service_tier_source", "config_service_tier")
 FAST_SERVICE_TIERS = ("fast", "priority")
+PERMISSION_MODES = ("full_access", "approve_for_me", "workspace_write", "read_only")
+DEFAULT_PERMISSION_MODE = "full_access"
+PERMISSION_FIELDS = ("permission_mode", "effective_permission_mode", "permission_mode_source")
 TOKEN_USAGE_FIELDS = telemetry.TOKEN_FIELDS
 
 
@@ -186,7 +189,11 @@ def settings_path() -> Path:
 
 def load_settings() -> Dict[str, Any]:
     data = read_json_safe(settings_path()) or {}
-    return {"fast_mode": bool(data.get("fast_mode", False))}
+    raw_mode = data.get("permission_mode")
+    return {
+        "fast_mode": bool(data.get("fast_mode", False)),
+        "permission_mode": raw_mode if raw_mode in PERMISSION_MODES else DEFAULT_PERMISSION_MODE,
+    }
 
 
 def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
@@ -194,6 +201,8 @@ def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
         current = load_settings()
         if isinstance(updates.get("fast_mode"), bool):
             current["fast_mode"] = updates["fast_mode"]
+        if updates.get("permission_mode") in PERMISSION_MODES:
+            current["permission_mode"] = updates["permission_mode"]
         telemetry.write_meta(settings_path(), current)
     if bridge := COMPOSER_BRIDGE:
         bridge.broadcast_state()
@@ -364,6 +373,50 @@ def set_round_service_tier(
         effective_service_tier=tier,
         service_tier_source="castor_settings" if override is None else "override",
         config_service_tier=config_tier,
+    )
+
+
+def permission_mode_override(args: Dict[str, Any]) -> Optional[str]:
+    override = args.get("permission_mode")
+    if override is None:
+        return None
+    if not isinstance(override, str) or override not in PERMISSION_MODES:
+        raise ValueError(f"permission_mode must be one of: {', '.join(PERMISSION_MODES)}")
+    return override
+
+
+def set_composer_permission_mode(mode: str) -> Dict[str, Any]:
+    if not isinstance(mode, str) or mode not in PERMISSION_MODES:
+        raise ValueError(f"permission_mode must be one of: {', '.join(PERMISSION_MODES)}")
+    return save_settings({"permission_mode": mode})
+
+
+def permission_mode_cli_args(mode: str, *, is_resume: bool = False) -> List[str]:
+    if mode == "full_access":
+        return ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
+    if mode == "approve_for_me":
+        if not is_resume:
+            return ["--approve-for-me"]
+        return [
+            "-c", 'sandbox_mode="workspace-write"',
+            "-c", 'approval_policy="on-request"',
+            "-c", 'approvals_reviewer="auto_review"',
+        ]
+    sandbox = {"workspace_write": "workspace-write", "read_only": "read-only"}[mode]
+    sandbox_args = ["-c", f'sandbox_mode="{sandbox}"'] if is_resume else ["-s", sandbox]
+    return [*sandbox_args, "-c", 'approval_policy="never"']
+
+
+def set_round_permission_mode(
+    meta: Dict[str, Any], args: Dict[str, Any], cmd: List[str], *, is_resume: bool = False,
+) -> None:
+    override = permission_mode_override(args)
+    mode = load_settings()["permission_mode"] if override is None else override
+    cmd.extend(permission_mode_cli_args(mode, is_resume=is_resume))
+    meta.update(
+        permission_mode=mode,
+        effective_permission_mode=mode,
+        permission_mode_source="castor_settings" if override is None else "override",
     )
 
 
@@ -1201,7 +1254,7 @@ def execute_codex_round(
         "duration_seconds": duration,
         "usage": meta.get("usage"),
         **{key: meta[key] for key in telemetry.TOTAL_FIELDS},
-        **{key: meta.get(key) for key in (*MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS)},
+        **{key: meta.get(key) for key in (*MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS, *PERMISSION_FIELDS)},
         "report": report,
         "git": git_summary,
         "artifacts": {
@@ -1224,6 +1277,7 @@ def handle_codex_dispatch(
     req_id: Any, args: Dict[str, Any], progress_token: Any = None,
 ) -> Tuple[Dict[str, Any], bool]:
     fast_mode_override(args)
+    permission_mode_override(args)
     workdir_raw = args.get("workdir")
     if not workdir_raw or not isinstance(workdir_raw, str):
         raise ValueError("workdir (absolute path) is required")
@@ -1302,8 +1356,6 @@ def handle_codex_dispatch(
 
     cmd: List[str] = [
         "exec",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--dangerously-bypass-hook-trust",
         "--skip-git-repo-check",
         "-C",
         str(effective_workdir),
@@ -1331,6 +1383,7 @@ def handle_codex_dispatch(
         meta["title"] = title
     set_round_model(meta, args, effective_workdir, cmd)
     set_round_service_tier(meta, args, effective_workdir, cmd)
+    set_round_permission_mode(meta, args, cmd)
 
     extra_dirs = args.get("extra_writable_dirs")
     if isinstance(extra_dirs, list):
@@ -1372,6 +1425,7 @@ def resume_codex_round(
     req_id: Any, args: Dict[str, Any], task_id: str, progress_token: Any,
 ) -> Dict[str, Any]:
     fast_mode_override(args)
+    permission_mode_override(args)
     session_id = args.get("session_id")
     task_dir = TASKS_ROOT / task_id
     meta: Dict[str, Any]
@@ -1433,8 +1487,6 @@ def resume_codex_round(
     cmd: List[str] = [
         "exec",
         "resume",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--dangerously-bypass-hook-trust",
         "--all",
         "--skip-git-repo-check",
         "--output-schema",
@@ -1446,6 +1498,7 @@ def resume_codex_round(
 
     set_round_model(meta, args, effective_workdir, cmd)
     set_round_service_tier(meta, args, effective_workdir, cmd)
+    set_round_permission_mode(meta, args, cmd, is_resume=True)
     cmd.extend([str(session_id), "-"])
     meta["session_id"] = str(session_id)
     # A resumed session appends to its rollout. Only entries written this round confirm its settings.
@@ -1597,6 +1650,7 @@ def build_task_summary(
     workspace = meta.get("requested_workdir") or (meta.get("worktree") or {}).get("repo_root") or meta.get("effective_workdir")
     fields = (
         "round", "session_id", "worktree", "model", "reasoning_effort", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS,
+        *PERMISSION_FIELDS,
         "last_event", "event_count", "created_at", "round_started_at", "updated_at", "finished_at",
         "usage", "exit_code", "error_summary",
     )
@@ -1755,7 +1809,7 @@ def build_task_detail(task_dir, meta, alive, summary, record):
     history.update({r["round"]: r for r in meta.get("rounds") or []})
     worktree = meta.get("worktree") or {}
     config = {key: summary.get(key) for key in (
-        "task_id", "session_id", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS,
+        "task_id", "session_id", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS, *PERMISSION_FIELDS,
         "created_at", "round_started_at", "updated_at", "finished_at")}
     for key in MODEL_FIELDS:
         config[f"effective_{key}"] = config[f"effective_{key}"] or meta.get(key)
@@ -2139,12 +2193,22 @@ FAST_MODE_INPUT = {
                    "Omit to use the Codex Castor Fast mode setting.",
 }
 
+PERMISSION_MODE_INPUT = {
+    "type": "string",
+    "enum": list(PERMISSION_MODES),
+    "description": (
+        "Optional override for Codex permission/approval policy for this round "
+        "('full_access', 'approve_for_me', 'workspace_write', 'read_only'). "
+        "Omit to use the Codex Castor permission setting."
+    ),
+}
+
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "codex_dispatch",
         "description": (
             "Dispatch a detailed implementation specification to local Codex CLI running "
-            "non-interactively with full permissions (--dangerously-bypass-approvals-and-sandbox). "
+            "non-interactively with the configured Codex Castor permission policy (full access by default). "
             "Configured as an async background tool: after calling it, do NOT poll codex_status; "
             "either work on something else or stop your turn and wait for automatic wakeup."
         ),
@@ -2187,6 +2251,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "description": "Optional Codex reasoning effort override (e.g. 'medium', 'high', 'xhigh').",
                 },
                 "fast_mode": FAST_MODE_INPUT,
+                "permission_mode": PERMISSION_MODE_INPUT,
                 "extra_writable_dirs": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -2200,7 +2265,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "name": "codex_resume",
         "description": (
             "Resume an existing Codex task/session with concrete review feedback or rework instructions "
-            "while preserving Codex's prior session memory and full permissions. Runs asynchronously as a "
+            "while preserving Codex's prior session memory and applying the configured Codex Castor "
+            "permission policy (full access by default). Runs asynchronously as a "
             "background tool; do NOT poll after calling."
         ),
         "inputSchema": {
@@ -2235,6 +2301,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "description": "Optional Codex reasoning effort override.",
                 },
                 "fast_mode": FAST_MODE_INPUT,
+                "permission_mode": PERMISSION_MODE_INPUT,
             },
         },
     },
@@ -2566,6 +2633,7 @@ def main() -> int:
                 get_state=composer_state,
                 refresh_quota=refresh_composer_quota,
                 set_fast_mode=lambda enabled: save_settings({"fast_mode": enabled}),
+                set_permission_mode=set_composer_permission_mode,
                 log=log_err,
             )
             COMPOSER_BRIDGE.start()

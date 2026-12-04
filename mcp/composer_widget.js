@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const WIDGET_VERSION = "1.0.1";
+  const WIDGET_VERSION = "1.1.2";
   if (globalThis.__codexCastorWidget?.version === WIDGET_VERSION) return;
   globalThis.__codexCastorWidget?.dispose();
 
@@ -12,14 +12,23 @@
   const ownSelector = `${rootSelector}, #${portalId}`;
   const mounts = new Map();
   const pending = new Map();
+  const permissionOptions = [
+    { value: "full_access", label: "Full access", description: "No sandbox · skip all approvals" },
+    { value: "approve_for_me", label: "Approve for me", description: "Workspace sandbox · auto-review escalations" },
+    { value: "workspace_write", label: "Workspace write", description: "Write in workspace only · no escalations" },
+    { value: "read_only", label: "Read only", description: "Inspect files only · no edits" },
+  ];
   const requestPrefix = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let nextRequest = 0;
-  let state = { settings: { fast_mode: false }, quota: null };
+  let nextMount = 0;
+  const state = { settings: { fast_mode: false, permission_mode: "full_access" }, quota: null };
   let active = null;
   let refreshing = false;
   let pendingFast = null;
+  let pendingPermission = null;
   let quotaError = "";
   let fastError = "";
+  let permissionError = "";
   let frame = 0;
   let observer;
   let disposed = false;
@@ -34,6 +43,7 @@
       --cc-hover: var(--accent, #f2f4f7);
       --cc-track: #e4e8ee;
       --cc-fast: #a65008;
+      --cc-logo: url("data:image/png;base64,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");
       --cc-switch-on: #9b510e;
       --cc-error: #b91c1c;
       --cc-quota-green: #1e9e4a;
@@ -51,6 +61,7 @@
       --cc-hover: var(--accent, #242b36);
       --cc-track: #394351;
       --cc-fast: #fbbf24;
+      --cc-logo: url("data:image/png;base64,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");
       --cc-switch-on: #b96b14;
       --cc-error: #f87171;
       --cc-quota-green: #4ade80;
@@ -68,10 +79,12 @@
       height: 28px; min-width: 28px; padding: 0 6px; border-radius: 6px;
       border: 1px solid transparent; color: var(--cc-muted);
     }
-    ${rootSelector} .cc-trigger:hover, ${rootSelector} .cc-trigger[aria-expanded="true"] {
-      background: var(--cc-hover);
+    ${rootSelector} .cc-trigger:hover, ${rootSelector} .cc-trigger:active,
+    ${rootSelector} .cc-trigger[aria-expanded="true"] {
+      background: var(--cc-hover); color: var(--cc-foreground);
     }
-    ${rootSelector} .cc-trigger[data-fast="true"] { color: var(--cc-fast); }
+    ${rootSelector} .cc-trigger[data-fast="true"] .cc-trigger-label { color: var(--cc-fast); }
+    ${rootSelector} .cc-logo { display: inline-block; width: 20px; height: 20px; flex: none; background: var(--cc-logo) center / contain no-repeat; }
     ${rootSelector} .cc-trigger-label { font-size: 11px; font-weight: 550; }
     ${rootSelector} [hidden], #${portalId} [hidden] { display: none !important; }
     ${rootSelector} button:focus-visible, #${portalId} button:focus-visible {
@@ -79,7 +92,7 @@
     }
     #${portalId} {
       position: fixed; z-index: 2147483000; box-sizing: border-box;
-      width: 276px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+      width: 284px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
       overflow: auto; padding: 12px; border: 1px solid var(--cc-border); border-radius: 10px;
       background: var(--cc-popover); color: var(--cc-foreground);
       box-shadow: 0 5px 16px rgb(0 0 0 / 0.16);
@@ -132,7 +145,19 @@
       border-radius: 50%; background: #fff; transition: transform 150ms ease;
     }
     #${portalId} .cc-switch[aria-checked="true"]::before { transform: translateX(15px); }
-    #${portalId} button[aria-busy="true"] { cursor: progress; }
+    #${portalId} .cc-section-label { margin-bottom: 4px; color: var(--cc-muted); font-size: 11px; font-weight: 600; }
+    #${portalId} .cc-permissions { display: grid; gap: 2px; }
+    #${portalId} .cc-permission-option {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+      width: 100%; padding: 5px 8px; border-radius: 5px; text-align: start;
+    }
+    #${portalId} .cc-permission-option:hover,
+    #${portalId} .cc-permission-option[aria-checked="true"] { background: var(--cc-hover); }
+    #${portalId} .cc-permission-title { display: block; font-size: 12.5px; font-weight: 550; }
+    #${portalId} .cc-permission-desc { display: block; font-size: 11px; color: var(--cc-muted); }
+    #${portalId} .cc-permission-option[aria-checked="false"] svg { visibility: hidden; }
+    #${portalId} button[aria-busy="true"],
+    #${portalId} .cc-permission-option[aria-disabled="true"] { cursor: progress; }
     #${portalId} .cc-error { color: var(--cc-error); font-size: 11px; margin: 4px 0 0; }
     #${portalId} ::selection { background: var(--cc-hover); color: var(--cc-foreground); }
     @media (max-width: 225px) {
@@ -151,14 +176,21 @@
     return element;
   }
 
+  function svgNode(tag, attributes, ...children) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    element.append(...children);
+    return element;
+  }
+
   const portal = node("div", "cc-popover");
   portal.id = portalId;
   portal.setAttribute("role", "dialog");
-  portal.setAttribute("aria-label", "Codex");
+  portal.setAttribute("aria-label", "Codex Castor");
   const header = node("div", "cc-header");
   const updated = node("span", "cc-time");
   updated.setAttribute("role", "status");
-  header.append(node("span", "cc-title", "Codex"), updated);
+  header.append(node("span", "cc-title", "Codex Castor"), updated);
   const quota = node("button", "cc-quota");
   quota.type = "button";
   const windows = node("span", "cc-windows");
@@ -182,7 +214,46 @@
   fastRow.append(fastCopy, fastSwitch);
   const fastNotice = node("p", "cc-error");
   fastNotice.setAttribute("role", "alert");
-  portal.append(header, quota, quotaNotice, node("div", "cc-divider"), fastRow, fastNotice);
+  const permissions = node("div", "cc-permissions");
+  permissions.setAttribute("role", "radiogroup");
+  permissions.setAttribute("aria-label", "Permissions");
+  permissions.dataset.testid = "codex-castor-permissions";
+  const permissionButtons = permissionOptions.map(({ value, label, description }, index) => {
+    const button = node("button", "cc-permission-option");
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.dataset.permissionMode = value;
+    button.dataset.testid = `codex-castor-permission-${value}`;
+    const copy = node("span", "cc-permission-copy");
+    const title = node("span", "cc-permission-title", label);
+    const desc = node("span", "cc-permission-desc", description);
+    title.id = `${button.dataset.testid}-title`;
+    desc.id = `${button.dataset.testid}-description`;
+    button.setAttribute("aria-labelledby", title.id);
+    button.setAttribute("aria-describedby", desc.id);
+    copy.append(title, desc);
+    const check = svgNode("svg", { width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": "true" },
+      svgNode("path", { d: "m3 7 2.5 2.5L11 4", fill: "none", stroke: "currentColor",
+        "stroke-width": 1.5, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    button.append(copy, check);
+    button.addEventListener("click", () => selectPermission(value));
+    button.addEventListener("keydown", event => {
+      const offset = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (!offset) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (pendingPermission !== null) return;
+      const next = (index + offset + permissionOptions.length) % permissionOptions.length;
+      permissionButtons[next].focus();
+      selectPermission(permissionOptions[next].value);
+    });
+    return button;
+  });
+  permissions.append(...permissionButtons);
+  const permissionNotice = node("p", "cc-error");
+  permissionNotice.setAttribute("role", "alert");
+  portal.append(header, quota, quotaNotice, node("div", "cc-divider"), fastRow, fastNotice,
+    node("div", "cc-divider"), node("div", "cc-section-label", "Permissions"), permissions, permissionNotice);
 
   function request(method, params = {}) {
     return new Promise((resolve, reject) => {
@@ -232,11 +303,17 @@
     return pendingFast ?? Boolean(state.settings.fast_mode);
   }
 
+  function currentPermissionMode() {
+    return permissionOptions.find(option => option.value === state.settings.permission_mode)?.value ?? "full_access";
+  }
+
   function render() {
     const available = quotaWindows();
     const fast = isFast();
-    const summary = ["Codex", ...available.map(window => `${window.label} ${window.remaining_percent}%`),
-      `Fast ${fast ? "ON" : "OFF"}`].join(" · ");
+    const mode = pendingPermission ?? currentPermissionMode();
+    const permission = permissionOptions.find(option => option.value === mode);
+    const summary = ["Codex Castor", ...available.map(window => `${window.label} ${window.remaining_percent}%`),
+      `Fast ${fast ? "ON" : "OFF"}`, permission.label].join(" · ");
     for (const mount of mounts.values()) {
       mount.button.title = summary;
       mount.button.setAttribute("aria-label", summary);
@@ -284,6 +361,15 @@
     fastSwitch.setAttribute("aria-busy", String(pendingFast !== null));
     fastNotice.hidden = !fastError;
     fastNotice.textContent = fastError;
+    permissions.setAttribute("aria-busy", String(pendingPermission !== null));
+    for (const button of permissionButtons) {
+      const selected = button.dataset.permissionMode === mode;
+      button.setAttribute("aria-checked", String(selected));
+      button.setAttribute("aria-disabled", String(pendingPermission !== null));
+      button.tabIndex = selected ? 0 : -1;
+    }
+    permissionNotice.hidden = !permissionError;
+    permissionNotice.textContent = permissionError;
     position();
   }
 
@@ -313,6 +399,21 @@
       fastError = "Could not save Fast mode. Try again.";
     } finally {
       pendingFast = null;
+      if (!disposed) render();
+    }
+  }
+
+  async function selectPermission(mode) {
+    if (pendingPermission !== null || disposed || mode === currentPermissionMode()) return;
+    pendingPermission = mode;
+    permissionError = "";
+    render();
+    try {
+      onHostState(await request("set_permission_mode", { permission_mode: mode }));
+    } catch {
+      permissionError = "Could not save permission mode. Try again.";
+    } finally {
+      pendingPermission = null;
       if (!disposed) render();
     }
   }
@@ -361,6 +462,7 @@
     portal.dataset.ccTheme = mount.host.dataset.ccTheme;
     quotaError = "";
     fastError = "";
+    permissionError = "";
     document.body.append(portal);
     render();
     if (keyboard) quota.focus({ preventScroll: true });
@@ -403,16 +505,10 @@
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", "false");
     button.setAttribute("aria-controls", portal.id);
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    for (const [name, value] of Object.entries({
-      width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-      "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true",
-    })) svg.setAttribute(name, value);
-    const bolt = document.createElementNS(svg.namespaceURI, "path");
-    bolt.setAttribute("d", "M13 2.75 5.5 13h5.3l-.8 8.25L18.5 11h-5.3z");
-    svg.append(bolt);
+    const logo = node("span", "cc-logo");
+    logo.setAttribute("aria-hidden", "true");
     const label = node("span", "cc-trigger-label", "Fast");
-    button.append(svg, label);
+    button.append(logo, label);
     host.append(button);
     const mount = { host, button, label };
     button.addEventListener("click", event => {

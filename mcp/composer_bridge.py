@@ -270,11 +270,12 @@ class CdpClient:
 
 
 class ComposerBridge:
-    def __init__(self, get_state, refresh_quota, set_fast_mode, widget_path=None, port_file=None,
-                 log=None, poll_interval=3.0):
+    def __init__(self, get_state, refresh_quota, set_fast_mode, set_permission_mode=None,
+                 widget_path=None, port_file=None, log=None, poll_interval=3.0):
         self.get_state = get_state
         self.refresh_quota = refresh_quota
         self.set_fast_mode = set_fast_mode
+        self.set_permission_mode = set_permission_mode
         self.widget_path = widget_path or Path(__file__).with_name("composer_widget.js")
         self.port_file = port_file or devtools_port_file()
         self.log = log or (lambda message: None)
@@ -432,6 +433,16 @@ class ComposerBridge:
                     if not isinstance(params, dict) or not isinstance(params.get("fast_mode"), bool):
                         raise ValueError("fast_mode must be a boolean")
                     self.set_fast_mode(params["fast_mode"])
+                    result = self.get_state()
+                    self.broadcast_state()
+                elif method == "set_permission_mode":
+                    if self.set_permission_mode is None:
+                        raise ValueError("Permission mode updates are not supported")
+                    params = request.get("params")
+                    mode = params.get("permission_mode") if isinstance(params, dict) else None
+                    if not isinstance(mode, str) or not mode.strip():
+                        raise ValueError("permission_mode must be a non-empty string")
+                    self.set_permission_mode(mode)
                     result = self.get_state()
                     self.broadcast_state()
                 else:
