@@ -107,7 +107,7 @@
       padding: 5px 12px; border-radius: 9999px;
       border: 1px solid var(--cc-border); background: var(--cc-popover); color: var(--cc-foreground);
       box-shadow: 0 4px 12px rgb(0 0 0 / 0.10), 0 1px 3px rgb(0 0 0 / 0.06);
-      font-size: 12px; font-weight: 500; line-height: 1.3; white-space: nowrap;
+      font-size: 12px; font-weight: 400; line-height: 1.3; white-space: nowrap;
       width: max-content; max-width: calc(100vw - 16px); overflow: hidden; text-overflow: ellipsis;
       opacity: 0; transform: translateY(2px);
       transition: opacity 110ms ease, transform 110ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -119,7 +119,7 @@
     #${portalId} .cc-header, #${portalId} .cc-fast-row {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
-    #${portalId} .cc-title { font-weight: 600; }
+    #${portalId} .cc-title { font-weight: 500; }
     #${portalId} .cc-time, #${portalId} .cc-subtitle { color: var(--cc-muted); font-size: 11px; }
     #${portalId} .cc-time, #${portalId} .cc-percent { font-variant-numeric: tabular-nums; }
     #${portalId} .cc-quota {
@@ -151,7 +151,7 @@
       transition: width 240ms ease, background-color 240ms ease;
     }
     #${portalId} .cc-divider { border-top: 1px solid var(--cc-border); margin: 10px 0; }
-    #${portalId} .cc-fast-label { font-weight: 550; }
+    #${portalId} .cc-fast-label { font-weight: 400; }
     #${portalId} .cc-switch {
       position: relative; flex: none; width: 34px; height: 19px; padding: 0;
       border-radius: 10px; background: var(--cc-muted);
@@ -163,7 +163,7 @@
       border-radius: 50%; background: #fff; transition: transform 150ms ease;
     }
     #${portalId} .cc-switch[aria-checked="true"]::before { transform: translateX(15px); }
-    #${portalId} .cc-section-label { margin-bottom: 4px; color: var(--cc-muted); font-size: 11px; font-weight: 600; }
+    #${portalId} .cc-section-label { margin-bottom: 4px; color: var(--cc-muted); font-size: 11px; font-weight: 500; }
     #${portalId} .cc-permissions { display: grid; gap: 2px; }
     #${portalId} .cc-permission-option {
       display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
@@ -171,7 +171,7 @@
     }
     #${portalId} .cc-permission-option:hover,
     #${portalId} .cc-permission-option[aria-checked="true"] { background: var(--cc-hover); }
-    #${portalId} .cc-permission-title { display: block; font-size: 12.5px; font-weight: 550; }
+    #${portalId} .cc-permission-title { display: block; font-size: 12.5px; font-weight: 400; }
     #${portalId} .cc-permission-desc { display: block; font-size: 11px; color: var(--cc-muted); }
     #${portalId} .cc-permission-option[aria-checked="false"] svg { visibility: hidden; }
     #${portalId} button[aria-busy="true"],
