@@ -160,8 +160,8 @@ All seven tools use `eager: true` in the Antigravity configuration. Background m
 
 | Tool | Background | Key inputs | When to use |
 | --- | --- | --- | --- |
-| `codex_dispatch` | `always` | Absolute `workdir`, `spec` or `spec_file`. Optional `title` (short display title), `task_id`, `use_worktree` (default `false`), `base_ref` (default `HEAD`), `model`, `reasoning_effort`, `extra_writable_dirs`. | Start a new implementation from a self-contained Markdown spec. |
-| `codex_resume` | `always` | `task_id` or `session_id` plus `workdir`, and `feedback` or `feedback_file`. Optional `model`, `reasoning_effort`. | Send concrete review feedback to an existing session. |
+| `codex_dispatch` | `always` | Absolute `workdir`, `spec` or `spec_file`. Optional `title` (short display title), `task_id`, `use_worktree` (default `false`), `base_ref` (default `HEAD`), `model`, `reasoning_effort`, `permission_mode`, `fast_mode`, `extra_writable_dirs`. | Start a new implementation from a self-contained Markdown spec. |
+| `codex_resume` | `always` | `task_id` or `session_id` plus `workdir`, and `feedback` or `feedback_file`. Optional `model`, `reasoning_effort`, `permission_mode`, `fast_mode`. | Send concrete review feedback to an existing session. |
 | `codex_feedback` | `off` | Required `task_id`. Optional `rating` (integer 1–5), `verdict` (`accepted`, `rework`, `partial`, `rejected`, `abandoned`), `tags` (string array), `notes`, `user_first_prompt`, and `round` (positive integer, defaults to current round). | Record or update task feedback or store the user's first reply verbatim for a finished round. Syncs `meta.json` and the telemetry exports. |
 | `codex_status` | `off` | `task_id` for one task or `limit` for recent tasks (default 20). | Take a one-off snapshot on explicit request or during post-mortem debugging. |
 | `codex_cancel` | `off` | `task_id`. | Stop Codex and its child processes. Windows uses a Job Object. macOS and Linux send `SIGTERM`, then `SIGKILL` if needed. |
@@ -207,7 +207,14 @@ The JSONL task ledger, CSV export, and Markdown report are synced after rounds f
 
 ## Security & permissions
 
-Both dispatch and resume pass `--dangerously-bypass-approvals-and-sandbox` and `--dangerously-bypass-hook-trust` to Codex for unattended execution. Use Codex Castor in trusted local developer workspaces. Managed Git worktrees separate checkouts and changes, while Codex retains the local user's permissions. Inspect the diff and run checks independently before merging.
+Codex Castor supports configurable permission policies (`full_access` by default, plus `approve_for_me`, `workspace_write`, and `read_only`). You can set the default policy in `~/.gemini/codex-castor/settings.json` (or via the Antigravity composer widget) and override it per round with the `permission_mode` parameter on `codex_dispatch` and `codex_resume`:
+
+- `full_access` (default): passes `--dangerously-bypass-approvals-and-sandbox` and `--dangerously-bypass-hook-trust` for unattended execution.
+- `approve_for_me`: uses Codex's auto-review approval flow (`--approve-for-me` on dispatch; `workspace-write` sandbox with `on-request` / `auto_review` on resume).
+- `workspace_write`: restricts writes to the workspace (`workspace-write` sandbox with `approval_policy="never"`).
+- `read_only`: restricts Codex to read-only inspection (`read-only` sandbox with `approval_policy="never"`).
+
+When using `full_access`, run Codex Castor only in trusted local developer workspaces. Managed Git worktrees separate checkouts and changes, while Codex retains the local user's permissions. Inspect the diff and run checks independently before merging.
 
 ## Testing & development
 

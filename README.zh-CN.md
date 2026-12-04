@@ -160,8 +160,8 @@ python3 scripts/analytics.py export [--md PATH] [--csv PATH]
 
 | 工具 | 后台模式 | 关键参数 | 使用时机 |
 | --- | --- | --- | --- |
-| `codex_dispatch` | `always` | 绝对路径 `workdir`，以及 `spec` 或 `spec_file`。可选 `title`（简短的显示标题）、`task_id`、`use_worktree`（默认 `false`）、`base_ref`（默认 `HEAD`）、`model`、`reasoning_effort`、`extra_writable_dirs`。 | 根据自洽完整的 Markdown 规格启动新任务。 |
-| `codex_resume` | `always` | `task_id`，或同时提供 `session_id` 与 `workdir`。还需提供 `feedback` 或 `feedback_file`。可选 `model`、`reasoning_effort`。 | 将具体审查意见交回已有的 Codex 会话。 |
+| `codex_dispatch` | `always` | 绝对路径 `workdir`，以及 `spec` 或 `spec_file`。可选 `title`（简短的显示标题）、`task_id`、`use_worktree`（默认 `false`）、`base_ref`（默认 `HEAD`）、`model`、`reasoning_effort`、`permission_mode`、`fast_mode`、`extra_writable_dirs`。 | 根据自洽完整的 Markdown 规格启动新任务。 |
+| `codex_resume` | `always` | `task_id`，或同时提供 `session_id` 与 `workdir`。还需提供 `feedback` 或 `feedback_file`。可选 `model`、`reasoning_effort`、`permission_mode`、`fast_mode`。 | 将具体审查意见交回已有的 Codex 会话。 |
 | `codex_feedback` | `off` | 必填 `task_id`。可选 `rating`（1 至 5 的整数）、`verdict`（`accepted`、`rework`、`partial`、`rejected`、`abandoned`）、`tags`（字符串数组）、`notes`、`user_first_prompt` 和 `round`（正整数，默认为当前轮）。 | 记录或更新任务反馈，或逐字保存一轮结束后用户的首条回复，同步 `meta.json` 和运行指标导出文件。 |
 | `codex_status` | `off` | 用 `task_id` 查看单项任务，或用 `limit` 列出近期任务（默认 20 项）。 | 用户明确询问进度或事后排查时，查询一次状态。 |
 | `codex_cancel` | `off` | `task_id`。 | 停止 Codex 及其后代进程。Windows 使用 Job Object。macOS 和 Linux 先发送 `SIGTERM`，必要时发送 `SIGKILL`。 |
@@ -207,7 +207,14 @@ python3 scripts/analytics.py export [--md PATH] [--csv PATH]
 
 ## 安全与权限
 
-为了支持无人值守的自主实现，派发和续接都会向 Codex 传入 `--dangerously-bypass-approvals-and-sandbox` 与 `--dangerously-bypass-hook-trust`，请仅在可信的本地开发工作区中使用。Git worktree 可以隔离文件改动与分支，但 Codex 仍以当前系统用户权限运行；合并前请独立审查 `git diff` 并运行测试。
+Codex Castor 支持可配置的权限策略（默认为 `full_access`，可选 `approve_for_me`、`workspace_write`、`read_only`）。你可以在 `~/.gemini/codex-castor/settings.json`（或通过 Antigravity 输入栏组件）设置默认策略，并在调用 `codex_dispatch` 和 `codex_resume` 时通过 `permission_mode` 参数按轮次覆盖：
+
+- `full_access`（默认）：传入 `--dangerously-bypass-approvals-and-sandbox` 与 `--dangerously-bypass-hook-trust`，用于无人值守的自主执行。
+- `approve_for_me`：启用 Codex 自动审查审批流（派发时传入 `--approve-for-me`；续接时使用 `workspace-write` 沙盒配合 `on-request` / `auto_review`）。
+- `workspace_write`：将写入范围限制在工作区内（`workspace-write` 沙盒配合 `approval_policy="never"`）。
+- `read_only`：仅允许只读检查（`read-only` 沙盒配合 `approval_policy="never"`）。
+
+使用 `full_access` 时，请仅在可信的本地开发工作区中运行。Git worktree 可以隔离文件改动与分支，但 Codex 仍以当前系统用户权限运行；合并前请独立审查 `git diff` 并运行测试。
 
 ## 测试与开发
 
