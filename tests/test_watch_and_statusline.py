@@ -19,6 +19,8 @@ from html.parser import HTMLParser
 from types import SimpleNamespace
 from unittest import mock
 
+from platform_fixture import run_node_fixture
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -593,8 +595,7 @@ async function verifyQuota() {
 verifyFilterCounts();
 verifyQuota().catch(error => { process.stderr.write(String(error.stack)); process.exitCode = 1; });
 """
-        result = subprocess.run(["node"], input=harness + render_code + assertions,
-                                text=True, capture_output=True, timeout=5)
+        result = run_node_fixture(harness + render_code + assertions)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_monitor_project_groups_sheets_and_polling(self):
@@ -723,8 +724,7 @@ tasks = [{task_id: "initial", project: "Initial", status: "running", round: 1,
 verifyProjects(["Initial"]);
 verifyProjectDate(0, null);
 """
-        result = subprocess.run(["node"], input=harness + render_code + assertions,
-                                text=True, capture_output=True, timeout=5)
+        result = run_node_fixture(harness + render_code + assertions)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for JavaScript syntax verification")

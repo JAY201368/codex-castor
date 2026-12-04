@@ -1,4 +1,4 @@
-"""Native fixture executables for the integration tests."""
+"""Cross-platform helpers for running test fixtures."""
 
 import atexit
 import os
@@ -35,6 +35,17 @@ def script_executable(path, body):
         path.write_text(body, encoding="utf-8")
         path.chmod(0o755)
     return path
+
+
+def run_node_fixture(script, *args):
+    with tempfile.TemporaryDirectory() as directory:
+        fixture = Path(directory) / "fixture.cjs"
+        fixture.write_text(script, encoding="utf-8")
+        # Run the fixture directly and allow for slow Node starts on Windows CI.
+        return subprocess.run(
+            ["node", fixture, *args], stdin=subprocess.DEVNULL,
+            capture_output=True, encoding="utf-8", timeout=30,
+        )
 
 
 def environment():
