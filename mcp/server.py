@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 
 SERVER_NAME = "codex-castor"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", DEFAULT_PROTOCOL_VERSION, "2025-06-18", "2025-11-25")
 
@@ -326,27 +326,27 @@ def resolve_config_defaults(workdir: Path) -> Dict[str, Optional[str]]:
 
 def set_round_model(
     meta: Dict[str, Any], args: Dict[str, Any], workdir: Path, cmd: List[str],
+    *, previous_settings: Optional[Dict[str, Any]] = None,
 ) -> None:
     meta.update(resolve_config_defaults(workdir))
+    previous_settings = previous_settings or {}
     for field in MODEL_FIELDS:
         override = nonempty_string(args.get(field))
+        value = override or nonempty_string(previous_settings.get(field))
         effective = f"effective_{field}"
         source = f"{field}_source"
         if override:
             meta[field] = override
-            meta[effective] = override
-            meta[source] = "override"
-            if field == "model":
-                cmd.extend(["-m", override])
-            else:
-                cmd.extend(["-c", f"model_reasoning_effort={json.dumps(override, ensure_ascii=False)}"])
-        elif meta.get(effective) or meta.get(field):
-            # Older task metadata only records the last requested override.
-            meta[effective] = meta.get(effective) or meta[field]
-            if meta.get(source) not in ("runtime_rollout", "override"):
-                meta[source] = "previous_round"
         else:
             meta.setdefault(field, None)
+        if value:
+            meta[effective] = value
+            meta[source] = "override" if override else "previous_round"
+            if field == "model":
+                cmd.extend(["-m", value])
+            else:
+                cmd.extend(["-c", f"model_reasoning_effort={json.dumps(value, ensure_ascii=False)}"])
+        else:
             meta[effective] = meta[f"config_{field}"]
             meta[source] = meta[f"config_{field}_source"] or "unknown"
 
@@ -1429,6 +1429,7 @@ def resume_codex_round(
     session_id = args.get("session_id")
     task_dir = TASKS_ROOT / task_id
     meta: Dict[str, Any]
+    previous = None
     loaded = read_json_safe(task_dir / "meta.json")
     if args.get("task_id") and not loaded:
         raise ValueError(f"Unknown task_id: {task_id}")
@@ -1496,17 +1497,25 @@ def resume_codex_round(
         "--json",
     ]
 
-    set_round_model(meta, args, effective_workdir, cmd)
+    # Only rollout entries appended by this invocation confirm the new round's settings.
+    meta["_rollout_round_start"] = rollout_start_position(str(session_id))
+    prior_runtime = (probe_rollout_runtime(str(session_id)) or {}) if meta["_rollout_round_start"] else {}
+    meta["_rollout_usage_baseline"] = prior_runtime.get("usage")
+    previous_settings = {field: prior_runtime.get(field) for field in MODEL_FIELDS}
+    if previous and session_id == meta.get("session_id"):
+        # The saved round takes precedence over a rollout that may end before that round.
+        for field in MODEL_FIELDS:
+            previous_settings[field] = (
+                nonempty_string(previous.get(field))
+                or nonempty_string(meta.get(f"effective_{field}"))
+                or nonempty_string(meta.get(field))
+                or previous_settings[field]
+            )
+    set_round_model(meta, args, effective_workdir, cmd, previous_settings=previous_settings)
     set_round_service_tier(meta, args, effective_workdir, cmd)
     set_round_permission_mode(meta, args, cmd, is_resume=True)
     cmd.extend([str(session_id), "-"])
     meta["session_id"] = str(session_id)
-    # A resumed session appends to its rollout. Only entries written this round confirm its settings.
-    meta["_rollout_round_start"] = rollout_start_position(str(session_id))
-    meta["_rollout_usage_baseline"] = None
-    if meta["_rollout_round_start"]:
-        prior_runtime = probe_rollout_runtime(str(session_id))
-        meta["_rollout_usage_baseline"] = (prior_runtime or {}).get("usage")
 
     return execute_codex_round(
         req_id=req_id,
@@ -2265,8 +2274,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "name": "codex_resume",
         "description": (
             "Resume an existing Codex task/session with concrete review feedback or rework instructions "
-            "while preserving Codex's prior session memory and applying the configured Codex Castor "
-            "permission policy (full access by default). Runs asynchronously as a "
+            "while preserving Codex's prior session memory. Model and reasoning effort inherit independently "
+            "from the previous round when known, unless explicitly overridden. Applies the configured Codex "
+            "Castor permission policy (full access by default). Runs asynchronously as a "
             "background tool; do NOT poll after calling."
         ),
         "inputSchema": {
@@ -2294,11 +2304,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
                 "model": {
                     "type": "string",
-                    "description": "Optional Codex model override.",
+                    "description": "Override the Codex model for this round. Omit to inherit the previous round's "
+                                   "recorded model when available, or use the CLI default otherwise.",
                 },
                 "reasoning_effort": {
                     "type": "string",
-                    "description": "Optional Codex reasoning effort override.",
+                    "description": "Override the Codex reasoning effort for this round. Omit to inherit the "
+                                   "previous round's recorded effort when available, or use the CLI default otherwise.",
                 },
                 "fast_mode": FAST_MODE_INPUT,
                 "permission_mode": PERMISSION_MODE_INPUT,

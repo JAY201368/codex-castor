@@ -463,7 +463,7 @@ class ServerTests(ServerHarness):
 
     def test_json_rpc_protocol(self):
         initialized = self.receive(self.send("initialize", {"protocolVersion": "2025-03-26"}))
-        self.assertEqual(initialized["result"]["serverInfo"], {"name": "codex-castor", "version": "1.2.0"})
+        self.assertEqual(initialized["result"]["serverInfo"], {"name": "codex-castor", "version": "1.3.0"})
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-03-26")
         self.assertEqual(initialized["result"]["capabilities"], {
             "tools": {"listChanged": False}, "resources": {"listChanged": False}, "logging": {},
@@ -928,6 +928,33 @@ class ServerTests(ServerHarness):
                   "workspace_write", "override", resumed=True)
             check(self.call("codex_resume", permission_mode=None, **resume), "read_only", "castor_settings", resumed=True)
 
+    def test_resume_inherits_runtime_model_and_effort_after_permission_change(self):
+        (self.codex_home / "config.toml").write_text(
+            'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\n', encoding="utf-8",
+        )
+        self.append_rollout({"type": "turn_context", "payload": {"model": "gpt-6.1-terra", "effort": "high"}})
+        task_id = "permission-resume"
+        server = load_server()
+        with mock.patch.object(server, "STATE_ROOT", self.state):
+            server.save_settings({"permission_mode": "read_only"})
+            first = self.call("codex_dispatch", task_id=task_id, workdir=str(self.root), spec="implement",
+                              model="requested-model", reasoning_effort="xhigh")
+            self.assertEqual(first["effective_permission_mode"], "read_only")
+            self.assertEqual((first["effective_model"], first["effective_reasoning_effort"]), ("gpt-6.1-terra", "high"))
+
+            server.save_settings({"permission_mode": "full_access"})
+            resumed = self.call("codex_resume", task_id=task_id, feedback="continue with write access")
+
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(resumed["session_id"], first["session_id"])
+        self.assertEqual(resumed["effective_permission_mode"], "full_access")
+        invocation = read_json(self.state / "tasks" / task_id / "mock-report-r2.json")
+        args = invocation["args"]
+        self.assertEqual(args[args.index("--json") + 1:], [
+            "-m", "gpt-6.1-terra", "-c", 'model_reasoning_effort="high"',
+            "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust", SESSION, "-",
+        ])
+
     def test_service_tier_uses_runtime_settings_and_respects_resume_boundary(self):
         self.append_rollout(
             {"type": "event_msg", "payload": {"type": "thread_settings_applied", "thread_settings": {"service_tier": "priority"}}},
@@ -969,6 +996,10 @@ class ServerTests(ServerHarness):
         self.assertEqual((inherited["effective_reasoning_effort"], inherited["reasoning_effort_source"]),
                          ("medium", "previous_round"))
         self.assertEqual((inherited["config_model"], inherited["config_reasoning_effort"]), ("changed", "low"))
+        args = read_json(self.state / "tasks" / "project-defaults" / "mock-report-r2.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "project-model", "-c", 'model_reasoning_effort="medium"'])
 
         result = dispatch("overridden", model="round-one", reasoning_effort="high")
         self.assertEqual((result["effective_model"], result["model_source"]), ("round-one", "override"))
@@ -989,9 +1020,14 @@ class ServerTests(ServerHarness):
         model_index = args.index("-m")
         self.assertEqual(args[model_index:model_index + 4],
                          ["-m", "round-two", "-c", 'model_reasoning_effort="xhigh"'])
-        third = self.call("codex_resume", task_id="overridden", feedback="follow up")
-        self.assertEqual((third["effective_model"], third["model_source"]), ("round-two", "override"))
-        self.assertEqual((third["effective_reasoning_effort"], third["reasoning_effort_source"]), ("xhigh", "override"))
+        third = self.call("codex_resume", task_id="overridden", feedback="follow up", model="round-three")
+        self.assertEqual((third["effective_model"], third["model_source"]), ("round-three", "override"))
+        self.assertEqual((third["effective_reasoning_effort"], third["reasoning_effort_source"]),
+                         ("xhigh", "previous_round"))
+        args = read_json(task_dir / "mock-report-r3.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "round-three", "-c", 'model_reasoning_effort="xhigh"'])
 
     def test_live_rollout_and_activity_are_persisted_and_shared_with_monitor(self):
         (self.codex_home / "config.toml").write_text(
@@ -1063,7 +1099,7 @@ class ServerTests(ServerHarness):
         meta = self.await_meta("resumed", lambda item: item["round"] == 2 and item["last_event"] == "turn.started")
         self.assertIsNone(meta["finished_at"])
         self.assertIsNone(meta["usage"])
-        self.assertEqual((meta["effective_model"], meta["model_source"]), ("initial-runtime", "runtime_rollout"))
+        self.assertEqual((meta["effective_model"], meta["model_source"]), ("initial-runtime", "previous_round"))
         self.assertEqual((meta["effective_reasoning_effort"], meta["reasoning_effort_source"]), ("xhigh", "override"))
         self.append_rollout(
             {"type": "turn_context", "payload": {"model": "new-runtime", "effort": "low"}},
@@ -1076,6 +1112,10 @@ class ServerTests(ServerHarness):
         self.assertEqual((second["effective_model"], second["model_source"]), ("new-runtime", "runtime_rollout"))
         self.assertEqual((second["effective_reasoning_effort"], second["reasoning_effort_source"]), ("low", "runtime_rollout"))
         self.assertEqual(second["usage"], {"input_tokens": 24, "reasoning_output_tokens": 8, "total_tokens": 44})
+        args = read_json(self.state / "tasks" / "resumed" / "mock-report-r2.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "initial-runtime", "-c", 'model_reasoning_effort="xhigh"'])
 
     def test_progress_and_logging_are_opt_in_and_progress_is_increasing(self):
         initial = self.call("codex_dispatch", task_id="quiet", workdir=str(self.root), spec="implement")

@@ -33,17 +33,32 @@
       <marker id="arrow-blue" viewBox="0 0 10 10" markerWidth="8" markerHeight="8" refX="8.6" refY="5" orient="auto-start-reverse">
         <path d="M1 1Q4 3 9 5Q4 6.5 1 9" fill="none" stroke="#274c5b" stroke-linecap="round" stroke-width="1.2"/>
       </marker>
+      <path id="emblem-astrolabe" d="M9.4 13.4A29.4 29.4 0 1 0 60.7 40.1
+        M10.8 15.7A26.9 26.9 0 0 0 14.3 51.2M17.2 53.5A26.9 26.9 0 0 0 56.4 44.1
+        M5.7 31.5h2.4M12.2 52.6l3-3.1"/>
+      <path id="emblem-dragon" d="M18.4 2.5C25.8 4.3 32.6 9.7 35.2 15.7c-1.5 4.1.3 8 3.3 9.4.9-.9.3-4.4 1.2-6q.5-1.4 1.5-2.3
+        c-2.7 0-4.3-1.4-5.1-3.5q2.6 1.9 5.6 1.1c-2-.4-2.9-1.5-3.1-2.7q1.6 1.4 3.8 1.3c1.2-.1 1.9.4 2.7.9q1.4-.5 2.5.2 1 .3 1.5-.5l1.4.6q.7.6-.3 1.6
+        C48.3 16.2 47.7 18.1 45 18.6c-2.8 3.1.4 5.6 0 9.9.1 1.6-1.7 3.2-4.3 3.4-3.2.3-7.6.9-9.3 2.8q-.9 1.1-.1 2.6 1 1.3-.8 2.1L28.1 41q1.3.8 1.9 1.8l1.8.5q1 .2 1 1.3-.7-.6-1.4-.6H30q-.9 0-1.4-.9-.7-1.1-2-1.6-.9-.5 0-1.5L29 37.7q-1.8-1.5-1.7-2.9
+        C22.7 38 18.6 42.3 18.8 46.9c.2 5.4 5.7 8 10.7 5.7 4.6-2.2 9.4-8.4 15.2-9.6 4.2-.9 6.3 1.4 6.4 5.2-1.2-3.6-4.1-4.6-7.7-2.8-4.6 2.2-9.3 9.3-15.5 9.9-6.1.8-11.5-3-11.8-8.7-.3-5.8 5.3-13.5 14.1-15.7q1.9-.8.1-2.3-4.9-3.4-9 .1c0-4.2-3.4-8.5-8.5-7.9C15.6 15.9 10.9 11.1 4.7 9.6c6-1.7 11.9-1 17.9 1.6q1.5-3.4-4.2-8.7Z"/>
+      <path id="emblem-claws" d="M45 28.5q1.5.1 3-.7 1-.4 1.4.7l.8 1.3m-.6-.9q1.7.5 1.6 2.5m-1.3-2q.3 1.4-.5 1.7
+        M40.7 31.9q1.9.1 3.3-.5 1.1-.4 1.7.5l1 1m-.6-.6q1.6.4 1.5 2m-1.1-1.6q.4 1.2-.4 2.1
+        M24.4 37.2q-1 2.9-2.7 4.6-.7.7.3 2.4l.6 1.7q.4.6 1.9.6.7.1.6 1m-2-1.1q1.3.4.9 1.5"/>
+      <path id="emblem-ribs" d="M22.6 11.2q4.7 2 7.2 4.6c.5 5.3 1.9 8 6.7 9.7q4.3 1.7 2.3 4.6
+        M14.3 19.9q6.2-3.9 13.8-3.3c-2.9 3-5 6.8-6.3 11.1M42.3 19q-2 3.4-.6 7.4 1 2.8-1.5 4.6"/>
+      <circle id="emblem-eye" cx="46.4" cy="15" r=".83"/>
+      <g id="emblem-stars">
+        <path d="M54.5 5.2c.7 3.9 1.5 4.7 5.4 5.4-3.9.7-4.7 1.5-5.4 5.4-.7-3.9-1.5-4.7-5.4-5.4 3.9-.7 4.7-1.5 5.4-5.4Z"/>
+        <circle cx="58.7" cy="14.6" r="1"/>
+      </g>
       <symbol id="emblem" viewBox="0 0 64 64">
-        <g fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M24 8C11 12 5 23 7 35c1 4 2 7 4 10m2-28 3 2m-8 5 4 1"/>
-          <path d="M46 42C38 53 25 57 13 48m35-5c-6 12-19 18-31 12"/>
+        <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+          <use href="#emblem-astrolabe" stroke-width="1.45"/>
+          <use href="#emblem-claws" stroke-width="1.35"/>
         </g>
-        <path fill="currentColor" d="M17.2 48.2c4.8-4.1 7.1-9.3 7.7-15.2l-3.6-1.3 4.3-2.6c.5-2.6 1.5-5 3-7.1l-3.1-2.2 4.8-1c1-1 2.2-1.9 3.4-2.6-2.9-2.2-5.9-3.6-9.1-4.1 4.2-1 8.4.3 11.7 3 .2-2.4-.2-4.8-1.3-6.8 3 1.6 4.8 4.5 5.1 7.8 2 .6 3.9 1.6 5.5 3.1 2.5 1.1 5 2.4 7.3 4.1 1.1.8 1.9 1.4 2.4 1.3-.3 1.4-.9 2.7-1.9 3.6-1 .9-2.4 1.3-4.1 1l-1.5-.3-1 2-1.1-2.3-4.5-.6c-.8-.1-1.2.4-.8 1l1.2 1.5 6.4 1.8c.9.3 1.2 1.1.6 1.9-1.1 1.4-2.8 2.2-5.1 2.2-1.4 0-2.8-.3-4.2-.8l-1.5 1.7-.4-2.3c-1-.4-1.9-.9-2.8-1.5-2.1 4.3-2.1 9.2.2 13.7-5.8 3.6-13.5 4.3-19.6.1Z"/>
-        <path fill="none" stroke="var(--vellum)" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" d="M30.5 23.5c-3.2 5.2-2.6 13-8.2 21.5M35.5 34.5c-1.2 3.5-1.1 7.2-.2 10.2"/>
-        <path fill="var(--vellum)" d="M39.5 22.8c1.5-.3 3 .2 4.1 1.2-1.4.8-2.9.8-4.1.2-.4-.4-.4-1 0-1.4Z"/>
-        <circle cx="51.2" cy="26.2" r="0.85" fill="var(--vellum)"/>
-        <circle cx="56" cy="21" r="1.6" fill="currentColor"/>
-        <path fill="#2563eb" d="M47 7.5l1.6 3.9L53 13l-4.4 1.6-1.6 3.9-1.6-3.9L41 13l4.4-1.6Z"/>
+        <use href="#emblem-dragon" fill="currentColor"/>
+        <use href="#emblem-ribs" fill="none" stroke="var(--vellum)" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <use href="#emblem-eye" fill="var(--vellum)"/>
+        <use href="#emblem-stars" fill="#2563eb"/>
       </symbol>
       <symbol id="compass-icon" viewBox="0 0 48 48">
         <g fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
@@ -734,13 +749,18 @@ py -3 scripts/install.py</code></pre>
         <path d="M61 8c8-4 13 4 21 4 11-1 13 10 21 13 8 4 5 11 9 19 6 9 1 16 2 24 2 9-9 13-9 22-3 9-13 9-18 16-6 8-15 3-24 8-7 3-15-3-23-3-10 1-14-9-22-12-8-4-5-12-10-19-5-8 0-16-3-24-3-8 7-13 7-22 1-9 12-12 16-18 7-8 15-4 22-9 4-2 8-1 11 1Z" fill="url(#wax-fill)" stroke="#76271f" stroke-width="2" filter="url(#ink-roughen)"/>
         <circle cx="60" cy="59" r="43" fill="none" stroke="#e37a5b" stroke-opacity=".65" stroke-width="2"/>
         <circle cx="60" cy="59" r="40" fill="none" stroke="#64201b" stroke-opacity=".78" stroke-width="1.2" stroke-dasharray="2 2"/>
-        <path transform="translate(33.7 28.5) scale(.84)" fill="none" stroke="#f1b08a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
-              d="M24 8C11 12 5 23 7 35c1 4 2 7 4 10m2-28 3 2m-8 5 4 1
-                 M44 43C36 53 25 57 13 48m35-4c-6 11-19 17-31 11
-                 M50 38.5l2-.5c2-1 3-4 1-6-4-4-7-8-9-11l-1-6-3 2-5-7-1 7c-5 3-8 8-9 14-1 7-3 13-8 17 6 5 14 4 20 0-3-4-3-9 0-14l6.7 3.8
-                 M30 24c-3 5-2 13-8 21m16-24c0 6 2 11 7 15m-6-8 7-3m-2.5 4.8h.1
-                 M50.3 40.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0Z
-                 M47 7.5l1.6 3.9L53 13l-4.4 1.6-1.6 3.9-1.6-3.9L41 13l4.4-1.6ZM56 21h.1"/>
+        <g transform="translate(34.6 28.2) scale(.8)">
+          <g fill="none" stroke="#f1b08a" stroke-linecap="round" stroke-linejoin="round">
+            <use href="#emblem-astrolabe" stroke-width="1.25"/>
+            <use href="#emblem-dragon" stroke-width="1.15"/>
+            <use href="#emblem-claws" stroke-width="1.1"/>
+            <use href="#emblem-ribs" stroke-width=".95"/>
+          </g>
+          <g fill="#f1b08a">
+            <use href="#emblem-eye"/>
+            <use href="#emblem-stars"/>
+          </g>
+        </g>
         <text fill="#ffe0ae" font-family="Georgia, serif" font-size="7.6" letter-spacing=".55"><textPath href="#wax-legend" startOffset="50%" text-anchor="middle">CODEX CASTOR · MMXXVI</textPath></text>
         <text x="60" y="88" text-anchor="middle" fill="#ffe0ae" font-family="var(--display)" font-size="9">MIT · MMXXVI</text>
       </svg>

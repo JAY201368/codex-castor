@@ -28,12 +28,13 @@ Structure every `spec` with these sections:
 ## 2. Model Selection & Explicit Routing
 
 - **Query live available models first**: Before the first `codex_dispatch` in a session (no manually maintained static model list), inspect `~/.codex/models_cache.json` to read the current `models` list (`slug`, `description`, `supported_reasoning_levels`)—filtering out legacy/previous-generation models unless requested. If `models_cache.json` is unavailable, inspect `~/.codex/config.toml` as fallback.
-- **Always pass explicit `model` and `reasoning_effort`**: Do **not** leave `model` omitted/`default` on `codex_dispatch`. Choose the model and `reasoning_effort` explicitly based on task complexity and the live model descriptions:
+- **Choose the initial model and effort.** Pass both `model` and `reasoning_effort` to `codex_dispatch`. Use the live model descriptions and the task's complexity to choose a tier, then give the reason in the dispatch notice.
   - **Simple / lightweight** (small bug fixes, single-file copy/style tweaks, straightforward unit tests): fast/affordable tier (e.g., `medium` or `high`).
   - **Standard implementation** (multi-file features, routine refactors, test suites): go-to everyday coding tier (e.g., `medium` or `high`).
   - **Complex / high-risk** (cross-module architecture refactors, tricky concurrency/state/security bugs, repeated rework): most capable tier (e.g., `high` or `xhigh`).
   - **Visual / UI-heavy or computer-use work**: visual-specialist tier when present in the live cache.
-- **Always display the explicit model**: Start `toolSummary` for every `codex_dispatch` and `codex_resume` with `[<model>·<effort>]` (for example `[gpt-6.2-sol·high] Implement auth tests`), and state the exact chosen `model` and `reasoning_effort` (plus a brief reason for the tier) in the dispatch notice.
+- **Keep the previous settings on resume.** `codex_resume` inherits the previous round's effective model and reasoning effort when available and passes them to Codex. Set either field explicitly to override it. A permission change can use the inherited model and effort.
+- **Report the effective model and effort.** Start `toolSummary` for every `codex_dispatch` and `codex_resume` with `[<model>·<effort>]` using the chosen or inherited values. The summary is a display label. Use the tool arguments to request a change.
 
 ## 3. Asynchronous Dispatch & Zero-Polling Iron Rule
 
