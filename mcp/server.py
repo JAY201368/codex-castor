@@ -169,6 +169,44 @@ def detect_git_root(workdir: Path) -> Optional[Path]:
     return None
 
 
+def detect_git_root_for_path(path: Path) -> Optional[Path]:
+    probe = path
+    while not probe.is_dir():
+        parent = probe.parent
+        if parent == probe:
+            return None
+        probe = parent
+    return detect_git_root(probe)
+
+
+def resolve_git_diff_base(root: Path) -> Optional[str]:
+    rc, commit, _ = run_git(["rev-parse", "--verify", "HEAD"], root)
+    if rc == 0 and commit:
+        return commit
+    rc, _, _ = run_git(["symbolic-ref", "--quiet", "HEAD"], root)
+    if rc != 0:
+        return None
+    rc, empty_tree, _ = run_git(["hash-object", "-t", "tree", "--stdin"], root)
+    return empty_tree if rc == 0 and empty_tree else None
+
+
+def update_direct_diff_base(meta: Dict[str, Any], workdir: Path) -> None:
+    root = detect_git_root(workdir)
+    base = meta.get("base_commit")
+    recorded = meta.get("base_root")
+    previous_root = Path(recorded) if recorded else None
+    if root and base and "base_root" not in meta:
+        previous_dir = Path(meta.get("effective_workdir") or workdir)
+        previous_root = detect_git_root_for_path(previous_dir) or root
+
+    meta["base_root"] = str(root) if root else None
+    if root and root == previous_root and base:
+        rc, _, _ = run_git(["rev-parse", "--verify", "--end-of-options", f"{base}^{{tree}}"], root)
+        if rc == 0:
+            return
+    meta["base_commit"] = resolve_git_diff_base(root) if root else None
+
+
 def codex_home_dir() -> Path:
     return Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expanduser()
 
@@ -1234,7 +1272,7 @@ def execute_codex_round(
     notify_activity(meta, progress_token, event_count + 1)
 
     report = parse_report_file(report_path, last_agent_message)
-    base_commit = meta.get("worktree", {}).get("base_commit")
+    base_commit = (meta.get("worktree") or {}).get("base_commit") or meta.get("base_commit")
     git_summary = collect_git_summary(effective_workdir, base_commit=base_commit)
 
     stderr_tail = ""
@@ -1376,9 +1414,12 @@ def handle_codex_dispatch(
         "session_id": None,
         "requested_workdir": str(workdir),
         "effective_workdir": str(effective_workdir),
+        "base_commit": worktree_info["base_commit"],
         "worktree": worktree_info,
         "pid": None,
     }
+    if not use_worktree:
+        update_direct_diff_base(meta, effective_workdir)
     if title := nonempty_string(args.get("title")):
         meta["title"] = title
     set_round_model(meta, args, effective_workdir, cmd)
@@ -1447,7 +1488,6 @@ def resume_codex_round(
             effective_workdir = Path(meta["effective_workdir"]).resolve()
         else:
             effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
-            meta.update(requested_workdir=str(effective_workdir), effective_workdir=str(effective_workdir))
     else:
         task_dir.mkdir(parents=True, exist_ok=True)
         effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
@@ -1461,6 +1501,7 @@ def resume_codex_round(
             "session_id": str(session_id),
             "requested_workdir": str(effective_workdir),
             "effective_workdir": str(effective_workdir),
+            "base_commit": None,
             "worktree": {"enabled": False, "repo_root": None, "path": None, "branch": None, "base_commit": None},
         }
 
@@ -1468,6 +1509,11 @@ def resume_codex_round(
         raise ValueError(f"No Codex session_id recorded for task '{task_id}'; cannot resume.")
     if not effective_workdir.is_dir():
         raise ValueError(f"Working directory no longer exists: {effective_workdir}")
+
+    if not (meta.get("worktree") or {}).get("enabled"):
+        update_direct_diff_base(meta, effective_workdir)
+    if not args.get("task_id"):
+        meta.update(requested_workdir=str(effective_workdir), effective_workdir=str(effective_workdir))
 
     feedback_text = args.get("feedback")
     feedback_file_raw = args.get("feedback_file")
