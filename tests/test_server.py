@@ -836,6 +836,56 @@ class ServerTests(ServerHarness):
         self.assertIn("2 insertions(+)", second["git"]["diff_stat"])
         self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", initial_full))
 
+    def test_direct_workdir_recaptures_baseline_when_nested_repository_disappears(self):
+        outer = self.make_repo()
+        for entry in ("task_id", "session_id"):
+            with self.subTest(entry=entry):
+                nested = outer / entry
+                self.git(outer, "clone", "-q", str(outer), str(nested))
+                workdir = nested / "subdir"
+                workdir.mkdir()
+                if entry == "task_id":
+                    first = self.call("codex_dispatch", task_id="nested", workdir=str(workdir),
+                                      spec="commit: nested round")
+                    resume_args = {"task_id": first["task_id"]}
+                else:
+                    first = self.call("codex_resume", session_id=SESSION, workdir=str(workdir),
+                                      feedback="commit: nested round")
+                    resume_args = {"session_id": SESSION, "workdir": str(outer)}
+                meta_path = Path(first["artifacts"]["task_dir"]) / "meta.json"
+                initial_meta = read_json(meta_path)
+
+                (nested / ".git").rename(self.root / f"{entry}.git")
+                (outer / "tracked.txt").write_text(f"outer change for {entry}\n", encoding="utf-8")
+                self.git(outer, "-c", "user.name=Test User", "-c", "user.email=test@example.invalid",
+                         "-c", "commit.gpgSign=false", "commit", "-qam", "Advance outer HEAD")
+                outer_base = self.git(outer, "rev-parse", "HEAD")
+                second = self.call("codex_resume", **resume_args, feedback="commit: outer round")
+                self.assertEqual(second["git"]["diff_stat"], self.git(outer, "diff", "--stat", outer_base))
+                self.assertEqual(initial_meta["base_root"], str(nested))
+                resumed_meta = read_json(meta_path)
+                self.assertEqual(resumed_meta["base_root"], str(outer))
+                self.assertEqual(resumed_meta["base_commit"], outer_base)
+
+    def test_direct_workdir_recovers_legacy_baseline_only_when_unresolvable(self):
+        workdir = self.make_repo()
+        for valid in (True, False):
+            with self.subTest(valid=valid):
+                task_id = f"legacy-{valid}"
+                initial = self.git(workdir, "rev-parse", "HEAD")
+                first = self.call("codex_dispatch", task_id=task_id, workdir=str(workdir), spec="commit: first")
+                meta_path = Path(first["artifacts"]["task_dir"]) / "meta.json"
+                meta = read_json(meta_path)
+                meta.pop("base_root")
+                if not valid:
+                    meta["base_commit"] = "0" * len(initial)
+                meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+                expected = initial if valid else self.git(workdir, "rev-parse", "HEAD")
+                second = self.call("codex_resume", task_id=task_id, feedback="commit: second")
+                self.assertEqual(second["git"]["diff_stat"], self.git(workdir, "diff", "--stat", expected))
+                self.assertEqual(read_json(meta_path)["base_root"], str(workdir))
+
     def test_direct_workdir_initializes_baseline_when_resuming_legacy_task(self):
         workdir = self.make_repo()
         self.call("codex_dispatch", task_id="legacy", workdir=str(workdir), spec="commit: before upgrade")

@@ -179,17 +179,32 @@ def detect_git_root_for_path(path: Path) -> Optional[Path]:
     return detect_git_root(probe)
 
 
-def resolve_git_diff_base(workdir: Path) -> Optional[str]:
-    if detect_git_root(workdir) is None:
-        return None
-    rc, commit, _ = run_git(["rev-parse", "--verify", "HEAD"], workdir)
+def resolve_git_diff_base(root: Path) -> Optional[str]:
+    rc, commit, _ = run_git(["rev-parse", "--verify", "HEAD"], root)
     if rc == 0 and commit:
         return commit
-    rc, _, _ = run_git(["symbolic-ref", "--quiet", "HEAD"], workdir)
+    rc, _, _ = run_git(["symbolic-ref", "--quiet", "HEAD"], root)
     if rc != 0:
         return None
-    rc, empty_tree, _ = run_git(["hash-object", "-t", "tree", "--stdin"], workdir)
+    rc, empty_tree, _ = run_git(["hash-object", "-t", "tree", "--stdin"], root)
     return empty_tree if rc == 0 and empty_tree else None
+
+
+def update_direct_diff_base(meta: Dict[str, Any], workdir: Path) -> None:
+    root = detect_git_root(workdir)
+    base = meta.get("base_commit")
+    recorded = meta.get("base_root")
+    previous_root = Path(recorded) if recorded else None
+    if root and base and "base_root" not in meta:
+        previous_dir = Path(meta.get("effective_workdir") or workdir)
+        previous_root = detect_git_root_for_path(previous_dir) or root
+
+    meta["base_root"] = str(root) if root else None
+    if root and root == previous_root and base:
+        rc, _, _ = run_git(["rev-parse", "--verify", "--end-of-options", f"{base}^{{tree}}"], root)
+        if rc == 0:
+            return
+    meta["base_commit"] = resolve_git_diff_base(root) if root else None
 
 
 def codex_home_dir() -> Path:
@@ -1389,7 +1404,6 @@ def handle_codex_dispatch(
         "--json",
     ]
 
-    direct_base_commit = None if use_worktree else resolve_git_diff_base(effective_workdir)
     meta: Dict[str, Any] = {
         "task_id": task_id,
         "created_at": utc_now_iso(),
@@ -1400,10 +1414,12 @@ def handle_codex_dispatch(
         "session_id": None,
         "requested_workdir": str(workdir),
         "effective_workdir": str(effective_workdir),
-        "base_commit": worktree_info["base_commit"] or direct_base_commit,
+        "base_commit": worktree_info["base_commit"],
         "worktree": worktree_info,
         "pid": None,
     }
+    if not use_worktree:
+        update_direct_diff_base(meta, effective_workdir)
     if title := nonempty_string(args.get("title")):
         meta["title"] = title
     set_round_model(meta, args, effective_workdir, cmd)
@@ -1457,7 +1473,6 @@ def resume_codex_round(
     loaded = read_json_safe(task_dir / "meta.json")
     if args.get("task_id") and not loaded:
         raise ValueError(f"Unknown task_id: {task_id}")
-    previous_workdir: Optional[Path] = None
     if loaded:
         if not args.get("task_id") and session_id != loaded.get("session_id"):
             raise ValueError(f"Task ID '{task_id}' is already used by another session. Pass the intended task_id.")
@@ -1471,11 +1486,7 @@ def resume_codex_round(
         if args.get("task_id"):
             effective_workdir = Path(meta["effective_workdir"]).resolve()
         else:
-            previous_workdir_raw = meta.get("effective_workdir")
-            if isinstance(previous_workdir_raw, str) and previous_workdir_raw:
-                previous_workdir = Path(previous_workdir_raw).expanduser().resolve()
             effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
-            meta.update(requested_workdir=str(effective_workdir), effective_workdir=str(effective_workdir))
     else:
         task_dir.mkdir(parents=True, exist_ok=True)
         effective_workdir = Path(str(args["workdir"])).expanduser().resolve()
@@ -1498,17 +1509,10 @@ def resume_codex_round(
     if not effective_workdir.is_dir():
         raise ValueError(f"Working directory no longer exists: {effective_workdir}")
 
-    if loaded:
-        existing_base = (meta.get("worktree") or {}).get("base_commit") or meta.get("base_commit")
-        if not args.get("task_id"):
-            previous_git_root = detect_git_root_for_path(previous_workdir) if previous_workdir else None
-            current_git_root = detect_git_root(effective_workdir)
-            if current_git_root != previous_git_root or not existing_base:
-                meta["base_commit"] = resolve_git_diff_base(effective_workdir)
-        elif not existing_base:
-            meta["base_commit"] = resolve_git_diff_base(effective_workdir)
-    else:
-        meta["base_commit"] = resolve_git_diff_base(effective_workdir)
+    if not (meta.get("worktree") or {}).get("enabled"):
+        update_direct_diff_base(meta, effective_workdir)
+    if not args.get("task_id"):
+        meta.update(requested_workdir=str(effective_workdir), effective_workdir=str(effective_workdir))
 
     feedback_text = args.get("feedback")
     feedback_file_raw = args.get("feedback_file")
