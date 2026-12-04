@@ -21,12 +21,13 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
+from concurrent.futures import Future, TimeoutError as FutureTimeoutError
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 
 SERVER_NAME = "codex-castor"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", DEFAULT_PROTOCOL_VERSION, "2025-06-18", "2025-11-25")
 
@@ -36,6 +37,7 @@ if str(BASE_DIR) not in sys.path:
 
 import telemetry
 from castor_platform import WINDOWS, build_env, configure_stdio, executable_path, find_codex, pid_alive, read_json_file
+from composer_bridge import ComposerBridge
 
 if WINDOWS:
     from windows_process import CANCEL_EXIT_CODE
@@ -53,9 +55,12 @@ TASKS_ROOT = STATE_ROOT / "tasks"
 WORKTREES_ROOT = STATE_ROOT / "worktrees"
 QUOTA_PATH = STATE_ROOT / "quota.json"
 QUOTA_LOCK = threading.Lock()
-QUOTA_REFRESH_DONE = threading.Condition(QUOTA_LOCK)
-QUOTA_REFRESH_IN_FLIGHT = False
+QUOTA_STOPPING = threading.Event()
+QUOTA_REFRESH_IN_FLIGHT: Optional[Future[Optional[Dict[str, Any]]]] = None
 QUOTA_BOOTSTRAP_ATTEMPTED = False
+SETTINGS_PATH = STATE_ROOT / "settings.json"
+SETTINGS_LOCK = threading.Lock()
+COMPOSER_BRIDGE: Optional[ComposerBridge] = None
 
 STDOUT_LOCK = threading.Lock()
 LOG_LEVEL_LOCK = threading.Lock()
@@ -69,6 +74,11 @@ MODEL_FIELDS = ("model", "reasoning_effort")
 MODEL_RESULT_FIELDS = tuple(
     key for field in MODEL_FIELDS for key in (f"effective_{field}", f"{field}_source", f"config_{field}")
 )
+SERVICE_TIER_FIELDS = ("fast_mode", "service_tier", "effective_service_tier", "service_tier_source", "config_service_tier")
+FAST_SERVICE_TIERS = ("fast", "priority")
+PERMISSION_MODES = ("full_access", "approve_for_me", "workspace_write", "read_only")
+DEFAULT_PERMISSION_MODE = "full_access"
+PERMISSION_FIELDS = ("permission_mode", "effective_permission_mode", "permission_mode_source")
 TOKEN_USAGE_FIELDS = telemetry.TOKEN_FIELDS
 
 
@@ -196,6 +206,32 @@ def quota_cache_path() -> Path:
     return STATE_ROOT / QUOTA_PATH.name
 
 
+def settings_path() -> Path:
+    return STATE_ROOT / SETTINGS_PATH.name
+
+
+def load_settings() -> Dict[str, Any]:
+    data = read_json_safe(settings_path()) or {}
+    raw_mode = data.get("permission_mode")
+    return {
+        "fast_mode": bool(data.get("fast_mode", False)),
+        "permission_mode": raw_mode if raw_mode in PERMISSION_MODES else DEFAULT_PERMISSION_MODE,
+    }
+
+
+def save_settings(updates: Dict[str, Any]) -> Dict[str, Any]:
+    with SETTINGS_LOCK:
+        current = load_settings()
+        if isinstance(updates.get("fast_mode"), bool):
+            current["fast_mode"] = updates["fast_mode"]
+        if updates.get("permission_mode") in PERMISSION_MODES:
+            current["permission_mode"] = updates["permission_mode"]
+        telemetry.write_meta(settings_path(), current)
+    if bridge := COMPOSER_BRIDGE:
+        bridge.broadcast_state()
+    return current
+
+
 def format_quota_window_label(duration_mins: Optional[int], slot: str) -> str:
     if type(duration_mins) is not int or duration_mins <= 0:
         return slot
@@ -257,28 +293,46 @@ def normalize_quota_payload(payload: Any, *, updated_at: Optional[str] = None) -
     return None
 
 
-def parse_codex_config_toml(path: Path) -> Tuple[Optional[str], Optional[str]]:
+def read_codex_config_fields(path: Path, fields: Tuple[str, ...]) -> Dict[str, Any]:
     if not path.is_file():
-        return None, None
+        return {}
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeError):
-        return None, None
+        return {}
     try:
         import tomllib
 
-        config = tomllib.loads(text)
-        return nonempty_string(config.get("model")), nonempty_string(config.get("model_reasoning_effort"))
+        return tomllib.loads(text)
     except (ImportError, ValueError):
         config = {}
         for line in text.splitlines():
             line = line.strip()
             if line.startswith("["):
                 break
-            match = re.match(r"""^(model|model_reasoning_effort)\s*=\s*["']([^"']+)["']""", line)
-            if match:
+            match = re.match(r"""^(\w+)\s*=\s*["']([^"']+)["']""", line)
+            if match and match[1] in fields:
                 config[match[1]] = match[2]
-        return nonempty_string(config.get("model")), nonempty_string(config.get("model_reasoning_effort"))
+        return config
+
+
+def parse_codex_config_toml(path: Path) -> Tuple[Optional[str], Optional[str]]:
+    config = read_codex_config_fields(path, ("model", "model_reasoning_effort"))
+    return nonempty_string(config.get("model")), nonempty_string(config.get("model_reasoning_effort"))
+
+
+def parse_codex_service_tier(path: Path) -> Optional[str]:
+    config = read_codex_config_fields(path, ("service_tier",))
+    return nonempty_string(config.get("service_tier"))
+
+
+def resolve_config_service_tier(workdir: Path) -> Tuple[Optional[str], Optional[str]]:
+    project_path = (detect_git_root(workdir) or workdir) / ".codex" / "config.toml"
+    if project := parse_codex_service_tier(project_path):
+        return project, "project_config"
+    if user := parse_codex_service_tier(codex_home_dir() / "config.toml"):
+        return user, "user_config"
+    return None, None
 
 
 def resolve_config_defaults(workdir: Path) -> Dict[str, Optional[str]]:
@@ -318,6 +372,75 @@ def set_round_model(
             meta.setdefault(field, None)
             meta[effective] = meta[f"config_{field}"]
             meta[source] = meta[f"config_{field}_source"] or "unknown"
+
+
+def fast_mode_override(args: Dict[str, Any]) -> Optional[bool]:
+    override = args.get("fast_mode")
+    if override is not None and type(override) is not bool:
+        raise ValueError("fast_mode must be a boolean")
+    return override
+
+
+def set_round_service_tier(
+    meta: Dict[str, Any], args: Dict[str, Any], workdir: Path, cmd: List[str],
+) -> None:
+    override = fast_mode_override(args)
+    enabled = load_settings()["fast_mode"] if override is None else override
+    config_tier, _ = resolve_config_service_tier(workdir)
+    tier = "fast" if enabled else "default"
+    if enabled or (config_tier or "").lower() in FAST_SERVICE_TIERS:
+        cmd.extend(["-c", f'service_tier="{tier}"'])
+    meta.update(
+        fast_mode=enabled,
+        service_tier=tier,
+        effective_service_tier=tier,
+        service_tier_source="castor_settings" if override is None else "override",
+        config_service_tier=config_tier,
+    )
+
+
+def permission_mode_override(args: Dict[str, Any]) -> Optional[str]:
+    override = args.get("permission_mode")
+    if override is None:
+        return None
+    if not isinstance(override, str) or override not in PERMISSION_MODES:
+        raise ValueError(f"permission_mode must be one of: {', '.join(PERMISSION_MODES)}")
+    return override
+
+
+def set_composer_permission_mode(mode: str) -> Dict[str, Any]:
+    if not isinstance(mode, str) or mode not in PERMISSION_MODES:
+        raise ValueError(f"permission_mode must be one of: {', '.join(PERMISSION_MODES)}")
+    return save_settings({"permission_mode": mode})
+
+
+def permission_mode_cli_args(mode: str, *, is_resume: bool = False) -> List[str]:
+    if mode == "full_access":
+        return ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
+    if mode == "approve_for_me":
+        if not is_resume:
+            return ["--approve-for-me"]
+        return [
+            "-c", 'sandbox_mode="workspace-write"',
+            "-c", 'approval_policy="on-request"',
+            "-c", 'approvals_reviewer="auto_review"',
+        ]
+    sandbox = {"workspace_write": "workspace-write", "read_only": "read-only"}[mode]
+    sandbox_args = ["-c", f'sandbox_mode="{sandbox}"'] if is_resume else ["-s", sandbox]
+    return [*sandbox_args, "-c", 'approval_policy="never"']
+
+
+def set_round_permission_mode(
+    meta: Dict[str, Any], args: Dict[str, Any], cmd: List[str], *, is_resume: bool = False,
+) -> None:
+    override = permission_mode_override(args)
+    mode = load_settings()["permission_mode"] if override is None else override
+    cmd.extend(permission_mode_cli_args(mode, is_resume=is_resume))
+    meta.update(
+        permission_mode=mode,
+        effective_permission_mode=mode,
+        permission_mode_source="castor_settings" if override is None else "override",
+    )
 
 
 def find_rollout_file(session_id: str) -> Optional[Path]:
@@ -369,6 +492,7 @@ def probe_rollout_runtime(
         return None
     turn = None
     token_count = None
+    service_tier = None
     found = False
     try:
         with path.open("rb") as stream:
@@ -388,10 +512,14 @@ def probe_rollout_runtime(
                 payload = event.get("payload")
                 if turn is None and event.get("type") == "turn_context":
                     turn = payload if isinstance(payload, dict) else {}
-                elif token_count is None and event.get("type") == "event_msg" and isinstance(payload, dict):
-                    if payload.get("type") == "token_count":
+                elif event.get("type") == "event_msg" and isinstance(payload, dict):
+                    if token_count is None and payload.get("type") == "token_count":
                         token_count = payload
-                if turn is not None and token_count is not None:
+                    if service_tier is None and payload.get("type") == "thread_settings_applied":
+                        settings = payload.get("thread_settings")
+                        if isinstance(settings, dict):
+                            service_tier = nonempty_string(settings.get("service_tier"))
+                if turn is not None and token_count is not None and service_tier is not None:
                     break
     except OSError:
         return None
@@ -410,6 +538,7 @@ def probe_rollout_runtime(
     return {
         "model": nonempty_string(turn.get("model")) or nonempty_string(settings.get("model")),
         "reasoning_effort": nonempty_string(turn.get("effort")) or nonempty_string(settings.get("reasoning_effort")),
+        "service_tier": service_tier or nonempty_string(turn.get("service_tier")),
         "usage": usage or None,
     }
 
@@ -428,6 +557,9 @@ def refresh_rollout_metadata(meta: Dict[str, Any]) -> bool:
             updates[f"{field}_source"] = "runtime_rollout"
     if runtime["usage"] is not None and not meta.get("_turn_usage_reported"):
         updates["usage"] = runtime["usage"]
+    if tier := runtime.get("service_tier"):
+        updates.update(effective_service_tier=tier, service_tier_source="runtime_rollout",
+                       fast_mode=tier.lower() in FAST_SERVICE_TIERS)
     changed = any(meta.get(key) != value for key, value in updates.items())
     meta.update(updates)
     return changed
@@ -480,13 +612,13 @@ def terminate_process_group(proc: Optional[subprocess.Popen], pid: Optional[int]
     return sent
 
 
-def launch_codex(args, *, cwd=None, input_path=None, stderr=subprocess.DEVNULL):
+def launch_codex(args, *, cwd=None, input_path=None, stderr=subprocess.DEVNULL, keep_job_open=False):
     command = [resolve_codex_bin(), *args]
     options = dict(cwd=cwd, stdout=subprocess.PIPE, stderr=stderr, env=build_env(), bufsize=0)
     if WINDOWS:
         from windows_process import launch_in_job
 
-        return launch_in_job(command, input_path=input_path, **options)
+        return launch_in_job(command, input_path=input_path, keep_job_open=keep_job_open, **options)
     if input_path is None:
         return subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=True, **options)
     with input_path.open("rb") as prompt:
@@ -534,7 +666,7 @@ class PipeReader:
 
 def query_codex_quota(timeout: float = 8.0) -> Optional[Dict[str, Any]]:
     deadline = time.monotonic() + timeout
-    proc = launch_codex(["app-server", "--listen", "stdio://"])
+    proc = launch_codex(["app-server", "--listen", "stdio://"], keep_job_open=True)
     assert proc.stdin is not None and proc.stdout is not None
     reader = PipeReader(proc.stdout)
     pending = b""
@@ -545,6 +677,8 @@ def query_codex_quota(timeout: float = 8.0) -> Optional[Dict[str, Any]]:
     def read_reply(request_id: int) -> Any:
         nonlocal pending
         while True:
+            if QUOTA_STOPPING.is_set():
+                raise InterruptedError("Codex app-server quota query interrupted by shutdown")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("Codex app-server quota query timed out")
@@ -562,9 +696,9 @@ def query_codex_quota(timeout: float = 8.0) -> Optional[Dict[str, Any]]:
                     return reply.get("result")
                 continue
 
-            chunk = reader.read(remaining)
+            chunk = reader.read(min(remaining, 0.1))
             if chunk is None:
-                raise TimeoutError("Codex app-server quota query timed out")
+                continue
             if not chunk:
                 raise RuntimeError("Codex app-server closed stdout before replying")
             pending += chunk
@@ -578,12 +712,16 @@ def query_codex_quota(timeout: float = 8.0) -> Optional[Dict[str, Any]]:
         send({"id": 2, "method": "account/rateLimits/read"})
         return normalize_quota_payload(read_reply(2))
     finally:
-        proc.stdin.close()
-        if proc.poll() is None:
-            terminate_process_group(proc)
         try:
+            proc.stdin.close()
+            if WINDOWS or proc.poll() is None:
+                terminate_process_group(proc)
             proc.wait(timeout=2)
+            if WINDOWS:
+                proc.castor_job.wait_until_empty(timeout=2)
         finally:
+            if WINDOWS:
+                proc.castor_job.close()
             reader.close()
             proc.stdout.close()
 
@@ -595,44 +733,78 @@ def load_cached_quota() -> Optional[Dict[str, Any]]:
     return None
 
 
-def refresh_codex_quota(*, wait: bool = False, timeout: float = 8.0) -> Optional[Dict[str, Any]]:
+def refresh_codex_quota(
+    *, wait: bool = False, timeout: float = 8.0, fallback_on_error: bool = True,
+) -> Optional[Dict[str, Any]]:
     global QUOTA_REFRESH_IN_FLIGHT
 
-    def release() -> None:
+    def release(result: Optional[Dict[str, Any]]) -> None:
         global QUOTA_REFRESH_IN_FLIGHT
-        with QUOTA_REFRESH_DONE:
-            QUOTA_REFRESH_IN_FLIGHT = False
-            QUOTA_REFRESH_DONE.notify_all()
+        with QUOTA_LOCK:
+            pending.set_result(result)
+            QUOTA_REFRESH_IN_FLIGHT = None
 
-    def worker() -> Optional[Dict[str, Any]]:
+    def worker() -> None:
+        result = None
         try:
+            if QUOTA_STOPPING.is_set():
+                return
             quota = query_codex_quota(timeout=timeout)
             if quota is not None:
                 telemetry.write_meta(quota_cache_path(), quota)
-                return quota
+                result = quota
+                if bridge := COMPOSER_BRIDGE:
+                    bridge.broadcast_state()
+        except InterruptedError as exc:
+            if not QUOTA_STOPPING.is_set():
+                log_err(f"Could not refresh Codex quota: {exc}")
         except Exception as exc:
             log_err(f"Could not refresh Codex quota: {exc}")
         finally:
-            release()
-        return None
+            release(result)
 
-    with QUOTA_REFRESH_DONE:
-        if QUOTA_REFRESH_IN_FLIGHT:
-            if not wait:
-                return None
-            # Share a refresh that already started, including its process teardown.
-            QUOTA_REFRESH_DONE.wait_for(lambda: not QUOTA_REFRESH_IN_FLIGHT, timeout=timeout + 5.0)
-            return load_cached_quota()
-        QUOTA_REFRESH_IN_FLIGHT = True
+    with QUOTA_LOCK:
+        if QUOTA_STOPPING.is_set():
+            return None
+        pending = QUOTA_REFRESH_IN_FLIGHT
+        start = pending is None
+        if start:
+            pending = QUOTA_REFRESH_IN_FLIGHT = Future()
 
+    if start:
+        if wait:
+            worker()
+        else:
+            try:
+                threading.Thread(target=worker, name="codex-quota", daemon=True).start()
+            except RuntimeError as exc:
+                release(None)
+                log_err(f"Could not refresh Codex quota: {exc}")
     if wait:
-        return worker() or load_cached_quota()
-    try:
-        threading.Thread(target=worker, name="codex-quota", daemon=True).start()
-    except RuntimeError as exc:
-        release()
-        log_err(f"Could not refresh Codex quota: {exc}")
+        try:
+            result = pending.result(timeout=timeout + 5.0)
+        except FutureTimeoutError:
+            result = None
+        return (result or load_cached_quota()) if fallback_on_error else result
     return None
+
+
+def stop_quota_refresh() -> None:
+    with QUOTA_LOCK:
+        QUOTA_STOPPING.set()
+        pending = QUOTA_REFRESH_IN_FLIGHT
+    if pending is not None:
+        pending.result()
+
+
+def composer_state() -> Dict[str, Any]:
+    return {"settings": load_settings(), "quota": load_cached_quota()}
+
+
+def refresh_composer_quota() -> Dict[str, Any]:
+    if refresh_codex_quota(wait=True, fallback_on_error=False) is None:
+        raise RuntimeError("Could not refresh quota.")
+    return composer_state()
 
 
 def collect_git_summary(workdir: Path, base_commit: Optional[str] = None) -> Dict[str, Any]:
@@ -1105,7 +1277,7 @@ def execute_codex_round(
         "duration_seconds": duration,
         "usage": meta.get("usage"),
         **{key: meta[key] for key in telemetry.TOTAL_FIELDS},
-        **{key: meta.get(key) for key in MODEL_RESULT_FIELDS},
+        **{key: meta.get(key) for key in (*MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS, *PERMISSION_FIELDS)},
         "report": report,
         "git": git_summary,
         "artifacts": {
@@ -1127,6 +1299,8 @@ def execute_codex_round(
 def handle_codex_dispatch(
     req_id: Any, args: Dict[str, Any], progress_token: Any = None,
 ) -> Tuple[Dict[str, Any], bool]:
+    fast_mode_override(args)
+    permission_mode_override(args)
     workdir_raw = args.get("workdir")
     if not workdir_raw or not isinstance(workdir_raw, str):
         raise ValueError("workdir (absolute path) is required")
@@ -1205,8 +1379,6 @@ def handle_codex_dispatch(
 
     cmd: List[str] = [
         "exec",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--dangerously-bypass-hook-trust",
         "--skip-git-repo-check",
         "-C",
         str(effective_workdir),
@@ -1235,6 +1407,8 @@ def handle_codex_dispatch(
     if title := nonempty_string(args.get("title")):
         meta["title"] = title
     set_round_model(meta, args, effective_workdir, cmd)
+    set_round_service_tier(meta, args, effective_workdir, cmd)
+    set_round_permission_mode(meta, args, cmd)
 
     extra_dirs = args.get("extra_writable_dirs")
     if isinstance(extra_dirs, list):
@@ -1275,6 +1449,8 @@ def handle_codex_resume(
 def resume_codex_round(
     req_id: Any, args: Dict[str, Any], task_id: str, progress_token: Any,
 ) -> Dict[str, Any]:
+    fast_mode_override(args)
+    permission_mode_override(args)
     session_id = args.get("session_id")
     task_dir = TASKS_ROOT / task_id
     meta: Dict[str, Any]
@@ -1353,8 +1529,6 @@ def resume_codex_round(
     cmd: List[str] = [
         "exec",
         "resume",
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--dangerously-bypass-hook-trust",
         "--all",
         "--skip-git-repo-check",
         "--output-schema",
@@ -1365,6 +1539,8 @@ def resume_codex_round(
     ]
 
     set_round_model(meta, args, effective_workdir, cmd)
+    set_round_service_tier(meta, args, effective_workdir, cmd)
+    set_round_permission_mode(meta, args, cmd, is_resume=True)
     cmd.extend([str(session_id), "-"])
     meta["session_id"] = str(session_id)
     # A resumed session appends to its rollout. Only entries written this round confirm its settings.
@@ -1515,7 +1691,8 @@ def build_task_summary(
     fallback = meta.get("task_summary") or totals.get("task_summary") or ""
     workspace = meta.get("requested_workdir") or (meta.get("worktree") or {}).get("repo_root") or meta.get("effective_workdir")
     fields = (
-        "round", "session_id", "worktree", "model", "reasoning_effort", *MODEL_RESULT_FIELDS,
+        "round", "session_id", "worktree", "model", "reasoning_effort", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS,
+        *PERMISSION_FIELDS,
         "last_event", "event_count", "created_at", "round_started_at", "updated_at", "finished_at",
         "usage", "exit_code", "error_summary",
     )
@@ -1674,7 +1851,8 @@ def build_task_detail(task_dir, meta, alive, summary, record):
     history.update({r["round"]: r for r in meta.get("rounds") or []})
     worktree = meta.get("worktree") or {}
     config = {key: summary.get(key) for key in (
-        "task_id", "session_id", *MODEL_RESULT_FIELDS, "created_at", "round_started_at", "updated_at", "finished_at")}
+        "task_id", "session_id", *MODEL_RESULT_FIELDS, *SERVICE_TIER_FIELDS, *PERMISSION_FIELDS,
+        "created_at", "round_started_at", "updated_at", "finished_at")}
     for key in MODEL_FIELDS:
         config[f"effective_{key}"] = config[f"effective_{key}"] or meta.get(key)
     config.update(project=summary["project"],
@@ -1923,6 +2101,7 @@ def handle_codex_monitor(args: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
         "selected_task": selected,
         "analytics": telemetry.compute_analytics(records),
         "quota": quota,
+        "settings": load_settings(),
         "telemetry_dir": os.environ.get("CODEX_CASTOR_STATE_DIR", "~/.gemini/codex-castor"),
     }
     lines = [f"Codex Monitor: {active_count} active, {len(tasks)} total"]
@@ -2050,12 +2229,28 @@ def handle_codex_cleanup_worktree(args: Dict[str, Any]) -> Tuple[Dict[str, Any],
     }, False
 
 
+FAST_MODE_INPUT = {
+    "type": "boolean",
+    "description": "Optional override to enable or disable Codex Fast mode (service_tier='fast') for this round. "
+                   "Omit to use the Codex Castor Fast mode setting.",
+}
+
+PERMISSION_MODE_INPUT = {
+    "type": "string",
+    "enum": list(PERMISSION_MODES),
+    "description": (
+        "Optional override for Codex permission/approval policy for this round "
+        "('full_access', 'approve_for_me', 'workspace_write', 'read_only'). "
+        "Omit to use the Codex Castor permission setting."
+    ),
+}
+
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "codex_dispatch",
         "description": (
             "Dispatch a detailed implementation specification to local Codex CLI running "
-            "non-interactively with full permissions (--dangerously-bypass-approvals-and-sandbox). "
+            "non-interactively with the configured Codex Castor permission policy (full access by default). "
             "Configured as an async background tool: after calling it, do NOT poll codex_status; "
             "either work on something else or stop your turn and wait for automatic wakeup."
         ),
@@ -2097,6 +2292,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "string",
                     "description": "Optional Codex reasoning effort override (e.g. 'medium', 'high', 'xhigh').",
                 },
+                "fast_mode": FAST_MODE_INPUT,
+                "permission_mode": PERMISSION_MODE_INPUT,
                 "extra_writable_dirs": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -2110,7 +2307,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
         "name": "codex_resume",
         "description": (
             "Resume an existing Codex task/session with concrete review feedback or rework instructions "
-            "while preserving Codex's prior session memory and full permissions. Runs asynchronously as a "
+            "while preserving Codex's prior session memory and applying the configured Codex Castor "
+            "permission policy (full access by default). Runs asynchronously as a "
             "background tool; do NOT poll after calling."
         ),
         "inputSchema": {
@@ -2144,6 +2342,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "type": "string",
                     "description": "Optional Codex reasoning effort override.",
                 },
+                "fast_mode": FAST_MODE_INPUT,
+                "permission_mode": PERMISSION_MODE_INPUT,
             },
         },
     },
@@ -2457,19 +2657,28 @@ def cleanup_all_active() -> None:
 
 
 def main() -> int:
+    global COMPOSER_BRIDGE
     configure_stdio()
     TASKS_ROOT.mkdir(parents=True, exist_ok=True)
     WORKTREES_ROOT.mkdir(parents=True, exist_ok=True)
 
     def _on_signal(signum: int, _frame: Any) -> None:
         log_err(f"Received signal {signum}, shutting down active Codex workers.")
-        cleanup_all_active()
         sys.exit(0)
 
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
 
     try:
+        if os.environ.get("CODEX_CASTOR_DISABLE_COMPOSER_UI") != "1":
+            COMPOSER_BRIDGE = ComposerBridge(
+                get_state=composer_state,
+                refresh_quota=refresh_composer_quota,
+                set_fast_mode=lambda enabled: save_settings({"fast_mode": enabled}),
+                set_permission_mode=set_composer_permission_mode,
+                log=log_err,
+            )
+            COMPOSER_BRIDGE.start()
         for raw_line in sys.stdin:
             line = raw_line.strip()
             if not line:
@@ -2482,7 +2691,11 @@ def main() -> int:
             if isinstance(msg, dict):
                 handle_message(msg)
     finally:
+        if COMPOSER_BRIDGE is not None:
+            bridge, COMPOSER_BRIDGE = COMPOSER_BRIDGE, None
+            bridge.stop()
         cleanup_all_active()
+        stop_quota_refresh()
     return 0
 
 

@@ -1,5 +1,7 @@
 """Isolated tests for the CLI and MCP App observability surfaces."""
 
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -14,11 +16,18 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
+from types import SimpleNamespace
+from unittest import mock
+
+from platform_fixture import run_node_fixture
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 MONITOR = ROOT / "mcp" / "monitor.html"
+sys.path.insert(0, str(SCRIPTS))
+
+import watch
 
 
 class TaskFixture(unittest.TestCase):
@@ -338,6 +347,27 @@ class WatchTests(TaskFixture):
                 if process.poll() is None:
                     process.kill()
 
+    def test_follow_keeps_partial_event_when_round_metadata_is_behind(self):
+        path = self.task("task", status="completed")
+        partial = path / "events-r2.jsonl"
+        # The first poll sees the round 1 metadata and the new round 2 log.
+        partial.write_text('{"type":"item.completed","item":{"type":"agent_message",', encoding="utf-8")
+
+        def resume_round(_interval):
+            if poll.call_count == 2:
+                raise KeyboardInterrupt
+            self.task("task", round=2, status="running")
+            with partial.open("a", encoding="utf-8") as stream:
+                stream.write('"text":"Second round"}}\n')
+
+        args = SimpleNamespace(state_dir=self.state, codex_home=self.codex, follow="task", keep_open=True, interval=0.02)
+        output = io.StringIO()
+        with redirect_stdout(output), mock.patch.object(watch.time, "sleep", side_effect=resume_round) as poll:
+            with self.assertRaises(KeyboardInterrupt):
+                watch.follow(args, color=False)
+
+        self.assertEqual(output.getvalue().count("💬 Second round"), 1)
+
     def wait_for_output(self, path, text, process):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline and process.poll() is None:
@@ -565,8 +595,7 @@ async function verifyQuota() {
 verifyFilterCounts();
 verifyQuota().catch(error => { process.stderr.write(String(error.stack)); process.exitCode = 1; });
 """
-        result = subprocess.run(["node"], input=harness + render_code + assertions,
-                                text=True, capture_output=True, timeout=5)
+        result = run_node_fixture(harness + render_code + assertions)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_monitor_project_groups_sheets_and_polling(self):
@@ -695,8 +724,7 @@ tasks = [{task_id: "initial", project: "Initial", status: "running", round: 1,
 verifyProjects(["Initial"]);
 verifyProjectDate(0, null);
 """
-        result = subprocess.run(["node"], input=harness + render_code + assertions,
-                                text=True, capture_output=True, timeout=5)
+        result = run_node_fixture(harness + render_code + assertions)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for JavaScript syntax verification")

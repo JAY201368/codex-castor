@@ -62,6 +62,8 @@ class ScriptTests(unittest.TestCase):
         self.skill = self.gemini / "config" / "skills" / "codex-orchestrator"
         self.artifacts = {
             self.install_dir / "server.py": ROOT / "mcp" / "server.py",
+            self.install_dir / "composer_bridge.py": ROOT / "mcp" / "composer_bridge.py",
+            self.install_dir / "composer_widget.js": ROOT / "mcp" / "composer_widget.js",
             self.install_dir / "telemetry.py": ROOT / "mcp" / "telemetry.py",
             self.install_dir / "castor_platform.py": ROOT / "mcp" / "castor_platform.py",
             self.install_dir / "windows_process.py": ROOT / "mcp" / "windows_process.py",
@@ -180,6 +182,8 @@ class ScriptTests(unittest.TestCase):
         if not WINDOWS:
             self.assertEqual((self.install_dir / "server.py").stat().st_mode & 0o777, 0o755)
             self.assertEqual((self.install_dir / "telemetry.py").stat().st_mode & 0o777, 0o644)
+            for filename in ("composer_bridge.py", "composer_widget.js"):
+                self.assertEqual((self.install_dir / filename).stat().st_mode & 0o777, 0o644)
             self.assertEqual(analytics.stat().st_mode & 0o777, 0o755)
             self.assertEqual((self.install_dir / "hook.py").stat().st_mode & 0o777, 0o755)
         self.run_installed_hook(python)
@@ -512,6 +516,20 @@ class ScriptTests(unittest.TestCase):
         self.assertTrue(all(item["status"] == "PASS" for item in checks.values()), checks)
         self.assertFalse(self.state.exists())
         self.assertFalse(Path(self.env["CODEX_CASTOR_STATE_DIR"]).exists())
+
+    def test_doctor_requires_both_composer_runtime_files(self):
+        self.run_script(INSTALL)
+        for filename in ("composer_bridge.py", "composer_widget.js"):
+            with self.subTest(filename=filename):
+                target = self.install_dir / filename
+                data = target.read_bytes()
+                target.unlink()
+                try:
+                    checks = self.doctor(expected=1)
+                    self.assertEqual(checks["installed_files"]["status"], "FAIL")
+                    self.assertIn(str(target), checks["installed_files"]["message"])
+                finally:
+                    target.write_bytes(data)
 
     def test_doctor_requires_hook_file_and_matching_preinvocation_handler(self):
         self.run_script(INSTALL)

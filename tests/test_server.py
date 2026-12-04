@@ -62,7 +62,7 @@ if args[0] == "app-server":
     print(json.dumps({"id": 1, "result": {}}), flush=True)
     assert json.loads(sys.stdin.readline()) == {"method": "initialized"}
     assert json.loads(sys.stdin.readline()) == {"id": 2, "method": "account/rateLimits/read"}
-    if os.environ.get("MOCK_CODEX_QUOTA_STALL"):
+    if os.environ.get("MOCK_CODEX_QUOTA_STALL") or (sync / "quota-stall").exists():
         sys.stdout.write('{"id":2,')
         sys.stdout.flush()
         (sync / "quota-partial-response").touch()
@@ -206,6 +206,7 @@ class ServerHarness(unittest.TestCase):
             CODEX_HOME=str(self.codex_home),
             CODEX_CASTOR_STATE_DIR=str(self.state),
             CODEX_CASTOR_MONITOR_HTML=str(self.monitor_html),
+            CODEX_CASTOR_DISABLE_COMPOSER_UI="1",
             MOCK_CODEX_SYNC=str(self.sync),
             MOCK_CODEX_QUOTA_FILE=str(self.mock_quota),
         )
@@ -470,7 +471,7 @@ class ServerTests(ServerHarness):
 
     def test_json_rpc_protocol(self):
         initialized = self.receive(self.send("initialize", {"protocolVersion": "2025-03-26"}))
-        self.assertEqual(initialized["result"]["serverInfo"], {"name": "codex-castor", "version": "1.1.0"})
+        self.assertEqual(initialized["result"]["serverInfo"], {"name": "codex-castor", "version": "1.2.0"})
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-03-26")
         self.assertEqual(initialized["result"]["capabilities"], {
             "tools": {"listChanged": False}, "resources": {"listChanged": False}, "logging": {},
@@ -591,6 +592,19 @@ class ServerTests(ServerHarness):
         self.assertLess(time.monotonic() - start, 4)
         self.assertTrue((self.sync / "quota-partial-response").is_file())
         self.wait_for_pid_exit(server, int(self.quota_calls.read_text()))
+
+    def test_closing_stdio_reaps_background_quota_before_exit(self):
+        (self.sync / "quota-stall").touch()
+        snapshot, _ = self.monitor()
+        self.assertIsNone(snapshot["quota"])
+        self.await_files(self.sync / "quota-partial-response")
+        pid = int(self.quota_calls.read_text())
+        server = load_server()
+        self.assertTrue(server.pid_alive(pid))
+
+        self.process.stdin.close()
+        self.assertEqual(self.process.wait(timeout=5), 0, self.server_log())
+        self.assertFalse(server.pid_alive(pid), f"Quota worker {pid} survived MCP shutdown")
 
     def test_monitor_on_demand_multi_round_detail(self):
         task = self.state / "tasks" / "review"
@@ -771,10 +785,10 @@ class ServerTests(ServerHarness):
         invocation = read_json(task / "mock-report-r1.json")
         self.assertEqual(invocation["prompt"], "implement")
         self.assertEqual(invocation["args"], [
-            "exec", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
-            "--skip-git-repo-check", "-C", str(workdir), "--output-schema",
+            "exec", "--skip-git-repo-check", "-C", str(workdir), "--output-schema",
             str(SERVER.with_name("report.schema.json")), "-o", str(task / "report-r1.json"),
             "--json", "-m", "mock-model", "-c", 'model_reasoning_effort="medium"',
+            "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
             "--add-dir", str(self.root), "-",
         ])
 
@@ -897,6 +911,139 @@ class ServerTests(ServerHarness):
         self.assertEqual(fourth["git"]["diff_stat"], self.git(other_repo, "diff", "--stat", other_initial))
         self.assertIn("1 insertion(+)", fourth["git"]["diff_stat"])
 
+    def test_fast_mode_setting_and_overrides_take_effect_each_round(self):
+        user = self.codex_home / "config.toml"
+        user_source = 'service_tier = "fast"\n'
+        user.write_text(user_source, encoding="utf-8")
+        workdir = self.make_repo()
+        subdir = workdir / "nested"
+        subdir.mkdir()
+        settings = self.state / "settings.json"
+        tools = {tool["name"]: tool for tool in self.receive(self.send("tools/list"))["result"]["tools"]}
+        for name in ("codex_dispatch", "codex_resume"):
+            self.assertEqual(tools[name]["inputSchema"]["properties"]["fast_mode"]["type"], "boolean")
+
+        def check(result, tier, source, config_tier, cli_value):
+            task = self.state / "tasks" / "tier"
+            args = read_json(task / f"mock-report-r{result['round']}.json")["args"]
+            overrides = [item for item in args if item.startswith("service_tier=")]
+            self.assertEqual(overrides, [f'service_tier="{cli_value}"'] if cli_value else [])
+            if overrides:
+                self.assertEqual(args[args.index(overrides[0]) - 1], "-c")
+            expected = {"fast_mode": tier == "fast", "service_tier": tier, "effective_service_tier": tier,
+                        "service_tier_source": source, "config_service_tier": config_tier}
+            for field, value in expected.items():
+                self.assertEqual(result[field], value, field)
+                self.assertEqual(read_json(task / "meta.json")[field], value, field)
+            snapshot, _ = self.monitor(task_id="tier", include_detail=True)
+            for payload in (snapshot["tasks"][0], snapshot["selected_task"], snapshot["task_detail"]["config"]):
+                self.assertEqual({field: payload[field] for field in expected}, expected)
+
+        dispatch = {"task_id": "tier", "workdir": str(subdir), "spec": "verify service tier"}
+        self.assertIn("fast_mode must be a boolean", self.call("codex_dispatch", error=True, fast_mode=1, **dispatch)["error"])
+        self.assertFalse((self.state / "tasks" / "tier").exists())
+        check(self.call("codex_dispatch", **dispatch), "default", "castor_settings", "fast", "default")
+        self.assertEqual(self.monitor()[0]["settings"], {"fast_mode": False, "permission_mode": "full_access"})
+
+        project = workdir / ".codex" / "config.toml"
+        project.parent.mkdir()
+        project_source = 'service_tier = "priority"\n'
+        project.write_text(project_source, encoding="utf-8")
+        resume = {"task_id": "tier", "feedback": "check the next round"}
+        server = load_server()
+        with mock.patch.object(server, "STATE_ROOT", self.state):
+            server.save_settings({"fast_mode": True})
+            self.assertEqual(read_json(settings), {"fast_mode": True, "permission_mode": "full_access"})
+            check(self.call("codex_resume", fast_mode=None, **resume), "fast", "castor_settings", "priority", "fast")
+            check(self.call("codex_resume", fast_mode=False, **resume), "default", "override", "priority", "default")
+            self.assertIn("fast_mode must be a boolean",
+                          self.call("codex_resume", error=True, fast_mode="false", **resume)["error"])
+            server.save_settings({"fast_mode": False})
+            check(self.call("codex_resume", fast_mode=True, **resume), "fast", "override", "priority", "fast")
+            project.write_text('service_tier = "default"\n', encoding="utf-8")
+            check(self.call("codex_resume", **resume), "default", "castor_settings", "default", None)
+        self.assertEqual(user.read_text(encoding="utf-8"), user_source)
+        self.assertEqual(project.read_text(encoding="utf-8"), 'service_tier = "default"\n')
+
+    def test_permission_modes_apply_to_each_dispatch_and_resume(self):
+        full_access = ["--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust"]
+        no_approval = ["-c", 'approval_policy="never"']
+        flags = {
+            "full_access": (full_access, full_access),
+            "approve_for_me": (["--approve-for-me"], [
+                "-c", 'sandbox_mode="workspace-write"', "-c", 'approval_policy="on-request"',
+                "-c", 'approvals_reviewer="auto_review"',
+            ]),
+            "workspace_write": (["-s", "workspace-write", *no_approval],
+                                ["-c", 'sandbox_mode="workspace-write"', *no_approval]),
+            "read_only": (["-s", "read-only", *no_approval],
+                          ["-c", 'sandbox_mode="read-only"', *no_approval]),
+        }
+        tools = {tool["name"]: tool for tool in self.receive(self.send("tools/list"))["result"]["tools"]}
+        for name in ("codex_dispatch", "codex_resume"):
+            schema = tools[name]["inputSchema"]
+            self.assertEqual(schema["properties"]["permission_mode"]["type"], "string")
+            self.assertEqual(schema["properties"]["permission_mode"]["enum"], list(flags))
+            self.assertNotIn("permission_mode", schema.get("required", ()))
+
+        dispatch = {"workdir": str(self.root), "spec": "check permissions"}
+        message = "permission_mode must be one of: " + ", ".join(flags)
+        for invalid in ("unknown", 1):
+            with self.subTest(invalid=invalid):
+                result = self.call("codex_dispatch", error=True, task_id="invalid", permission_mode=invalid, **dispatch)
+                self.assertIn(message, result["error"])
+                self.assertFalse((self.state / "tasks" / "invalid").exists())
+                result = self.call("codex_resume", error=True, session_id="bad-session", workdir=str(self.root),
+                                   feedback="check validation", permission_mode=invalid)
+                self.assertIn(message, result["error"])
+                self.assertFalse((self.state / "tasks" / "resume-bad-sess").exists())
+
+        def check(result, mode, source, *, resumed=False):
+            task = self.state / "tasks" / result["task_id"]
+            number = result["round"]
+            args = read_json(task / f"mock-report-r{number}.json")["args"]
+            prefix = ["exec", "resume", "--all", "--skip-git-repo-check"] if resumed else [
+                "exec", "--skip-git-repo-check", "-C", str(self.root),
+            ]
+            self.assertEqual(args, [
+                *prefix, "--output-schema", str(SERVER.with_name("report.schema.json")),
+                "-o", str(task / f"report-r{number}.json"), "--json", *flags[mode][resumed],
+                *([SESSION] if resumed else []), "-",
+            ])
+            expected = {"permission_mode": mode, "effective_permission_mode": mode, "permission_mode_source": source}
+            snapshot, _ = self.monitor(task_id=result["task_id"], include_detail=True)
+            for payload in (result, read_json(task / "meta.json"), snapshot["selected_task"],
+                            snapshot["task_detail"]["config"]):
+                self.assertEqual({field: payload[field] for field in expected}, expected)
+
+        server = load_server()
+        with mock.patch.object(server, "STATE_ROOT", self.state):
+            check(self.call("codex_dispatch", task_id="settings", **dispatch), "full_access", "castor_settings")
+            resume = {"task_id": "settings", "feedback": "check the next round"}
+            for mode in flags:
+                with self.subTest(mode=mode):
+                    check(self.call("codex_dispatch", task_id=mode, permission_mode=mode, **dispatch),
+                          mode, "override")
+                    server.save_settings({"permission_mode": mode})
+                    check(self.call("codex_resume", **resume), mode, "castor_settings", resumed=True)
+            check(self.call("codex_dispatch", task_id="restricted", **dispatch), "read_only", "castor_settings")
+            check(self.call("codex_resume", permission_mode="workspace_write", **resume),
+                  "workspace_write", "override", resumed=True)
+            check(self.call("codex_resume", permission_mode=None, **resume), "read_only", "castor_settings", resumed=True)
+
+    def test_service_tier_uses_runtime_settings_and_respects_resume_boundary(self):
+        self.append_rollout(
+            {"type": "event_msg", "payload": {"type": "thread_settings_applied", "thread_settings": {"service_tier": "priority"}}},
+            {"type": "turn_context", "payload": {"model": "runtime", "service_tier": "default"}},
+            {"type": "event_msg", "payload": {"type": "token_count", "info": None}},
+        )
+        first = self.call("codex_dispatch", task_id="runtime-tier", workdir=str(self.root), spec="check runtime")
+        self.assertEqual((first["service_tier"], first["effective_service_tier"], first["fast_mode"],
+                          first["service_tier_source"]), ("default", "priority", True, "runtime_rollout"))
+        second = self.call("codex_resume", task_id="runtime-tier", feedback="check the next round")
+        self.assertEqual((second["effective_service_tier"], second["fast_mode"], second["service_tier_source"]),
+                         ("default", False, "castor_settings"))
+
     def test_model_resolution_user_project_override_and_resume_inheritance(self):
         config = self.codex_home / "config.toml"
         config.write_text('model = "user-model"\nmodel_reasoning_effort = "medium"\n', encoding="utf-8")
@@ -941,8 +1088,10 @@ class ServerTests(ServerHarness):
         task_dir = self.state / "tasks" / "overridden"
         meta = read_json(task_dir / "meta.json")
         self.assertEqual((meta["model"], meta["reasoning_effort"]), ("round-two", "xhigh"))
-        self.assertEqual(read_json(task_dir / "mock-report-r2.json")["args"][-6:],
-                         ["-m", "round-two", "-c", 'model_reasoning_effort="xhigh"', SESSION, "-"])
+        args = read_json(task_dir / "mock-report-r2.json")["args"]
+        model_index = args.index("-m")
+        self.assertEqual(args[model_index:model_index + 4],
+                         ["-m", "round-two", "-c", 'model_reasoning_effort="xhigh"'])
         third = self.call("codex_resume", task_id="overridden", feedback="follow up")
         self.assertEqual((third["effective_model"], third["model_source"]), ("round-two", "override"))
         self.assertEqual((third["effective_reasoning_effort"], third["reasoning_effort_source"]), ("xhigh", "override"))
@@ -1248,6 +1397,67 @@ class ServerTests(ServerHarness):
         self.assertIn("already exists", self.call("codex_dispatch", error=True, **arguments)["error"])
 
 
+class FastModeTests(unittest.TestCase):
+    def setUp(self):
+        self.server = load_server()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_settings_are_atomic_and_notify_after_successful_save(self):
+        bridge = mock.Mock()
+        with mock.patch.multiple(self.server, STATE_ROOT=self.root, COMPOSER_BRIDGE=bridge):
+            path = self.root / "settings.json"
+            defaults = {"fast_mode": False, "permission_mode": "full_access"}
+            self.assertEqual(self.server.settings_path(), path)
+            self.assertEqual(self.server.load_settings(), defaults)
+            path.write_text("{invalid", encoding="utf-8")
+            self.assertEqual(self.server.load_settings(), defaults)
+            path.write_text('{"fast_mode": true}', encoding="utf-8")
+            legacy = {**defaults, "fast_mode": True}
+            self.assertEqual(self.server.load_settings(), legacy)
+            path.write_text('{"fast_mode": true, "permission_mode": ["bad"]}', encoding="utf-8")
+            self.assertEqual(self.server.load_settings(), legacy)
+            saved = {**legacy, "permission_mode": "read_only"}
+            self.assertEqual(self.server.set_composer_permission_mode("read_only"), saved)
+            self.assertEqual(self.server.save_settings({"fast_mode": 0, "permission_mode": []}), saved)
+            with self.assertRaisesRegex(ValueError, "permission_mode must be one of:"):
+                self.server.set_composer_permission_mode("unknown")
+            with mock.patch.object(self.server.telemetry, "atomic_output", side_effect=OSError("write failed")):
+                with self.assertRaisesRegex(OSError, "write failed"):
+                    self.server.save_settings({"fast_mode": False, "permission_mode": "workspace_write"})
+            self.assertEqual(read_json(path), saved)
+            saved["fast_mode"] = False
+            self.assertEqual(self.server.save_settings({"fast_mode": False}), saved)
+            self.assertEqual(read_json(path), saved)
+            self.assertEqual(bridge.broadcast_state.call_count, 3)
+
+    def test_service_tier_config_uses_top_level_value_and_regex_fallback(self):
+        path = self.root / ".codex" / "config.toml"
+        path.parent.mkdir()
+        user = self.root / "user"
+        user.mkdir()
+        (user / "config.toml").write_text('service_tier = "priority"\n', encoding="utf-8")
+        path.write_text('[profile]\nservice_tier = "fast"\n', encoding="utf-8")
+        with mock.patch.object(self.server, "detect_git_root", return_value=self.root), \
+                mock.patch.object(self.server, "codex_home_dir", return_value=user):
+            self.assertIsNone(self.server.parse_codex_service_tier(path))
+            self.assertEqual(self.server.resolve_config_service_tier(self.root), ("priority", "user_config"))
+            path.write_text("service_tier = 'fast' # comment\n[invalid\n", encoding="utf-8")
+            self.assertEqual(self.server.resolve_config_service_tier(self.root), ("fast", "project_config"))
+            self.assertEqual(self.server.parse_codex_config_toml(path), (None, None))
+
+    def test_rollout_falls_back_to_turn_context_tier(self):
+        path = self.root / "rollout.jsonl"
+        path.write_text("\n".join(json.dumps(event) for event in (
+            {"type": "turn_context", "payload": {"service_tier": " fast "}},
+            {"type": "event_msg", "payload": {"type": "thread_settings_applied", "thread_settings": None}},
+            {"type": "event_msg", "payload": {"type": "token_count"}},
+        )), encoding="utf-8")
+        with mock.patch.object(self.server, "find_rollout_file", return_value=path):
+            self.assertEqual(self.server.probe_rollout_runtime(SESSION)["service_tier"], "fast")
+
+
 class QuotaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1259,6 +1469,18 @@ class QuotaTests(unittest.TestCase):
                                (True, "secondary"), (300.0, "secondary")]:
             with self.subTest(minutes=minutes):
                 self.assertEqual(self.server.format_quota_window_label(minutes, "secondary"), label)
+
+    def test_composer_refresh_notifies_on_success_and_surfaces_failure_with_cache(self):
+        normalized = self.server.normalize_quota_payload(WEEKLY_QUOTA)
+        bridge = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.multiple(self.server, STATE_ROOT=Path(directory), COMPOSER_BRIDGE=bridge), \
+                mock.patch.object(self.server, "query_codex_quota", side_effect=[normalized, None]):
+            self.assertEqual(self.server.refresh_composer_quota()["quota"], normalized)
+            with self.assertRaisesRegex(RuntimeError, "Could not refresh quota"):
+                self.server.refresh_composer_quota()
+            self.assertEqual(self.server.load_cached_quota(), normalized)
+            bridge.broadcast_state.assert_called_once_with()
 
     def test_normalizes_weekly_only_window(self):
         updated_at = "2026-11-28T10:00:00Z"

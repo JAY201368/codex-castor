@@ -270,7 +270,9 @@ def follow(args, color):
         except OSError:
             logs = []
         for number, path in logs:
-            cursor = tail_events(path, cursors.get(path), terminal or number < current_round, color)
+            # A new log can appear after we read the previous round's metadata.
+            final = number < current_round or (number == current_round and terminal)
+            cursor = tail_events(path, cursors.get(path), final, color)
             if cursor is not None:
                 cursors[path] = cursor
         if terminal and reported_end != (current_round, view["status"]):

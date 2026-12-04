@@ -92,7 +92,7 @@ h1, h2, h3 { font-family: var(--display); line-height: 1.03; }
   padding-block: 12px; border-bottom: 3px double var(--rule);
 }
 .brand { display: flex; gap: 9px; align-items: center; text-decoration: none; }
-.brand svg { width: 49px; flex: none; }
+.brand svg, .brand img { width: 49px; height: auto; flex: none; }
 .brand strong { display: block; font: 700 1.25rem/1 var(--display); letter-spacing: .055em; white-space: nowrap; }
 .brand small { display: block; margin-top: .36rem; color: var(--sepia); font: .55rem/1.3 var(--mono); letter-spacing: .04em; }
 .folio-nav, .mast-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .87rem; }
@@ -323,7 +323,7 @@ pre code { font: inherit; }
   .folio-rules { inset-inline: 8px; }
   h1 { font-size: clamp(2.55rem, 12vw, 3.15rem); }
   .brand { gap: 5px; }
-  .brand svg { width: 34px; }
+  .brand svg, .brand img { width: 34px; }
   .brand strong { font-size: 1.04rem; }
   .brand small { font-size: .48rem; }
   .masthead { gap: .3rem .5rem; }

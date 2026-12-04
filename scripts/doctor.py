@@ -101,7 +101,8 @@ def check_files(name, server, skill, analytics, hook_script):
     schema = server.with_name("report.schema.json")
     try:
         for path in (server, schema, server.with_name("telemetry.py"), server.with_name("castor_platform.py"),
-                     server.with_name("windows_process.py"), analytics, hook_script, skill):
+                     server.with_name("windows_process.py"), server.with_name("composer_bridge.py"),
+                     server.with_name("composer_widget.js"), analytics, hook_script, skill):
             if not path.is_file():
                 raise ValueError(f"Missing file: {path}")
         data = json.loads(schema.read_text(encoding="utf-8"), parse_constant=reject_json_constant)
@@ -114,7 +115,7 @@ def check_files(name, server, skill, analytics, hook_script):
             raise ValueError(f"{schema} must be a JSON object listing the required report fields")
     except (OSError, ValueError) as exc:
         return check(name, "FAIL", str(exc))
-    return check(name, "PASS", f"Server, report schema, telemetry, analytics, hook, and skill found ({server.parent})")
+    return check(name, "PASS", f"Server, composer widget, report schema, telemetry, analytics, hook, and skill found ({server.parent})")
 
 
 def check_hooks(hooks_path, hook_script):
@@ -270,7 +271,7 @@ def check_handshake(server, entry=None):
                     raise ValueError("MCP command env must map names to strings")
                 command = [executable_path(executable), *args]
                 env.update(overrides)
-            env.update(CODEX_CASTOR_STATE_DIR=state, PYTHONUNBUFFERED="1")
+            env.update(CODEX_CASTOR_STATE_DIR=state, CODEX_CASTOR_DISABLE_COMPOSER_UI="1", PYTHONUNBUFFERED="1")
             process = subprocess.Popen(
                 command,
                 env=env,
