@@ -222,7 +222,14 @@ fire(button, "pointerenter");
 tick(150);
 assertHidden();
 """
-        result = subprocess.run(["node", "-", self.widget], input=script, capture_output=True, text=True, timeout=5)
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory) / "tooltip_lifecycle.cjs"
+            fixture.write_text(script, encoding="utf-8")
+            # Run the fixture directly and allow for cold Node starts on Windows CI.
+            result = subprocess.run(
+                ["node", fixture, self.widget], stdin=subprocess.DEVNULL,
+                capture_output=True, encoding="utf-8", timeout=30,
+            )
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
