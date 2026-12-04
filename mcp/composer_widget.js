@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const WIDGET_VERSION = "1.1.2";
+  const WIDGET_VERSION = "1.1.3";
   if (globalThis.__codexCastorWidget?.version === WIDGET_VERSION) return;
   globalThis.__codexCastorWidget?.dispose();
 
@@ -9,7 +9,8 @@
   const cardSelector = ".surface-composer-card";
   const modelSelector = '[data-testid="model-selector-trigger"]';
   const portalId = "codex-castor-composer-popover";
-  const ownSelector = `${rootSelector}, #${portalId}`;
+  const tooltipId = "codex-castor-composer-tooltip";
+  const ownSelector = `${rootSelector}, #${portalId}, #${tooltipId}`;
   const mounts = new Map();
   const pending = new Map();
   const permissionOptions = [
@@ -23,6 +24,9 @@
   let nextMount = 0;
   const state = { settings: { fast_mode: false, permission_mode: "full_access" }, quota: null };
   let active = null;
+  let currentSummary = "";
+  let tooltipMount = null;
+  let tooltipTimer;
   let refreshing = false;
   let pendingFast = null;
   let pendingPermission = null;
@@ -50,10 +54,10 @@
       --cc-quota-blue: #2f7cf6;
       --cc-quota-yellow: #d99100;
       --cc-quota-red: #dc362e;
-      --cc-sans: "Google Sans Flex", "Google Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      font-family: var(--cc-sans);
+      font-family: inherit;
     }
-    ${rootSelector}[data-cc-theme="dark"], #${portalId}[data-cc-theme="dark"] {
+    ${rootSelector}[data-cc-theme="dark"], #${portalId}[data-cc-theme="dark"],
+    #${tooltipId}[data-cc-theme="dark"] {
       --cc-popover: var(--popover, #1b2029);
       --cc-foreground: var(--popover-foreground, var(--foreground, #ecf0f5));
       --cc-muted: var(--muted-foreground, #9ca9ba);
@@ -98,6 +102,20 @@
       box-shadow: 0 5px 16px rgb(0 0 0 / 0.16);
       line-height: 1.4; font-size: 12.5px;
     }
+    #${tooltipId} {
+      position: fixed; z-index: 2147483001; box-sizing: border-box; pointer-events: none;
+      padding: 5px 12px; border-radius: 9999px;
+      border: 1px solid var(--cc-border); background: var(--cc-popover); color: var(--cc-foreground);
+      box-shadow: 0 4px 12px rgb(0 0 0 / 0.10), 0 1px 3px rgb(0 0 0 / 0.06);
+      font-size: 12px; font-weight: 500; line-height: 1.3; white-space: nowrap;
+      width: max-content; max-width: calc(100vw - 16px); overflow: hidden; text-overflow: ellipsis;
+      opacity: 0; transform: translateY(2px);
+      transition: opacity 110ms ease, transform 110ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    #${tooltipId}[data-cc-theme="dark"] {
+      box-shadow: 0 6px 18px rgb(0 0 0 / 0.36), 0 1px 4px rgb(0 0 0 / 0.22);
+    }
+    #${tooltipId}[data-open="true"] { opacity: 1; transform: translateY(0); }
     #${portalId} .cc-header, #${portalId} .cc-fast-row {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
     }
@@ -123,7 +141,7 @@
     #${portalId} .cc-window[data-tier="yellow"] { --cc-quota-color: var(--cc-quota-yellow); }
     #${portalId} .cc-window[data-tier="red"] { --cc-quota-color: var(--cc-quota-red); }
     #${portalId} .cc-label, #${portalId} .cc-empty { color: var(--cc-muted); }
-    #${portalId} .cc-percent { color: var(--cc-quota-color); font-family: var(--cc-sans); }
+    #${portalId} .cc-percent { color: var(--cc-quota-color); }
     #${portalId} .cc-quota-meter {
       width: 24px; min-width: 8px; height: 4px; border-radius: 4px;
       overflow: hidden; background: var(--cc-track);
@@ -165,7 +183,8 @@
       #${portalId} .cc-windows > :nth-child(even) { border-inline-start: 0; padding-inline-start: 0; }
     }
     @media (prefers-reduced-motion: reduce) {
-      #${portalId} .cc-quota-fill, #${portalId} .cc-switch, #${portalId} .cc-switch::before { transition: none; }
+      #${portalId} .cc-quota-fill, #${portalId} .cc-switch, #${portalId} .cc-switch::before,
+      #${tooltipId} { transition: none; }
     }
   `;
 
@@ -182,6 +201,11 @@
     element.append(...children);
     return element;
   }
+
+  const triggerTooltip = node("div", "cc-tooltip");
+  triggerTooltip.id = tooltipId;
+  triggerTooltip.setAttribute("role", "tooltip");
+  triggerTooltip.dataset.open = "false";
 
   const portal = node("div", "cc-popover");
   portal.id = portalId;
@@ -312,13 +336,16 @@
     const fast = isFast();
     const mode = pendingPermission ?? currentPermissionMode();
     const permission = permissionOptions.find(option => option.value === mode);
-    const summary = ["Codex Castor", ...available.map(window => `${window.label} ${window.remaining_percent}%`),
+    currentSummary = ["Codex Castor", ...available.map(window => `${window.label} ${window.remaining_percent}%`),
       `Fast ${fast ? "ON" : "OFF"}`, permission.label].join(" · ");
     for (const mount of mounts.values()) {
-      mount.button.title = summary;
-      mount.button.setAttribute("aria-label", summary);
+      mount.button.setAttribute("aria-label", currentSummary);
       mount.button.dataset.fast = fast;
       mount.label.hidden = !fast;
+    }
+    if (triggerTooltip.isConnected) {
+      triggerTooltip.textContent = currentSummary;
+      positionTooltip();
     }
     if (!active) return;
 
@@ -455,7 +482,62 @@
     portal.style.top = `${Math.max(margin, Math.min(preferred, viewportHeight - height - margin))}px`;
   }
 
+  function positionTooltip() {
+    if (!triggerTooltip.isConnected || !tooltipMount?.button.isConnected) return;
+    triggerTooltip.dataset.ccTheme = tooltipMount.host.dataset.ccTheme;
+    const rect = tooltipMount.button.getBoundingClientRect();
+    const width = triggerTooltip.offsetWidth;
+    const height = triggerTooltip.offsetHeight;
+    const viewportWidth = document.documentElement.clientWidth;
+    const viewportHeight = document.documentElement.clientHeight;
+    const margin = 8;
+    const gap = 8;
+    const center = rect.left + (rect.width - width) / 2;
+    const above = rect.top - height - gap;
+    const below = rect.bottom + gap;
+    const preferred = above >= margin || below + height > viewportHeight - margin ? above : below;
+    triggerTooltip.style.left = `${Math.max(margin, Math.min(center, viewportWidth - width - margin))}px`;
+    triggerTooltip.style.top = `${Math.max(margin, Math.min(preferred, viewportHeight - height - margin))}px`;
+  }
+
+  function hideTooltip() {
+    if (!tooltipMount) return;
+    clearTimeout(tooltipTimer);
+    tooltipTimer = undefined;
+    triggerTooltip.dataset.open = "false";
+    tooltipMount.button.removeAttribute("aria-describedby");
+    tooltipMount = null;
+    triggerTooltip.remove();
+  }
+
+  function showTooltip(mount, delay) {
+    if (disposed || active?.mount === mount) return;
+    if (tooltipMount === mount && triggerTooltip.isConnected) return;
+    hideTooltip();
+    tooltipMount = mount;
+    const show = () => {
+      tooltipTimer = undefined;
+      if (disposed || active?.mount === mount || !mount.button.isConnected) {
+        hideTooltip();
+        return;
+      }
+      triggerTooltip.textContent = currentSummary;
+      document.body.append(triggerTooltip);
+      positionTooltip();
+      triggerTooltip.dataset.open = "true";
+      mount.button.setAttribute("aria-describedby", tooltipId);
+    };
+    if (delay) tooltipTimer = setTimeout(show, delay);
+    else show();
+  }
+
+  function onScroll() {
+    position();
+    positionTooltip();
+  }
+
   async function open(mount, keyboard) {
+    hideTooltip();
     const opening = { mount, keyboard };
     active = opening;
     mount.button.setAttribute("aria-expanded", "true");
@@ -490,10 +572,13 @@
   }
 
   function escape(event) {
-    if (!active || event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
-    close(active.keyboard || portal.contains(document.activeElement));
+    if (event.key !== "Escape") return;
+    if (active) {
+      event.preventDefault();
+      event.stopPropagation();
+      close(active.keyboard || portal.contains(document.activeElement));
+    }
+    hideTooltip();
   }
 
   function mountButton() {
@@ -511,7 +596,24 @@
     button.append(logo, label);
     host.append(button);
     const mount = { host, button, label };
+    const dismissTooltip = () => {
+      if (tooltipMount === mount) hideTooltip();
+    };
+    button.addEventListener("pointerenter", () => showTooltip(mount, 150));
+    button.addEventListener("pointerleave", dismissTooltip);
+    button.addEventListener("blur", dismissTooltip);
+    button.addEventListener("pointerdown", dismissTooltip);
+    button.addEventListener("focus", () => {
+      let focusVisible;
+      try {
+        focusVisible = button.matches?.(":focus-visible");
+      } catch {
+        return;
+      }
+      if (focusVisible) showTooltip(mount, 0);
+    });
     button.addEventListener("click", event => {
+      dismissTooltip();
       if (active?.mount === mount) close();
       else {
         close();
@@ -556,11 +658,15 @@
     for (const [model, mount] of mounts) {
       if (seen.has(model)) continue;
       if (active?.mount === mount) close();
+      if (tooltipMount === mount) hideTooltip();
       mount.host.remove();
       mounts.delete(model);
     }
     if (added) render();
-    else position();
+    else {
+      position();
+      positionTooltip();
+    }
   }
 
   function schedule() {
@@ -580,7 +686,7 @@
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape, true);
     window.addEventListener("resize", schedule);
-    window.addEventListener("scroll", position, true);
+    window.addEventListener("scroll", onScroll, true);
     preference.addEventListener("change", schedule);
     reconcile();
     request("state").then(onHostState).catch(() => {});
@@ -594,8 +700,9 @@
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("keydown", escape, true);
     window.removeEventListener("resize", schedule);
-    window.removeEventListener("scroll", position, true);
+    window.removeEventListener("scroll", onScroll, true);
     preference.removeEventListener("change", schedule);
+    hideTooltip();
     close();
     for (const { host } of mounts.values()) host.remove();
     mounts.clear();
