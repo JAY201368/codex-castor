@@ -305,6 +305,10 @@ On Windows, run `py -3 -X utf8 -m unittest discover -s tests -v` and `py -3 scri
 
 If Codex Castor saves your quota, sanity, or gives you a useful reference for async MCP Apps, a ⭐️ helps others find it.
 
-[Illustrated Manuscript Homepage](https://jay201368.github.io/codex-castor/) · [Releases](https://github.com/JAY201368/codex-castor/releases) · [MIT License](LICENSE)
+[Illustrated Manuscript Homepage](https://jay201368.github.io/codex-castor/) · [Glama Registry](https://glama.ai/mcp/servers/JAY201368/codex-castor) · [Releases](https://github.com/JAY201368/codex-castor/releases) · [MIT License](LICENSE)
+
+<br>
+
+[![Codex Castor MCP server – quality and maintenance score on Glama](https://glama.ai/mcp/servers/JAY201368/codex-castor/badges/score.svg)](https://glama.ai/mcp/servers/JAY201368/codex-castor)
 
 </div>
