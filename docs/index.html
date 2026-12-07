@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Talk to Gemini for architecture, UI taste, and code review. Keep local Codex CLI shipping silently in the background via a zero-dependency async MCP server.">
+  <meta name="description" content="Talk to Gemini for architecture, UI taste, and code review. Keep local Codex CLI shipping silently in the background via a zero-dependency async MCP server with an Antigravity composer widget.">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Codex Castor — Talk to Gemini. Keep Codex in the background.">
   <meta property="og:description" content="Zero-dependency async MCP server, live MCP App monitor, Antigravity composer widget, and orchestrator skill pairing Gemini with local Codex CLI.">
@@ -13,7 +13,7 @@
   <meta property="og:image:height" content="640">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Codex Castor — Talk to Gemini. Keep Codex in the background.">
-  <meta name="twitter:description" content="Zero-dependency async MCP server, live MCP App monitor, and orchestrator skill pairing Gemini in Antigravity with local Codex CLI.">
+  <meta name="twitter:description" content="Zero-dependency async MCP server, live MCP App monitor, Antigravity composer widget, and orchestrator skill pairing Gemini in Antigravity with local Codex CLI.">
   <meta name="twitter:image" content="https://jay201368.github.io/codex-castor/assets/social-preview.jpg">
   <title>Codex Castor — The Engineering Manuscript</title>
   <link rel="canonical" href="https://jay201368.github.io/codex-castor/">
@@ -115,15 +115,16 @@
     <div class="folio-rules" aria-hidden="true"><i class="nw"></i><i class="ne"></i><i class="sw"></i><i class="se"></i></div>
     <header class="masthead">
       <a class="brand" href="#top">
-        <img src="assets/logo.png" alt="" width="49" height="49" aria-hidden="true">
+        <img src="assets/logo.png" alt="" width="512" height="512" aria-hidden="true">
         <span><strong>CODEX CASTOR</strong><small>MS. MMXXVI · ZERO-DEP MCP</small></span>
       </a>
       <nav class="folio-nav" aria-label="Manuscript folios">
+        <a href="#benchmark">Benchmark</a>
+        <a href="#install">Quickstart</a>
+        <a href="#monitoring">Monitor &amp; Controls</a>
         <a href="#architecture">Architecture</a>
-        <a href="#async-cycle">Async Cycle</a>
-        <a href="#instruments">Seven Instruments</a>
-        <a href="#worktrees">Worktrees &amp; Toolkit</a>
-        <a href="#install">Install</a>
+        <a href="#instruments">MCP Tools</a>
+        <a href="#worktrees">Components</a>
       </nav>
       <div class="mast-actions">
         <a class="lang-stamp" href="index.zh-CN.html" lang="zh-CN" hreflang="zh-CN">简体中文</a>
@@ -139,10 +140,10 @@
           <svg class="pen-rule" viewBox="0 0 276 13" preserveAspectRatio="none" aria-hidden="true">
             <path d="M1 6C48 3 60 8 110 5S215 4 274 6M8 10Q94 8 172 9T252 8" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" filter="url(#ink-roughen)"/>
           </svg>
-          <p class="thesis">Gemini (Antigravity) writes the brief. Local Codex CLI builds, using isolated Git worktrees for parallel runs. Castor’s zero-dependency MCP stdio server returns results without polling. It records dispatch history and real user feedback so you can refine model and reasoning settings and keep improving the workflow.</p>
+          <p class="thesis">Gemini in Antigravity clarifies requirements, shapes the UI, and reviews the result. The zero-dependency Castor MCP server runs local Codex CLI quietly in the background, with optional Git worktrees, Fast mode, and configurable permissions. Past runs and feedback help Gemini choose the model and reasoning effort.</p>
           <div class="hero-actions">
-            <a class="ink-button" href="#architecture">Inspect the Architecture <span aria-hidden="true">↓</span></a>
-            <a class="ink-button light" href="#install">Install Codex Castor <span aria-hidden="true">↗</span></a>
+            <a class="ink-button" href="#benchmark">See the Benchmark <span aria-hidden="true">↓</span></a>
+            <a class="ink-button light" href="#install">Quickstart <span aria-hidden="true">↗</span></a>
           </div>
           <p class="idle-stamp">
             <svg viewBox="0 0 260 34" preserveAspectRatio="none" aria-hidden="true">
@@ -165,9 +166,161 @@
         <div class="pillar"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#report-icon"/></svg><strong>Strict Contract</strong><small><code>report.schema.json</code></small></div>
       </div>
 
+      <p class="part-divider"><span>Part I · For Users</span></p>
+
+      <section class="folio" id="benchmark" aria-labelledby="benchmark-heading">
+        <header class="folio-heading">
+          <p class="rubric"><span aria-hidden="true">§</span>Folio II</p>
+          <h2 id="benchmark-heading">Why Codex Castor?</h2>
+          <p>Stay in one conversation with Gemini from the first brief to the final review. Codex runs locally in the background and hands back a structured report.</p>
+        </header>
+        <div class="table-scroll" role="region" aria-labelledby="benchmark-heading" tabindex="0">
+          <table class="parameters comparison-table">
+            <thead><tr><th scope="col">Working with Codex solo</th><th scope="col">Working with Codex Castor</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Jargon and disclaimers spill into the UI and docs</th><td>Gemini handles requirements, UI design and copy, and final review. Codex implements the brief and returns a structured report.</td></tr>
+              <tr><th scope="row">Status loops and <code>sleep</code> burn tokens</th><td>Antigravity runs dispatch and resume with <code>background: "always"</code>. Waiting uses zero tokens, and completion wakes Gemini.</td></tr>
+              <tr><th scope="row">Parallel edits collide in one checkout</th><td>Managed Git worktrees give workers separate checkouts and <code>codex/&lt;task_id&gt;</code> branches for independent review and merge.</td></tr>
+              <tr><th scope="row">Rework starts by rereading the repository</th><td><code>codex_resume</code> sends review feedback to the original session and inherits the last round’s model and effort when omitted.</td></tr>
+              <tr><th scope="row">Choosing an effort level is guesswork</th><td>Compare duration, tokens, rework, and ratings in the Model × Reasoning Effort matrix. The <code>PreInvocation</code> hook saves first replies for context.</td></tr>
+              <tr><th scope="row">Checking quota or changing settings breaks focus</th><td>The Antigravity Composer Widget shows live 5h/7d Codex quota and lets you switch Fast mode and the default permission policy in the chat bar.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="benchmark-study">
+          <h3 id="benchmark-study-heading">Same-prompt benchmark</h3>
+          <p>Both setups received the same brief for a local, single-page Pour-Over Coffee Tasting Atlas &amp; Brew Studio. It called for an editorial layout, six single-origin coffees, live preference matching, an interactive brew curve, and unit tests.</p>
+          <figure class="plate-frame">
+            <img class="screenshot-frame" src="assets/ab-benchmark.jpg" width="1600" height="900" alt="Same-prompt results side by side for Solo Codex at xhigh and Gemini with Codex at medium" loading="lazy">
+          </figure>
+          <div class="table-scroll" role="region" aria-labelledby="benchmark-study-heading" tabindex="0">
+            <table class="parameters benchmark-table">
+              <thead><tr><th scope="col">Metric</th><th scope="col">Solo Codex <code>(gpt-6.2-sol · xhigh)</code></th><th scope="col">Codex Castor <code>(Gemini + Codex medium)</code></th><th scope="col">Delta</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">First-draft wall time</th><td><code>13m 33s</code></td><td><code>5m 33s</code> (parallel)</td><td>2.4× faster</td></tr>
+                <tr><th scope="row">Reasoning tokens</th><td><code>8,764</code></td><td><code>4,102</code></td><td>−53%</td></tr>
+                <tr><th scope="row">Passing unit tests</th><td><code>6</code></td><td><code>17</code></td><td>+183%</td></tr>
+                <tr><th scope="row">UI &amp; repository cleanliness</th><td>Three-screen landing page with “model estimate” and “for reference only” disclaimers in the UI and README.</td><td>Single-viewport editorial UI, clean copy, and zero disclaimers.</td><td>Night-and-day</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="benchmark-note">These results come from a real side-by-side run. The split between Gemini’s design and review and Codex’s implementation yielded a faster first draft in this run. Exact results vary by task. The English illustration uses translated UI labels.</p>
+        </div>
+      </section>
+
+      <section class="folio" id="install" aria-labelledby="install-heading">
+        <header class="folio-heading">
+          <p class="rubric"><span aria-hidden="true">❧</span>Folio III</p>
+          <h2 id="install-heading">Quickstart</h2>
+          <p>Requires Python 3.9+, Git, a configured local Codex CLI, and Antigravity. Run these commands from your terminal.</p>
+        </header>
+        <ol class="inscriptions">
+          <li class="inscription">
+            <h3 id="command-title-1">Install Codex Castor</h3>
+            <p>Clone the repository and run the installer for your operating system. The commands below enable the Antigravity CLI status line. Reload Antigravity to activate the MCP server, composer widget, hook, and orchestrator skill.</p>
+            <p>macOS and Linux</p>
+            <div class="command" data-copy-block>
+              <pre><code>git clone https://github.com/JAY201368/codex-castor.git &amp;&amp; cd codex-castor &amp;&amp; ./scripts/install.sh --install-statusline</code></pre>
+              <button type="button" class="copy-button" aria-describedby="command-title-1" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
+            </div>
+            <p>Windows 11 x64 · Native PowerShell</p>
+            <div class="command" data-copy-block>
+              <pre><code>git clone https://github.com/JAY201368/codex-castor.git
+Set-Location codex-castor
+py -3 scripts/install.py --install-statusline</code></pre>
+              <button type="button" class="copy-button" aria-describedby="command-title-1" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
+            </div>
+          </li>
+          <li class="inscription">
+            <h3 id="command-title-2">Verify the installation</h3>
+            <p>From the clone, check the installed configuration and run an MCP stdio handshake. On Windows run <code>py -3 scripts/doctor.py</code>.</p>
+            <div class="command" data-copy-block>
+              <pre><code>python3 scripts/doctor.py</code></pre>
+              <button type="button" class="copy-button" aria-describedby="command-title-2" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
+            </div>
+          </li>
+          <li class="inscription">
+            <h3 id="command-title-3">Uninstall when needed</h3>
+            <p>Remove the installer-managed integration. On Windows run <code>py -3 scripts/install.py --uninstall</code>. Add <code>--purge-state</code> if you also want to remove saved Castor state.</p>
+            <div class="command" data-copy-block>
+              <pre><code>python3 scripts/install.py --uninstall</code></pre>
+              <button type="button" class="copy-button" aria-describedby="command-title-3" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
+            </div>
+          </li>
+        </ol>
+        <p class="sr-only" aria-live="polite" data-copy-status></p>
+        <p>Pull the latest changes and rerun the installer to upgrade. Keep <code>--install-statusline</code> to upgrade the status line and add <code>--force-statusline</code> to replace an existing custom one. Use <code>--symlink</code> to link the installed files to your checkout, <code>--codex-bin PATH</code> to specify the Codex executable, or <code>--gemini-dir PATH</code> to use a different configuration directory. Pass that same directory to Doctor.</p>
+      </section>
+
+      <section class="folio" id="monitoring" aria-labelledby="monitoring-heading">
+        <header class="folio-heading">
+          <p class="rubric"><span aria-hidden="true">✦</span>Folio IV</p>
+          <h2 id="monitoring-heading">Live monitoring, Fast mode &amp; controls</h2>
+          <p>Follow live tasks, check quota, and adjust how Codex runs at zero LLM tokens.</p>
+        </header>
+        <div class="catalog">
+          <article>
+            <h3>Antigravity Composer Widget</h3>
+            <p>A native status button beside the model selector shows live <strong>5h / 7d Codex quota</strong>. Toggle <strong>Fast mode</strong> (<code>service_tier="fast"</code>) in one click and switch the default <a href="#permissions">permission policy</a>.</p>
+            <p class="catalog-links"><code>mcp/composer_widget.js</code> <code>mcp/composer_bridge.py</code></p>
+          </article>
+          <article>
+            <h3>Codex Monitor MCP App</h3>
+            <p>Open <code>ui://codex-castor/monitor.html</code> via <code>codex_monitor</code> in the Antigravity side panel or full-page view. It refreshes via <code>tools/call</code> every 1s while active and every 8s when idle.</p>
+            <p><strong>Tasks</strong> shows live runs, collapsible <strong>By Project</strong> history, and counts for All, Active, Rated, and Unrated. Task cards show model, effort, and Fast badges and concise failure summaries. Open a task for its permission policy, per-round Prompt and Activity Stream viewers, and inline 1–5 ratings and notes. Cancel a running task with two-step confirmation.</p>
+            <p><strong>Analytics</strong> shows overall KPIs and the Model × Reasoning Effort matrix, with failed runs excluded from aggregates.</p>
+          </article>
+          <article>
+            <h3>Zero-Token Wakeup Hook</h3>
+            <p>The Antigravity <code>PreInvocation</code> hook renders each finished round’s model, effort, duration, and token count inline via <code>metadata.user_markdown</code>. It automatically captures your first reply verbatim.</p>
+            <p class="catalog-links"><code>scripts/hook.py</code></p>
+          </article>
+          <article>
+            <h3>Terminal Watcher &amp; CLI Status Line</h3>
+            <p>Run <code>python3 scripts/watch.py</code> for a live terminal dashboard or add <code>--follow [TASK_ID]</code> to follow activity. Use <code>--install-statusline</code> to stack active tasks below Antigravity CLI’s built-in status bar. The status line stays silent when idle.</p>
+            <p class="catalog-links"><code>scripts/watch.py</code> <code>scripts/statusline.py</code></p>
+          </article>
+        </div>
+        <div class="monitor-gallery">
+          <figure class="plate-frame">
+            <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1198" alt="Codex Monitor Tasks view in Antigravity" loading="lazy">
+            <figcaption><strong>Tasks view</strong> — live progress, 5h/7d Codex quota, model &amp; effort badges, categorized activity streams, and inline 1–5 star ratings.</figcaption>
+          </figure>
+          <figure class="plate-frame">
+            <img class="screenshot-frame" src="assets/monitor-analytics-light.png" width="1920" height="1080" alt="Codex Monitor Analytics view showing the Model × Reasoning Effort matrix" loading="lazy">
+            <figcaption><strong>Analytics view</strong> — empirical Model × Reasoning Effort matrix synced with local <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="folio" id="permissions" aria-labelledby="security-heading">
+        <header class="folio-heading">
+          <p class="rubric"><span aria-hidden="true">§</span>Folio V</p>
+          <h2 id="security-heading">Security &amp; permissions</h2>
+          <p>Set the default policy in <code>~/.gemini/codex-castor/settings.json</code> or in the Antigravity Composer Widget. To override the default for a single round, pass <code>permission_mode</code> on dispatch or resume.</p>
+        </header>
+        <div class="table-scroll" role="region" aria-labelledby="security-heading" tabindex="0">
+          <table class="parameters policy-table">
+            <thead><tr><th scope="col">Policy</th><th scope="col">Codex CLI behavior</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>full_access</code> (default)</th><td>Passes <code>--dangerously-bypass-approvals-and-sandbox</code> and <code>--dangerously-bypass-hook-trust</code> for unattended execution.</td></tr>
+              <tr><th scope="row"><code>approve_for_me</code></th><td>Uses <code>--approve-for-me</code> on dispatch. On resume, uses the <code>workspace-write</code> sandbox with <code>approval_policy="on-request"</code> and <code>approvals_reviewer="auto_review"</code>.</td></tr>
+              <tr><th scope="row"><code>workspace_write</code></th><td>Uses the <code>workspace-write</code> sandbox with <code>approval_policy="never"</code>.</td></tr>
+              <tr><th scope="row"><code>read_only</code></th><td>Uses the <code>read-only</code> sandbox with <code>approval_policy="never"</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <aside class="security" aria-labelledby="review-heading">
+          <h3 id="review-heading">Trusted workspaces &amp; independent review</h3>
+          <p>Run <code>full_access</code> only in trusted local developer workspaces. Git worktrees isolate files and branches, while Codex keeps your OS user permissions. Inspect <code>git diff</code> and run verification checks before merging.</p>
+        </aside>
+      </section>
+
+      <p class="part-divider" id="developer-docs"><span>Part II · For Developers</span></p>
+
       <section class="folio" id="architecture" aria-labelledby="architecture-heading">
         <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">§</span>Folio II · Tabula I</p>
+          <p class="rubric"><span aria-hidden="true">§</span>Folio VI · Tabula I</p>
           <h2 id="architecture-heading">The dual-mind architecture</h2>
           <p>The patron and architect agree on the work. Castor sends the brief to local Codex and returns a compact result for independent review. Dispatch metrics and the user’s response help the architect refine model and reasoning choices and adapt the way they work together.</p>
         </header>
@@ -233,7 +386,7 @@
               <text class="type" x="330" y="501">events-r1.jsonl · report-r1.json · git diff --stat</text>
             </g>
           </svg>
-          <figcaption>The server runs <code>codex exec</code> or <code>codex exec resume</code> with <code>--json</code>, <code>--output-schema report.schema.json</code>, and <code>--dangerously-bypass-approvals-and-sandbox</code>. Events stream to disk. The tool returns the report, Git summary, and artifact paths, triggering Antigravity’s wakeup.</figcaption>
+          <figcaption>The server runs <code>codex exec</code> or <code>codex exec resume</code> with <code>--json</code>, <code>--output-schema report.schema.json</code>, and flags derived from <code>permission_mode</code> and <code>fast_mode</code>. Events stream to disk. The tool returns the report, Git summary, and artifact paths, triggering Antigravity’s wakeup.</figcaption>
         </figure>
         <div class="duties">
           <article><h3>The Architect · Gemini</h3><p>Read the repository, clarify the design, write <code>spec.md</code>, review the real <code>git diff</code>, and run the acceptance checks independently.</p></article>
@@ -243,7 +396,7 @@
 
       <section class="folio" id="async-cycle" aria-labelledby="cycle-heading">
         <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">✦</span>Folio III · Tabula II</p>
+          <p class="rubric"><span aria-hidden="true">✦</span>Folio VII · Tabula II</p>
           <h2 id="cycle-heading">The zero-polling cycle</h2>
           <p>Antigravity runs dispatch and resume in the background. End the turn or work on something unrelated until the result arrives. Each run and user reply add to the record that informs the next dispatch.</p>
         </header>
@@ -287,19 +440,20 @@
           </figure>
           <ol class="cycle-steps">
             <li><h3>Draft the spec</h3><p>Gemini reads the repository and writes a six-part Markdown brief covering objective, context, detailed requirements, constraints, verification, and acceptance.</p></li>
-            <li><h3>Dispatch in background</h3><p>Before the session’s first dispatch, check <code>~/.codex/models_cache.json</code> for available models and reasoning levels, with <code>~/.codex/config.toml</code> as fallback. Use outcomes and feedback from similar tasks to choose <code>model</code> and <code>reasoning_effort</code> and pass them explicitly to <code>codex_dispatch</code> (<code>background: "always"</code>). Start each dispatch or resume <code>toolSummary</code> with <code>[&lt;model&gt;·&lt;effort&gt;]</code>. Set <code>use_worktree: true</code> for parallel workers in one repository. Share the task ID and branch when enabled.</p></li>
+            <li><h3>Dispatch in background</h3><p>Before the session’s first dispatch, read <code>~/.codex/models_cache.json</code> for available models and effort levels, with <code>~/.codex/config.toml</code> as fallback. Use outcomes and feedback from similar tasks to choose <code>model</code> and <code>reasoning_effort</code>. Pass them to <code>codex_dispatch</code> (<code>background: "always"</code>) with optional <code>fast_mode</code> and <code>permission_mode</code> overrides. Prefix each dispatch or resume <code>toolSummary</code> with <code>[&lt;model&gt;·&lt;effort&gt;]</code>. Set <code>use_worktree: true</code> for parallel workers in one repository. Share the task ID and branch when enabled.</p></li>
             <li><h3>Yield at zero tokens</h3><p>Gemini yields while Codex works autonomously. Skip polling loops, polling timers, and sleeps.</p></li>
-            <li><h3>Wake on completion</h3><p>Antigravity wakes Gemini on tool return with the JSON report and <code>git.diff_stat</code>.</p></li>
-            <li><h3>Review independently</h3><p>Inspect the diff and run the checks. Merge accepted changes before <code>codex_cleanup_worktree</code>, or send specific feedback through <code>codex_resume</code> to preserve session memory.</p><p>Report model·effort, rounds and reworks, total duration, and total tokens in the acceptance summary. After presenting any round, Gemini records the first user reply verbatim using <code>codex_feedback</code> with that <code>task_id</code> and <code>round</code>, including any rating, verdict, tags, or notes the user gives. Users can also rate or leave notes in Codex Monitor. Use this record to refine Step II’s settings and address what users found difficult in the workflow.</p></li>
+            <li><h3>Wake on completion</h3><p>Antigravity wakes Gemini when the tool returns the JSON report, <code>git.diff_stat</code>, <code>git.status_short</code>, and telemetry.</p></li>
+            <li><h3>Review independently</h3><p>Inspect <code>git diff</code> and run the checks. Merge accepted changes before <code>codex_cleanup_worktree</code> or send specific feedback through <code>codex_resume</code>. It preserves session memory and automatically inherits the prior round’s recorded model and effort for fields you omit.</p><p>The <code>PreInvocation</code> hook (<code>scripts/hook.py</code>) renders round telemetry inline and automatically captures the user’s first reply verbatim. Users can also rate tasks or add notes in Codex Monitor. Use this feedback to inform future dispatches.</p></li>
           </ol>
         </div>
       </section>
 
       <section class="folio" id="instruments" aria-labelledby="instruments-heading">
         <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">§</span>Folio IV · Tabula III</p>
+          <p class="rubric"><span aria-hidden="true">§</span>Folio VIII · Tabula III</p>
           <h2 id="instruments-heading">Seven MCP instruments</h2>
-          <p>All seven tools load eagerly (<code>eager: true</code>), with async background mode configured in Antigravity. Select a tool to inspect its parameters, call payload, and returned result.</p>
+          <p>All seven tools load eagerly (<code>eager: true</code>) with <code>timeoutSeconds: -1</code> in Antigravity. The stdio server exchanges newline-delimited JSON-RPC 2.0 messages and runs each tool call in its own worker thread. Select a tool to see its parameters, example call, and return excerpt.</p>
+          <p>Pass <code>_meta.progressToken</code> to receive <code>notifications/progress</code>, or use <code>logging/setLevel</code> to subscribe to <code>notifications/message</code> at <code>info</code> or <code>debug</code>.</p>
         </header>
         <div data-instrument-ledger>
           <div class="tab-index" data-instrument-index aria-label="Choose an MCP instrument">
@@ -324,6 +478,8 @@
                   <tr><th scope="row"><code>task_id</code></th><td>Optional unique ID. The server generates one when omitted.</td></tr>
                   <tr><th scope="row"><code>use_worktree / base_ref</code></th><td>Create a managed worktree and select its base. Defaults: false and HEAD.</td></tr>
                   <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Optional overrides at the tool level. The orchestrator skill selects both explicitly from the live <code>~/.codex/models_cache.json</code>.</td></tr>
+                  <tr><th scope="row"><code>fast_mode</code></th><td>Optional boolean. Enable Fast mode with <code>true</code> (<code>service_tier="fast"</code>) or disable it with <code>false</code>. Omit to use the Castor default in <code>settings.json</code>.</td></tr>
+                  <tr><th scope="row"><code>permission_mode</code></th><td>Optional per-round override. Choose <code>full_access</code>, <code>approve_for_me</code>, <code>workspace_write</code>, or <code>read_only</code>. Omit to use the Castor default in <code>settings.json</code>.</td></tr>
                   <tr><th scope="row"><code>extra_writable_dirs</code></th><td>Optional paths passed through via --add-dir.</td></tr>
                 </tbody>
               </table>
@@ -385,7 +541,9 @@
                   <tr><th scope="row"><code>task_id</code></th><td>Reuse the session and working directory from an earlier task.</td></tr>
                   <tr><th scope="row"><code>session_id / workdir</code></th><td>Supply both when resuming without a task ID.</td></tr>
                   <tr><th scope="row"><code>feedback / feedback_file</code></th><td>Provide actionable feedback or the path to a Markdown feedback file.</td></tr>
-                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Optional Codex model and reasoning overrides.</td></tr>
+                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Optional overrides for this round. Each omitted field independently inherits the previous round’s effective value when available, or falls back to the Codex CLI default.</td></tr>
+                  <tr><th scope="row"><code>fast_mode</code></th><td>Optional boolean. Enable Fast mode with <code>true</code> (<code>service_tier="fast"</code>) or disable it with <code>false</code>. Omit to use the Castor default in <code>settings.json</code>.</td></tr>
+                  <tr><th scope="row"><code>permission_mode</code></th><td>Optional per-round override. Choose <code>full_access</code>, <code>approve_for_me</code>, <code>workspace_write</code>, or <code>read_only</code>. Omit to use the Castor default in <code>settings.json</code>.</td></tr>
                 </tbody>
               </table>
               <div>
@@ -420,7 +578,7 @@
           </article>
           <article class="ledger-panel" id="tool-feedback">
             <header class="instrument-title"><h3>codex_feedback</h3><span class="mode off">background: off</span></header>
-            <p>Record or update a user or reviewer’s rating, verdict, tags, or notes, or save the user’s verbatim first reply after a round. These reactions stay with the task and help you refine model and effort settings and improve the day-to-day workflow. Available to the model and Codex Monitor. Updates <code>meta.json</code> and syncs <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</p>
+            <p>The <code>PreInvocation</code> hook automatically captures the first user reply verbatim. Gemini and Codex Monitor can call <code>codex_feedback</code> to record or update ratings, verdicts, tags, or notes, or manually override a recorded reply. The tool updates <code>meta.json</code> and syncs <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">Parameter</th><th scope="col">Use</th></tr></thead>
@@ -430,7 +588,7 @@
                   <tr><th scope="row"><code>verdict</code></th><td>Optional. Choose <code>accepted</code>, <code>rework</code>, <code>partial</code>, <code>rejected</code>, <code>abandoned</code>.</td></tr>
                   <tr><th scope="row"><code>tags</code></th><td>Optional array of strings.</td></tr>
                   <tr><th scope="row"><code>notes</code></th><td>Optional freeform review notes.</td></tr>
-                  <tr><th scope="row"><code>user_first_prompt</code></th><td>Optional verbatim first user reply after a round finishes.</td></tr>
+                  <tr><th scope="row"><code>user_first_prompt</code></th><td>Optional verbatim first reply to record or replace for the selected round.</td></tr>
                   <tr><th scope="row"><code>round</code></th><td>Optional positive integer. Defaults to the current round.</td></tr>
                 </tbody>
               </table>
@@ -481,7 +639,7 @@
 }</code></pre></div>
               </div>
             </div>
-            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>Gemini automatically saves the first reply after presenting a round. Rate or annotate the task in Codex Monitor to add context for future dispatches.</p>
+            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>The hook saves the first reply automatically. Add a rating or notes in Codex Monitor to inform future dispatches.</p>
           </article>
           <article class="ledger-panel" id="tool-status">
             <header class="instrument-title"><h3>codex_status</h3><span class="mode off">background: off</span></header>
@@ -581,7 +739,7 @@
           </article>
           <article class="ledger-panel" id="tool-monitor">
             <header class="instrument-title"><h3>codex_monitor</h3><span class="mode off">background: off</span></header>
-            <p>Open Codex Monitor in the Antigravity App side panel or full-page view, or read the structured snapshot. <strong>Tasks</strong> has a live section and collapsible <strong>By Project</strong> groups for settled tasks, newest first by finish time. Cards show effective model and effort pills and show concise failure reasons when available. The server stores extracted reasons in <code>error_summary</code> and surfaces them in <code>latest_activity</code>. Open the session detail sheet for configuration, runtime, prompt history, and activity, with expanded prompt and stream views. Cancel live tasks or enter a rating, verdict, and notes inline.</p>
+            <p>Open Codex Monitor in Antigravity or read its structured snapshot. The response includes cached or refreshed <code>quota</code> and the current <code>settings</code> (<code>fast_mode</code> and <code>permission_mode</code>). Task cards show model, effort, and Fast badges. The task’s Configuration section shows the effective permission policy. The server stores extracted failure reasons in <code>error_summary</code> and surfaces them in <code>latest_activity</code>. Task detail includes configuration, runtime, prompt history, and the activity stream.</p>
             <p><strong>Analytics</strong> shows overall KPIs and a Model × Reasoning Effort matrix. Use outcomes and ratings from past dispatches to compare settings for real work and choose a configuration for the next task. The KPIs and matrix exclude failed tasks.</p>
             <p>For each setting, the server checks the current rollout’s <code>turn_context</code>, an explicit dispatch or resume override, the previous round, project <code>.codex/config.toml</code>, then user <code>~/.codex/config.toml</code> (or <code>$CODEX_HOME/config.toml</code>).</p>
             <div class="ledger-content">
@@ -591,6 +749,7 @@
                   <tr><th scope="row"><code>task_id</code></th><td>Optional ID of the task to select.</td></tr>
                   <tr><th scope="row"><code>limit</code></th><td>Optional cap on the number of tasks listed. Use a non-negative integer. Default is 20.</td></tr>
                   <tr><th scope="row"><code>include_detail</code></th><td>Optional boolean, default <code>false</code>. With <code>task_id</code>, <code>true</code> returns <code>task_detail</code> with prompt history and the activity stream across rounds, trimmed to fit the response size budget.</td></tr>
+                  <tr><th scope="row"><code>refresh_quota</code></th><td>Optional boolean, default <code>false</code>. Set to <code>true</code> to request a live refresh of the 5h/7d Codex quota.</td></tr>
                 </tbody>
               </table>
               <div>
@@ -637,6 +796,16 @@
         }
       ]
     },
+    "quota": {
+      "windows": [
+        {"label": "5h", "remaining_percent": 84},
+        {"label": "7d", "remaining_percent": 22}
+      ]
+    },
+    "settings": {
+      "fast_mode": false,
+      "permission_mode": "full_access"
+    },
     "telemetry_dir": "~/.gemini/codex-castor"
   }
 }</code></pre></div>
@@ -649,20 +818,20 @@
 
       <section class="folio" id="worktrees" aria-labelledby="worktrees-heading">
         <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">✦</span>Folio V · Tabula IV</p>
-          <h2 id="worktrees-heading">Worktrees &amp; the runtime ledger</h2>
+          <p class="rubric"><span aria-hidden="true">✦</span>Folio IX · Tabula IV</p>
+          <h2 id="worktrees-heading">Runtime state &amp; repository components</h2>
           <p>Each managed task runs in a Git checkout on its own branch. The ledger saves specs, feedback, events, stderr, and reports by round. Castor syncs dispatch history and user feedback across <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code> to guide future model and reasoning settings and improve the workflow with use.</p>
         </header>
         <figure class="plate-frame">
-          <svg class="schematic vault-drawing" viewBox="0 0 620 343" role="img" aria-labelledby="vault-svg-title vault-svg-desc">
+          <svg class="schematic vault-drawing" viewBox="0 0 620 367" role="img" aria-labelledby="vault-svg-title vault-svg-desc">
             <title id="vault-svg-title">Task records and managed Git worktrees</title>
-            <desc id="vault-svg-desc">The Castor state directory contains telemetry.jsonl, telemetry.csv, and report.md directly at its root. Under tasks, each task keeps its specs, metadata, events, logs, reports, and feedback. Under worktrees, each checkout uses a codex slash task ID branch.</desc>
-            <path class="guide" d="M310 2v324M19 115h582M19 314h582m-569-302h17m-9-8v17m531-9h17m-8-8v17m-548 297h17m-9-8v17m531-9h17m-8-8v17" stroke-dasharray="3 4"/>
+            <desc id="vault-svg-desc">The Castor state directory contains telemetry.jsonl, telemetry.csv, report.md, settings.json, and hook_state. Under tasks, each task keeps its spec, metadata, events, logs, reports, and feedback. Under worktrees, each checkout uses a codex slash task ID branch.</desc>
+            <path class="guide" d="M310 2v348M19 139h582M19 338h582m-569-302h17m-9-8v17m531-9h17m-8-8v17m-548 321h17m-9-8v17m531-9h17m-8-8v17" stroke-dasharray="3 4"/>
             <g filter="url(#ink-roughen)">
-              <path class="pen paper-fill" d="M75 20q245-3 470 0l-2 90q-225 2-468 0z"/>
+              <path class="pen paper-fill" d="M75 20q245-3 470 0l-2 114q-225 2-468 0z"/>
               <path class="hatching" d="M76 21h68v48H76zm400 0h67v48h-67z"/>
               <path class="pen fine" d="M87 78q213 2 446 0"/>
-              <g transform="translate(0 40)">
+              <g transform="translate(0 64)">
                 <path class="pen" marker-end="url(#arrow-ink)" d="M290 71q-5 20-53 20-75 0-75 29"/>
                 <path class="blue" marker-end="url(#arrow-blue)" d="M330 71q5 20 53 20 75 0 75 29"/>
                 <path class="pen paper-fill" d="M31 124q98-4 262-2l-2 144q-149 3-260 0z"/>
@@ -679,75 +848,80 @@
               <text class="type" x="160" y="99">telemetry.jsonl</text>
               <text class="type" x="310" y="99">telemetry.csv</text>
               <text class="type" x="460" y="99">report.md</text>
-              <text class="label" x="162" y="194">Task ledger</text>
-              <text class="label blue-text" x="458" y="194">Managed worktrees</text>
+              <text class="type" x="235" y="123">settings.json</text>
+              <text class="type" x="385" y="123">hook_state/</text>
+              <text class="label" x="162" y="218">Task ledger</text>
+              <text class="label blue-text" x="458" y="218">Managed worktrees</text>
             </g>
             <g class="type">
-              <text x="77" y="220">tasks/&lt;task_id&gt;/</text>
-              <text x="77" y="244">spec.md / meta.json</text>
-              <text x="77" y="268">events-r1.jsonl</text>
-              <text x="77" y="292">report-r1.json</text>
-              <text class="blue-text" x="372" y="220">worktrees/&lt;task_id&gt;/</text>
-              <text class="blue-text" x="372" y="244">codex/&lt;task_id&gt;</text>
-              <text class="blue-text" x="372" y="268">base_ref · default HEAD</text>
-              <text class="blue-text" x="372" y="292">Separate Git checkout</text>
+              <text x="77" y="244">tasks/&lt;task_id&gt;/</text>
+              <text x="77" y="268">spec.md / meta.json</text>
+              <text x="77" y="292">events-r1.jsonl</text>
+              <text x="77" y="316">report-r1.json</text>
+              <text class="blue-text" x="372" y="244">worktrees/&lt;task_id&gt;/</text>
+              <text class="blue-text" x="372" y="268">codex/&lt;task_id&gt;</text>
+              <text class="blue-text" x="372" y="292">base_ref · default HEAD</text>
+              <text class="blue-text" x="372" y="316">Separate Git checkout</text>
             </g>
           </svg>
-          <figcaption>The root exports preserve how configurations performed alongside what users asked to change. Failed tasks remain in the records and are excluded from analytics aggregates. The task ledger also keeps <code>stderr-r1.log</code> and, after rework starts, <code>feedback-r2.md</code> and the second round’s files. Set <code>CODEX_CASTOR_STATE_DIR</code> to move the runtime root and <code>CODEX_BIN</code> to select the local Codex executable.</figcaption>
+          <figcaption><code>settings.json</code> stores default <code>fast_mode</code> and <code>permission_mode</code>. <code>hook_state/</code> stores each conversation’s transcript cursor and pending rounds. The task ledger also keeps <code>stderr-r1.log</code> and rework files such as <code>feedback-r2.md</code>. Set <code>CODEX_CASTOR_STATE_DIR</code> to move the runtime root and <code>CODEX_BIN</code> to select the local Codex executable. Check both the outer task status and <code>report.status</code> before accepting or resuming.</figcaption>
         </figure>
         <div class="catalog">
-          <article><h3>MCP Server &amp; Schema</h3><p>The server reads live model and effort from rollouts, records activity in <code>meta.json</code>, sends opt-in MCP progress and log notifications, and extracts concise failure summaries. The telemetry module locks updates and syncs JSONL, CSV, and Markdown exports. Failed tasks are excluded from aggregated statistics. The schema defines the six-field report. The MCP App at <code>ui://codex-castor/monitor.html</code> offers Tasks and Analytics views with inline feedback on task cards.</p><div class="catalog-links"><a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/server.py"><code>mcp/server.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/report.schema.json"><code>mcp/report.schema.json</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/telemetry.py"><code>mcp/telemetry.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/monitor.html"><code>mcp/monitor.html</code></a></div></article>
-          <article><h3>Orchestrator Skill</h3><p>The architect’s procedure covers self-contained specs and independent review. Look up current models in <code>~/.codex/models_cache.json</code> and route explicitly with <code>model</code> and <code>reasoning_effort</code>. Report telemetry at acceptance and record the first user reply to each presented round automatically.</p><div class="catalog-links"><a href="https://github.com/JAY201368/codex-castor/blob/main/skills/codex-orchestrator/SKILL.md"><code>skills/codex-orchestrator/SKILL.md</code></a></div></article>
-          <article><h3>Global Protocol &amp; Config</h3><p>Role division, MCP registration, and background settings for seven tools. Prefix the dispatch or resume <code>toolSummary</code> with <code>[&lt;model&gt;·&lt;effort&gt;]</code> and record the first user reply with <code>codex_feedback</code>.</p><div class="catalog-links"><a href="https://github.com/JAY201368/codex-castor/blob/main/config/GEMINI.md"><code>config/GEMINI.md</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/config/mcp_config.example.json"><code>config/mcp_config.example.json</code></a></div></article>
-          <article><h3>Installer, Doctor &amp; Tests</h3><p>The installer and Doctor cover the telemetry module and analytics CLI, and Doctor verifies the MCP handshake. Use <code>python3 scripts/analytics.py summary</code> with <code>--model</code>, <code>--effort</code>, <code>--project</code>, or <code>--since</code> to filter the totals and recent tasks. Use <code>backfill</code> to rebuild the ledger, <code>feedback</code> to record evaluations or first replies, and <code>export</code> to write Markdown or CSV. Run the tests, follow terminal events with <code>--follow</code>, or see active tasks in the Antigravity CLI status bar.</p><div class="catalog-links"><a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/install.py"><code>scripts/install.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/install.sh"><code>scripts/install.sh</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/doctor.py"><code>scripts/doctor.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/analytics.py"><code>scripts/analytics.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/watch.py"><code>scripts/watch.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/statusline.py"><code>scripts/statusline.py</code></a> <a href="https://github.com/JAY201368/codex-castor/tree/main/tests/"><code>tests/</code></a></div></article>
+          <article>
+            <h3>MCP Server, Monitor &amp; Composer Widget</h3>
+            <p>The stdio server manages Codex processes, worktrees, quota, and Monitor snapshots. Telemetry syncs the task and feedback ledger to JSONL, CSV, and Markdown. The JSON Schema defines the six-field handoff. The Monitor MCP App and composer widget expose this state inside Antigravity.</p>
+            <div class="catalog-links">
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/server.py"><code>mcp/server.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/telemetry.py"><code>mcp/telemetry.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/report.schema.json"><code>mcp/report.schema.json</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/monitor.html"><code>mcp/monitor.html</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/composer_widget.js"><code>mcp/composer_widget.js</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/composer_bridge.py"><code>mcp/composer_bridge.py</code></a>
+            </div>
+          </article>
+          <article>
+            <h3>Orchestrator Skill &amp; Global Protocol</h3>
+            <p>The skill covers writing specs, selecting models from the live cache, and independently verifying results. The global protocol assigns roles and the configuration template wires up the seven tools, including background dispatch and resume.</p>
+            <div class="catalog-links">
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/skills/codex-orchestrator/SKILL.md"><code>skills/codex-orchestrator/SKILL.md</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/config/GEMINI.md"><code>config/GEMINI.md</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/config/mcp_config.example.json"><code>config/mcp_config.example.json</code></a>
+            </div>
+          </article>
+          <article>
+            <h3>Hooks, Analytics &amp; Terminal Tools</h3>
+            <p>The wakeup hook shows telemetry and records first replies. In <code>scripts/analytics.py</code>, use <code>summary</code> for KPIs and task history, <code>backfill</code> to rebuild the ledger while preserving feedback, <code>feedback</code> to update ratings or replies, and <code>export</code> to regenerate Markdown and CSV. The watcher and status line show active tasks in the terminal.</p>
+            <p>Filter <code>summary</code> with <code>--model</code>, <code>--effort</code>, <code>--project</code>, or <code>--since</code>. Every subcommand accepts <code>--state-dir PATH</code>.</p>
+            <div class="catalog-links">
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/hook.py"><code>scripts/hook.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/analytics.py"><code>scripts/analytics.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/watch.py"><code>scripts/watch.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/statusline.py"><code>scripts/statusline.py</code></a>
+            </div>
+          </article>
+          <article>
+            <h3>Cross-Platform Installer, Doctor &amp; Tests</h3>
+            <p>Platform helpers handle native paths and process cleanup, including Windows Job Objects. The installer configures the integration, Doctor verifies the MCP handshake, and the Python and Node.js tests run across macOS, Linux, and Windows CI.</p>
+            <div class="catalog-links">
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/castor_platform.py"><code>mcp/castor_platform.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/windows_process.py"><code>mcp/windows_process.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/install.py"><code>scripts/install.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/install.sh"><code>scripts/install.sh</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/doctor.py"><code>scripts/doctor.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/tree/main/tests/"><code>tests/</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/docs/windows-testing.md"><code>docs/windows-testing.md</code></a>
+            </div>
+          </article>
         </div>
-      </section>
-
-      <section class="folio" id="install" aria-labelledby="install-heading">
-        <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">❧</span>Folio VI · Tabula V</p>
-          <h2 id="install-heading">Quickstart inscription</h2>
-          <p>Requires Python 3.9+, Git, a configured local Codex CLI, and Antigravity. Run these commands from your terminal.</p>
-        </header>
-        <ol class="inscriptions">
-          <li class="inscription">
-            <h3 id="command-title-1">Install Codex Castor</h3>
-            <p>Clone the repository and run the installer for your operating system. Add <code>--install-statusline</code> to show active tasks below Antigravity CLI’s built-in status bar. Reload Antigravity afterward.</p>
-            <p>macOS and Linux</p>
-            <div class="command" data-copy-block>
-              <pre><code>git clone https://github.com/JAY201368/codex-castor.git &amp;&amp; cd codex-castor &amp;&amp; ./scripts/install.sh</code></pre>
-              <button type="button" class="copy-button" aria-describedby="command-title-1" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
-            </div>
-            <p>Windows 11 x64 · PowerShell</p>
-            <div class="command" data-copy-block>
-              <pre><code>git clone https://github.com/JAY201368/codex-castor.git
-Set-Location codex-castor
-py -3 scripts/install.py</code></pre>
-              <button type="button" class="copy-button" aria-describedby="command-title-1" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
-            </div>
-          </li>
-          <li class="inscription">
-            <h3 id="command-title-2">Verify the installation</h3>
-            <p>From the clone, check the installed configuration and run an MCP stdio handshake. On Windows run <code>py -3 scripts/doctor.py</code>.</p>
-            <div class="command" data-copy-block>
-              <pre><code>python3 scripts/doctor.py</code></pre>
-              <button type="button" class="copy-button" aria-describedby="command-title-2" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
-            </div>
-          </li>
-          <li class="inscription">
-            <h3 id="command-title-3">Uninstall when needed</h3>
-            <p>Remove the installer-managed integration. On Windows run <code>py -3 scripts/install.py --uninstall</code>. Add <code>--purge-state</code> if you also want to remove saved Castor state.</p>
-            <div class="command" data-copy-block>
-              <pre><code>python3 scripts/install.py --uninstall</code></pre>
-              <button type="button" class="copy-button" aria-describedby="command-title-3" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
-            </div>
-          </li>
-        </ol>
-        <p class="sr-only" aria-live="polite" data-copy-status></p>
-        <aside class="security" aria-labelledby="security-heading">
-          <h3 id="security-heading">Full permissions &amp; independent review</h3>
-          <p>Dispatch and resume both pass <code>--dangerously-bypass-approvals-and-sandbox</code> and <code>--dangerously-bypass-hook-trust</code> for unattended execution. Use Codex Castor in trusted local developer workspaces. Git worktrees separate checkouts while Codex retains your local user permissions. Inspect the diff and run checks independently before merging.</p>
-        </aside>
+        <div class="testing-strip">
+          <h3 id="testing-heading">Testing &amp; development</h3>
+          <div class="command" data-copy-block>
+            <pre><code>python3 -m unittest discover -s tests -v
+python3 scripts/doctor.py --repo-only</code></pre>
+            <button type="button" class="copy-button" aria-describedby="testing-heading" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button>
+          </div>
+          <p>On Windows, run <code>py -3 -X utf8 -m unittest discover -s tests -v</code> and <code>py -3 scripts/doctor.py --repo-only</code>.</p>
+        </div>
       </section>
     </main>
 

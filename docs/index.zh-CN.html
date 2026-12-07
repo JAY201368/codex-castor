@@ -3,17 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Codex Castor 工程手稿图解：通过零依赖异步 MCP，将 Antigravity 中的 Gemini 与本地 Codex CLI 串联为架构师与执行者的异步协作流。">
+  <meta name="description" content="Codex Castor 工程手稿图解：通过零依赖异步 MCP，将 Antigravity 中的 Gemini 与本地 Codex CLI 串联为架构师与执行者的异步协作流，并提供 Antigravity 输入栏组件。">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Codex Castor · 只和 Gemini 聊架构与审美，让 Codex 后台静默写码">
-  <meta property="og:description" content="零依赖异步 MCP 服务端、实时 MCP App 监控面板与编排技能，原生支持 macOS、Linux 与 Windows 11。">
+  <meta property="og:description" content="零依赖异步 MCP 服务端、实时 MCP App 监控面板、Antigravity 输入栏组件与编排技能，原生支持 macOS、Linux 与 Windows 11。">
   <meta property="og:url" content="https://jay201368.github.io/codex-castor/index.zh-CN.html">
   <meta property="og:image" content="https://jay201368.github.io/codex-castor/assets/social-preview.jpg">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Codex Castor · 只和 Gemini 聊架构与审美，让 Codex 后台静默写码">
-  <meta name="twitter:description" content="零依赖异步 MCP 服务端、实时 MCP App 监控面板与编排技能，连接 Antigravity 与本地 Codex CLI。">
+  <meta name="twitter:description" content="零依赖异步 MCP 服务端、实时 MCP App 监控面板、Antigravity 输入栏组件与编排技能，连接 Antigravity 与本地 Codex CLI。">
   <meta name="twitter:image" content="https://jay201368.github.io/codex-castor/assets/social-preview.jpg">
   <title>Codex Castor · 异步双脑编排手稿</title>
   <link rel="canonical" href="https://jay201368.github.io/codex-castor/index.zh-CN.html">
@@ -117,15 +117,16 @@
     <div class="folio-rules" aria-hidden="true"><i class="nw"></i><i class="ne"></i><i class="sw"></i><i class="se"></i></div>
     <header class="masthead">
       <a class="brand" href="#top">
-        <img src="assets/logo.png" alt="" width="49" height="49" aria-hidden="true">
+        <img src="assets/logo.png" alt="" width="512" height="512" aria-hidden="true">
         <span><strong>CODEX CASTOR</strong><small>MS. MMXXVI · 零依赖 MCP</small></span>
       </a>
       <nav class="folio-nav" aria-label="手稿各卷">
-        <a href="#architecture">系统架构</a>
-        <a href="#async-cycle">零轮询流程</a>
-        <a href="#instruments">七个 MCP 工具</a>
-        <a href="#worktrees">工作树与组件</a>
+        <a href="#benchmark">同题实测</a>
         <a href="#install">快速安装</a>
+        <a href="#monitoring">监控与控制</a>
+        <a href="#architecture">系统架构</a>
+        <a href="#instruments">MCP 工具</a>
+        <a href="#worktrees">组件与目录</a>
       </nav>
       <div class="mast-actions">
         <a class="lang-stamp" href="index.html" lang="en" hreflang="en">English</a>
@@ -141,9 +142,9 @@
           <svg class="pen-rule" viewBox="0 0 276 13" preserveAspectRatio="none" aria-hidden="true">
             <path d="M1 6C48 3 60 8 110 5S215 4 274 6M8 10Q94 8 172 9T252 8" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" filter="url(#ink-roughen)"/>
           </svg>
-          <p class="thesis">Gemini 在 Antigravity 中拟定规格，本地 Codex CLI 负责实现，并行任务使用独立 Git 工作树。Castor 的零依赖 MCP stdio 服务端无需轮询便能交回结果。它记录派发历史与真实用户反馈，帮助你在实践中调优模型和推理强度，持续改善协作体验。</p>
+          <p class="thesis">Gemini 在 Antigravity 里梳理需求、把关界面设计和代码验收。零依赖的 Castor MCP 服务端让本地 Codex CLI 在后台静默执行，支持独立 Git 工作树、Fast 模式和可配置的权限策略。Gemini 根据历史表现和用户反馈选择模型与推理强度。</p>
           <div class="hero-actions">
-            <a class="ink-button" href="#architecture">查看系统架构 <span aria-hidden="true">↓</span></a>
+            <a class="ink-button" href="#benchmark">查看同题实测 <span aria-hidden="true">↓</span></a>
             <a class="ink-button light" href="#install">快速安装 <span aria-hidden="true">↗</span></a>
           </div>
           <p class="idle-stamp">
@@ -167,9 +168,161 @@
         <div class="pillar"><svg viewBox="0 0 48 48" aria-hidden="true"><use href="#report-icon"/></svg><strong>结构化报告</strong><small><code>report.schema.json</code></small></div>
       </div>
 
+      <p class="part-divider"><span>上篇 · 面向用户</span></p>
+
+      <section class="folio" id="benchmark" aria-labelledby="benchmark-heading">
+        <header class="folio-heading">
+          <p class="rubric"><span aria-hidden="true">§</span>卷二</p>
+          <h2 id="benchmark-heading">为什么使用 Codex Castor？</h2>
+          <p>从对齐需求到验收，你只需在同一个窗口里和 Gemini 对话。Codex 在本地后台执行，完工后交回结构化报告。</p>
+        </header>
+        <div class="table-scroll" role="region" aria-labelledby="benchmark-heading" tabindex="0">
+          <table class="parameters comparison-table">
+            <thead><tr><th scope="col">单用 Codex 的常见痛点</th><th scope="col">Codex Castor 怎么解决</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">界面和文档充斥术语与免责套话</th><td>Gemini 负责梳理需求、把关界面和文案、独立验收。Codex 按规格实现并交回结构化报告。</td></tr>
+              <tr><th scope="row">轮询状态和 <code>sleep</code> 白烧 Token</th><td>Antigravity 以 <code>background: "always"</code> 派发和续接。等待期间零 Token，完成后自动唤醒 Gemini。</td></tr>
+              <tr><th scope="row">同一工作区的并行任务互相覆盖</th><td>托管 Git 工作树为每个任务分配独立工作目录和 <code>codex/&lt;task_id&gt;</code> 分支，验收后再合并。</td></tr>
+              <tr><th scope="row">返工时得重新熟悉仓库</th><td><code>codex_resume</code> 将审查意见交回原会话。省略模型或推理强度时，自动沿用上一轮的对应设置。</td></tr>
+              <tr><th scope="row">推理强度全靠猜</th><td>用模型 × 推理强度矩阵对照耗时、Token、返工情况和评分，并参考 <code>PreInvocation</code> 钩子记录的首条用户回复。</td></tr>
+              <tr><th scope="row">查限额、切换模式和权限要离开对话</th><td>在 Antigravity 输入栏组件里查看实时 5h/7d Codex 限额，切换 Fast 模式和默认权限策略。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="benchmark-study">
+          <h3 id="benchmark-study-heading">同题实测</h3>
+          <p>两组使用完全相同的提示词，制作本地单页「手冲咖啡风味图鉴与冲煮台」。要求包括杂志风界面、6 款单品豆、实时风味偏好匹配、交互式注水曲线与单元测试。</p>
+          <figure class="plate-frame">
+            <img class="screenshot-frame" src="assets/ab-benchmark-zh.jpg" width="1600" height="900" alt="同题实测结果并排对照：单用 Codex xhigh 与 Gemini 搭配 Codex medium" loading="lazy">
+          </figure>
+          <div class="table-scroll" role="region" aria-labelledby="benchmark-study-heading" tabindex="0">
+            <table class="parameters benchmark-table">
+              <thead><tr><th scope="col">对比维度</th><th scope="col">单用 Codex <code>（gpt-6.2-sol · xhigh）</code></th><th scope="col">Codex Castor <code>（Gemini + Codex medium）</code></th><th scope="col">变化</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">初稿总耗时</th><td><code>13m 33s</code></td><td><code>5m 33s</code>（并发）</td><td>快 2.4 倍</td></tr>
+                <tr><th scope="row">推理 Token 消耗</th><td><code>8,764</code></td><td><code>4,102</code></td><td>−53%</td></tr>
+                <tr><th scope="row">通过的单元测试</th><td><code>6</code></td><td><code>17</code></td><td>+183%</td></tr>
+                <tr><th scope="row">界面与仓库洁净度</th><td>落地页占三屏，界面和 README 出现「模型估算」「仅供参考」等免责文案。</td><td>单屏杂志风界面，文案自然，仓库中无免责套话。</td><td>判若两物</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="benchmark-note">在这次同题实测中，由 Gemini 负责设计和验收、Codex 后台实现的组合更快交出了初稿。耗时与用量会随任务而变化。</p>
+        </div>
+      </section>
+
+      <section class="folio" id="install" aria-labelledby="install-heading">
+        <header class="folio-heading">
+          <p class="rubric"><span aria-hidden="true">❧</span>卷三</p>
+          <h2 id="install-heading">快速安装</h2>
+          <p>运行前需准备好 Python 3.9+、Git、已登录的本地 Codex CLI 以及 Antigravity，随后在终端依次执行：</p>
+        </header>
+        <ol class="inscriptions">
+          <li class="inscription">
+            <h3 id="command-title-1">安装 Codex Castor</h3>
+            <p>克隆仓库后，运行对应系统的安装命令。以下命令会一并启用 Antigravity CLI 状态栏。安装后重新加载 Antigravity，让 MCP 服务端、输入栏组件、钩子和编排技能生效。</p>
+            <p>macOS 和 Linux</p>
+            <div class="command" data-copy-block>
+              <pre><code>git clone https://github.com/JAY201368/codex-castor.git &amp;&amp; cd codex-castor &amp;&amp; ./scripts/install.sh --install-statusline</code></pre>
+              <button type="button" class="copy-button" aria-describedby="command-title-1" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
+            </div>
+            <p>Windows 11 x64 · 原生 PowerShell</p>
+            <div class="command" data-copy-block>
+              <pre><code>git clone https://github.com/JAY201368/codex-castor.git
+Set-Location codex-castor
+py -3 scripts/install.py --install-statusline</code></pre>
+              <button type="button" class="copy-button" aria-describedby="command-title-1" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
+            </div>
+          </li>
+          <li class="inscription">
+            <h3 id="command-title-2">运行环境诊断</h3>
+            <p>在仓库目录中检查配置与依赖，并实测一次 MCP stdio 握手。Windows 上运行 <code>py -3 scripts/doctor.py</code>。</p>
+            <div class="command" data-copy-block>
+              <pre><code>python3 scripts/doctor.py</code></pre>
+              <button type="button" class="copy-button" aria-describedby="command-title-2" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
+            </div>
+          </li>
+          <li class="inscription">
+            <h3 id="command-title-3">按需卸载</h3>
+            <p>移除安装器写入的 MCP 配置、技能与规则块。Windows 上运行 <code>py -3 scripts/install.py --uninstall</code>。如需一并清除历史运行记录，再加上 <code>--purge-state</code>。</p>
+            <div class="command" data-copy-block>
+              <pre><code>python3 scripts/install.py --uninstall</code></pre>
+              <button type="button" class="copy-button" aria-describedby="command-title-3" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
+            </div>
+          </li>
+        </ol>
+        <p class="sr-only" aria-live="polite" data-copy-status></p>
+        <p>升级时先拉取最新代码，再运行安装命令。保留 <code>--install-statusline</code> 可一并更新状态栏，需替换已有自定义状态栏时加 <code>--force-statusline</code>。用 <code>--symlink</code> 将安装文件链接到当前仓库，用 <code>--codex-bin PATH</code> 指定 Codex 可执行文件。若用 <code>--gemini-dir PATH</code> 指定配置目录，运行 Doctor 时也传入同一目录。</p>
+      </section>
+
+      <section class="folio" id="monitoring" aria-labelledby="monitoring-heading">
+        <header class="folio-heading">
+          <p class="rubric"><span aria-hidden="true">✦</span>卷四</p>
+          <h2 id="monitoring-heading">实时监控、Fast 模式与控制</h2>
+          <p>查看任务进展和剩余限额，随时调整 Codex 的运行设置，整个过程不消耗模型 Token。</p>
+        </header>
+        <div class="catalog">
+          <article>
+            <h3>Antigravity 输入栏组件</h3>
+            <p>模型选择器旁的原生状态按钮显示实时 <strong>5h / 7d Codex 剩余限额</strong>。可一键开关 <strong>Fast 模式</strong>（<code>service_tier="fast"</code>），也可切换默认<a href="#permissions">权限策略</a>。</p>
+            <p class="catalog-links"><code>mcp/composer_widget.js</code> <code>mcp/composer_bridge.py</code></p>
+          </article>
+          <article>
+            <h3>Codex Monitor 监控面板</h3>
+            <p>通过 <code>codex_monitor</code> 在 Antigravity 侧栏或整页打开 <code>ui://codex-castor/monitor.html</code>。面板通过 <code>tools/call</code> 刷新，任务运行时每秒一次，空闲时每 8 秒一次。</p>
+            <p><strong>Tasks（任务）</strong>列出运行中的任务，历史记录归入可折叠的 <strong>By Project（按项目）</strong>分组。筛选项显示全部、运行中、已评分和未评分的任务数。任务卡片显示模型、推理强度、Fast 标签和失败摘要。打开任务详情可查看权限策略、按轮次阅读提示词和分类活动流，也可直接打 1–5 星并填写备注。取消运行中的任务需要二次确认。</p>
+            <p><strong>Analytics（分析）</strong>展示总体指标与模型 × 推理强度矩阵，汇总时剔除失败的任务。</p>
+          </article>
+          <article>
+            <h3>零 Token 唤醒钩子</h3>
+            <p>Antigravity 的 <code>PreInvocation</code> 钩子通过 <code>metadata.user_markdown</code> 在会话中显示已完成轮次的模型、推理强度、耗时和 Token 数，并自动记录你在该轮后的首条回复原文。</p>
+            <p class="catalog-links"><code>scripts/hook.py</code></p>
+          </article>
+          <article>
+            <h3>终端看板与 CLI 状态栏</h3>
+            <p>运行 <code>python3 scripts/watch.py</code> 打开实时终端看板，也可加 <code>--follow [TASK_ID]</code> 跟踪活动。安装时加 <code>--install-statusline</code>，即可在 Antigravity CLI 内置状态栏下方显示活跃任务，空闲时自动隐藏。</p>
+            <p class="catalog-links"><code>scripts/watch.py</code> <code>scripts/statusline.py</code></p>
+          </article>
+        </div>
+        <div class="monitor-gallery">
+          <figure class="plate-frame">
+            <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1198" alt="Antigravity 中的 Codex Monitor 实时任务视图" loading="lazy">
+            <figcaption><strong>Tasks 视图</strong>——实时查看任务进度、5h/7d Codex 限额、模型与推理强度标签、分类活动流，并支持内嵌 1–5 星评分。</figcaption>
+          </figure>
+          <figure class="plate-frame">
+            <img class="screenshot-frame" src="assets/monitor-analytics-light.png" width="1920" height="1080" alt="Codex Monitor Analytics 视图中的模型 × 推理强度矩阵" loading="lazy">
+            <figcaption><strong>Analytics 视图</strong>——模型 × 推理强度实证表现矩阵，自动同步本地 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 与 <code>report.md</code>。</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="folio" id="permissions" aria-labelledby="security-heading">
+        <header class="folio-heading">
+          <p class="rubric"><span aria-hidden="true">§</span>卷五</p>
+          <h2 id="security-heading">安全与权限</h2>
+          <p>可在 <code>~/.gemini/codex-castor/settings.json</code> 或 Antigravity 输入栏组件中设置默认权限策略。派发或续接任务时，可通过 <code>permission_mode</code> 覆盖本轮的权限设置。</p>
+        </header>
+        <div class="table-scroll" role="region" aria-labelledby="security-heading" tabindex="0">
+          <table class="parameters policy-table">
+            <thead><tr><th scope="col">权限策略</th><th scope="col">Codex CLI 行为</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>full_access</code>（默认）</th><td>传入 <code>--dangerously-bypass-approvals-and-sandbox</code> 与 <code>--dangerously-bypass-hook-trust</code>，允许无人值守执行。</td></tr>
+              <tr><th scope="row"><code>approve_for_me</code></th><td>派发时使用 <code>--approve-for-me</code>。续接时用 <code>workspace-write</code> 沙盒，配合 <code>approval_policy="on-request"</code> 和 <code>approvals_reviewer="auto_review"</code>。</td></tr>
+              <tr><th scope="row"><code>workspace_write</code></th><td>使用 <code>workspace-write</code> 沙盒，审批策略为 <code>approval_policy="never"</code>。</td></tr>
+              <tr><th scope="row"><code>read_only</code></th><td>使用 <code>read-only</code> 沙盒，审批策略为 <code>approval_policy="never"</code>。</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <aside class="security" aria-labelledby="review-heading">
+          <h3 id="review-heading">在可信工作区执行，合并前独立验收</h3>
+          <p>仅在可信的本地开发工作区使用 <code>full_access</code>。Git 工作树隔离文件和分支，Codex 仍以当前系统用户的权限运行。合并前请审查 <code>git diff</code> 并运行验证命令。</p>
+        </aside>
+      </section>
+
+      <p class="part-divider" id="developer-docs"><span>下篇 · 面向开发者</span></p>
+
       <section class="folio" id="architecture" aria-labelledby="architecture-heading">
         <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">§</span>卷二 · 图版壹</p>
+          <p class="rubric"><span aria-hidden="true">§</span>卷六 · 图版壹</p>
           <h2 id="architecture-heading">双脑协作架构</h2>
           <p>架构师先与用户敲定目标与方案。Castor 将规格交给本地 Codex，再带回精简结果供架构师独立验收。派发指标和用户对结果的回应，帮助架构师改进模型与推理强度的选择，并调整协作方式。</p>
         </header>
@@ -235,7 +388,7 @@
               <text class="type" x="330" y="501">events-r1.jsonl · report-r1.json · git diff --stat</text>
             </g>
           </svg>
-          <figcaption>MCP 服务端在后台启动 <code>codex exec</code> 或 <code>codex exec resume</code>（传入 <code>--json</code>、<code>--output-schema report.schema.json</code> 与全权限参数），实时把事件流落盘；任务结束后返回结构化报告、Git 摘要与日志路径，触发 Antigravity 自动唤醒 Gemini。</figcaption>
+          <figcaption>服务端在后台运行 <code>codex exec</code> 或 <code>codex exec resume</code>，传入 <code>--json</code>、<code>--output-schema report.schema.json</code>，并根据 <code>permission_mode</code> 和 <code>fast_mode</code> 设置相应参数。事件流实时落盘，工具返回报告、Git 摘要与产物路径，触发 Antigravity 唤醒 Gemini。</figcaption>
         </figure>
         <div class="duties">
           <article><h3>架构师 · Gemini</h3><p>阅读仓库、厘清设计并撰写 <code>spec.md</code>；任务完成后独立审查真实的 <code>git diff</code> 并重新运行验收测试。</p></article>
@@ -245,7 +398,7 @@
 
       <section class="folio" id="async-cycle" aria-labelledby="cycle-heading">
         <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">✦</span>卷三 · 图版贰</p>
+          <p class="rubric"><span aria-hidden="true">✦</span>卷七 · 图版贰</p>
           <h2 id="cycle-heading">零轮询执行流程</h2>
           <p>Antigravity 在后台托管派发与续接。发出任务后可以结束当前轮次，或继续处理其他事项，等结果自动送达。每次运行和用户回复都会留下记录，供下一次派发参考。</p>
         </header>
@@ -289,19 +442,20 @@
           </figure>
           <ol class="cycle-steps">
             <li><h3>撰写规格</h3><p>Gemini 先通读仓库，再撰写包含目标、上下文、详细规格、约束、验证命令与验收标准的六段式 Markdown 规格书。</p></li>
-            <li><h3>后台派发</h3><p>会话首次派发前，从 <code>~/.codex/models_cache.json</code> 读取可用模型及推理等级，缓存不可用时查阅 <code>~/.codex/config.toml</code>。参考同类任务的结果和反馈，选择 <code>model</code> 和 <code>reasoning_effort</code>，显式传入 <code>codex_dispatch</code>（<code>background: "always"</code>）。每次派发或续接的 <code>toolSummary</code> 都以 <code>[&lt;model&gt;·&lt;effort&gt;]</code> 开头。同一仓库有多个并行执行者时，设置 <code>use_worktree: true</code>。向用户同步任务 ID 和启用工作树时的分支。</p></li>
+            <li><h3>后台派发</h3><p>会话首次派发前，查阅 <code>~/.codex/models_cache.json</code> 中的可用模型与推理强度，缓存不可用时查阅 <code>~/.codex/config.toml</code>。参考同类任务的表现和反馈，选择 <code>model</code> 和 <code>reasoning_effort</code>，传入后台运行的 <code>codex_dispatch</code>（<code>background: "always"</code>）。可用 <code>fast_mode</code> 和 <code>permission_mode</code> 覆盖本轮默认值。每次派发或续接的 <code>toolSummary</code> 都以 <code>[&lt;model&gt;·&lt;effort&gt;]</code> 开头。同一仓库有并行任务时，设置 <code>use_worktree: true</code>。向用户同步任务 ID，以及启用工作树时的分支名。</p></li>
             <li><h3>零 token 等待</h3><p>Codex 在后台自主编码并执行验证；Gemini 结束本轮等待，不轮询状态、不设休眠也不开定时检查。</p></li>
-            <li><h3>完成即唤醒</h3><p>Codex 执行结束后，Antigravity 自动唤醒 Gemini，交回结构化 JSON 报告与 <code>git.diff_stat</code> 摘要。</p></li>
-            <li><h3>独立验收</h3><p>检查真实 diff 并独立运行验证命令。验收通过后先合并改动，再调用 <code>codex_cleanup_worktree</code> 清理。需要返工时，用 <code>codex_resume</code> 发送具体修改意见，沿用原会话上下文。</p><p>在验收摘要中列出模型与推理强度、总轮次与返工次数、累计耗时及 token 总量。汇报任一轮结果后，Gemini 会用对应的 <code>task_id</code> 和 <code>round</code> 调用 <code>codex_feedback</code>，逐字记录用户的首条回复，包括其中的评分、评审结论、标签或备注。用户也可直接在 Codex Monitor 评分或填写备注。用这些记录调整第二步的配置，并解决用户在协作中遇到的问题。</p></li>
+            <li><h3>完成即唤醒</h3><p>工具返回 JSON 报告、<code>git.diff_stat</code>、<code>git.status_short</code> 和运行指标后，Antigravity 自动唤醒 Gemini。</p></li>
+            <li><h3>独立验收</h3><p>审查 <code>git diff</code> 并独立运行检查。通过后先合并改动，再调用 <code>codex_cleanup_worktree</code> 清理。需要返工时，用 <code>codex_resume</code> 把具体意见交回原会话，保留上下文。省略模型或推理强度时，自动沿用上一轮记录的对应值。</p><p><code>PreInvocation</code> 钩子（<code>scripts/hook.py</code>）在会话中显示本轮指标，并自动保存用户的首条回复原文。用户也可以在 Codex Monitor 评分或填写备注，为后续派发提供依据。</p></li>
           </ol>
         </div>
       </section>
 
       <section class="folio" id="instruments" aria-labelledby="instruments-heading">
         <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">§</span>卷四 · 图版叁</p>
+          <p class="rubric"><span aria-hidden="true">§</span>卷八 · 图版叁</p>
           <h2 id="instruments-heading">七个 MCP 工具</h2>
-          <p>七个工具均配置 <code>eager: true</code>，异步后台模式由 Antigravity 客户端控制。点击标签可查看各工具的参数说明、调用示例与返回结构。</p>
+          <p>七项工具在 Antigravity 中均配置 <code>eager: true</code> 和 <code>timeoutSeconds: -1</code>。服务端通过 stdio 逐行交换 JSON-RPC 2.0 消息，每次调用由独立线程执行。选择工具即可查看参数、调用示例和返回片段。</p>
+          <p>传入 <code>_meta.progressToken</code> 可接收 <code>notifications/progress</code>。通过 <code>logging/setLevel</code> 设为 <code>info</code> 或 <code>debug</code>，可接收 <code>notifications/message</code>。</p>
         </header>
         <div data-instrument-ledger>
           <div class="tab-index" data-instrument-index aria-label="选择 MCP 工具">
@@ -326,6 +480,8 @@
                   <tr><th scope="row"><code>task_id</code></th><td>可选，任务唯一标识；省略时由服务端自动生成。</td></tr>
                   <tr><th scope="row"><code>use_worktree / base_ref</code></th><td>是否创建独立 Git worktree（默认 false）及其基准引用（默认 HEAD）。</td></tr>
                   <tr><th scope="row"><code>model / reasoning_effort</code></th><td>工具层面可选。编排技能会从实时更新的 <code>~/.codex/models_cache.json</code> 显式选择模型和推理强度。</td></tr>
+                  <tr><th scope="row"><code>fast_mode</code></th><td>可选布尔值。设为 <code>true</code> 启用 Fast 模式（<code>service_tier="fast"</code>），设为 <code>false</code> 关闭。省略时使用 Castor 的 <code>settings.json</code> 默认值。</td></tr>
+                  <tr><th scope="row"><code>permission_mode</code></th><td>可选，覆盖本轮权限策略。可选 <code>full_access</code>、<code>approve_for_me</code>、<code>workspace_write</code> 或 <code>read_only</code>。省略时使用 Castor 的 <code>settings.json</code> 默认值。</td></tr>
                   <tr><th scope="row"><code>extra_writable_dirs</code></th><td>可选，透传给 Codex --add-dir 的额外可写目录。</td></tr>
                 </tbody>
               </table>
@@ -387,7 +543,9 @@
                   <tr><th scope="row"><code>task_id</code></th><td>复用先前任务的会话 ID 与工作目录。</td></tr>
                   <tr><th scope="row"><code>session_id / workdir</code></th><td>省略 task_id 时，显式指定会话 ID 与工作目录。</td></tr>
                   <tr><th scope="row"><code>feedback / feedback_file</code></th><td>具体的修改意见正文，或 Markdown 反馈文件路径（二选一）。</td></tr>
-                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>可选，临时覆盖 Codex 模型与推理强度。</td></tr>
+                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>可选，覆盖本轮模型或推理强度。省略的字段各自沿用上一轮实际使用的值，无记录时使用 Codex CLI 默认值。</td></tr>
+                  <tr><th scope="row"><code>fast_mode</code></th><td>可选布尔值。设为 <code>true</code> 启用 Fast 模式（<code>service_tier="fast"</code>），设为 <code>false</code> 关闭。省略时使用 Castor 的 <code>settings.json</code> 默认值。</td></tr>
+                  <tr><th scope="row"><code>permission_mode</code></th><td>可选，覆盖本轮权限策略。可选 <code>full_access</code>、<code>approve_for_me</code>、<code>workspace_write</code> 或 <code>read_only</code>。省略时使用 Castor 的 <code>settings.json</code> 默认值。</td></tr>
                 </tbody>
               </table>
               <div>
@@ -422,7 +580,7 @@
           </article>
           <article class="ledger-panel" id="tool-feedback">
             <header class="instrument-title"><h3>codex_feedback</h3><span class="mode off">background: off</span></header>
-            <p>记录或更新用户或评审者的评分、评审结论、标签及备注，也可逐字保存一轮结束后用户的首条回复。这些反馈随任务留存，为调优模型与推理强度、改善日常协作体验提供依据。模型和 Codex Monitor 均可调用。更新 <code>meta.json</code> 并同步 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 与 <code>report.md</code>。</p>
+            <p><code>PreInvocation</code> 钩子自动记录用户首条回复原文。Gemini 或 Codex Monitor 可调用 <code>codex_feedback</code> 记录或更新评分、评审结论、标签和备注，也可手动更正已记录的回复。工具更新 <code>meta.json</code>，并同步 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 与 <code>report.md</code>。</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">参数</th><th scope="col">用途</th></tr></thead>
@@ -432,7 +590,7 @@
                   <tr><th scope="row"><code>verdict</code></th><td>可选，可取 <code>accepted</code>、<code>rework</code>、<code>partial</code>、<code>rejected</code>、<code>abandoned</code>。</td></tr>
                   <tr><th scope="row"><code>tags</code></th><td>可选，字符串数组。</td></tr>
                   <tr><th scope="row"><code>notes</code></th><td>可选，自由填写的评审备注。</td></tr>
-                  <tr><th scope="row"><code>user_first_prompt</code></th><td>可选，一轮结束后用户首条回复的原文。</td></tr>
+                  <tr><th scope="row"><code>user_first_prompt</code></th><td>可选，补录或替换指定轮次的用户首条回复原文。</td></tr>
                   <tr><th scope="row"><code>round</code></th><td>可选，正整数，默认为当前轮。</td></tr>
                 </tbody>
               </table>
@@ -483,7 +641,7 @@
 }</code></pre></div>
               </div>
             </div>
-            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>Gemini 汇报一轮结果后会自动保存用户的首条回复。也可在 Codex Monitor 中评分或填写备注，为后续派发补充参考。</p>
+            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>首条回复由钩子自动保存。可在 Codex Monitor 评分或填写备注，给后续派发补充参考。</p>
           </article>
           <article class="ledger-panel" id="tool-status">
             <header class="instrument-title"><h3>codex_status</h3><span class="mode off">background: off</span></header>
@@ -583,7 +741,7 @@
           </article>
           <article class="ledger-panel" id="tool-monitor">
             <header class="instrument-title"><h3>codex_monitor</h3><span class="mode off">background: off</span></header>
-            <p>在 Antigravity App 侧栏或整页打开 Codex Monitor，也可读取结构化快照。<strong>Tasks（任务）</strong> 包含运行中区域，已结束的任务在可折叠的 <strong>By Project（按项目）</strong> 分组中按结束时间从近到远排列。任务卡片以标签展示实际使用的模型与推理强度，并在可用时显示简明的失败原因。服务端将提取的原因写入 <code>error_summary</code>，并通过 <code>latest_activity</code> 返回。打开会话详情可查看配置、运行数据、提示词历史和活动，提示词与活动流可展开阅读。可直接取消运行中的任务，或填写评分、评审结论和备注。</p>
+            <p>在 Antigravity 中打开 Codex Monitor，或直接读取结构化快照。返回中包含缓存或实时刷新的 <code>quota</code>，以及当前 <code>settings</code>（<code>fast_mode</code> 和 <code>permission_mode</code>）。任务卡片显示模型、推理强度和 Fast 标签，任务详情的 Configuration 区显示生效的权限策略。服务端将失败原因写入 <code>error_summary</code>，并通过 <code>latest_activity</code> 返回。任务详情还包含运行信息、提示词历史和活动流。</p>
             <p><strong>Analytics（分析）</strong> 展示总体关键指标与模型 × 推理强度矩阵。参考历史派发的实际结果和评分，比较不同配置在真实任务中的表现，为下一次任务选择配置。两种统计均排除失败任务。</p>
             <p>服务端逐项确定实际值，依次查找当前轮 rollout 的 <code>turn_context</code>、派发或续接时显式传入的值、上一轮的值、项目的 <code>.codex/config.toml</code> 和用户的 <code>~/.codex/config.toml</code>（或 <code>$CODEX_HOME/config.toml</code>）。</p>
             <div class="ledger-content">
@@ -593,6 +751,7 @@
                   <tr><th scope="row"><code>task_id</code></th><td>可选，指定要查看的任务。</td></tr>
                   <tr><th scope="row"><code>limit</code></th><td>可选，限制返回的任务数。须为非负整数，默认 20。</td></tr>
                   <tr><th scope="row"><code>include_detail</code></th><td>可选布尔值，默认 <code>false</code>。提供 <code>task_id</code> 时，设为 <code>true</code> 可返回 <code>task_detail</code>，其中包含各轮提示词历史和活动流，内容按响应大小限制截取。</td></tr>
+                  <tr><th scope="row"><code>refresh_quota</code></th><td>可选布尔值，默认 <code>false</code>。设为 <code>true</code> 可实时刷新 5h/7d Codex 限额。</td></tr>
                 </tbody>
               </table>
               <div>
@@ -639,6 +798,16 @@
         }
       ]
     },
+    "quota": {
+      "windows": [
+        {"label": "5h", "remaining_percent": 84},
+        {"label": "7d", "remaining_percent": 22}
+      ]
+    },
+    "settings": {
+      "fast_mode": false,
+      "permission_mode": "full_access"
+    },
     "telemetry_dir": "~/.gemini/codex-castor"
   }
 }</code></pre></div>
@@ -651,20 +820,20 @@
 
       <section class="folio" id="worktrees" aria-labelledby="worktrees-heading">
         <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">✦</span>卷五 · 图版肆</p>
-          <h2 id="worktrees-heading">工作树与运行记录</h2>
+          <p class="rubric"><span aria-hidden="true">✦</span>卷九 · 图版肆</p>
+          <h2 id="worktrees-heading">运行状态与仓库组件</h2>
           <p>启用托管工作树后，每项任务在独立的 Git 工作树与分支中执行。账本按轮次保存规格、反馈、事件、stderr 与报告。Castor 将派发历史和用户反馈同步到 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 和 <code>report.md</code>，为后续选择模型与推理强度提供依据，也让协作流程随使用不断改进。</p>
         </header>
         <figure class="plate-frame">
-          <svg class="schematic vault-drawing" viewBox="0 0 620 343" role="img" aria-labelledby="vault-svg-title vault-svg-desc">
+          <svg class="schematic vault-drawing" viewBox="0 0 620 367" role="img" aria-labelledby="vault-svg-title vault-svg-desc">
             <title id="vault-svg-title">任务记录与托管 Git 工作树</title>
-            <desc id="vault-svg-desc">Castor 状态根目录直接存放 telemetry.jsonl、telemetry.csv 和 report.md。tasks 下的每项任务保留规格、元数据、事件、日志、报告和反馈。worktrees 下的各工作树使用带 codex 前缀和任务 ID 的独立分支。</desc>
-            <path class="guide" d="M310 2v324M19 115h582M19 314h582m-569-302h17m-9-8v17m531-9h17m-8-8v17m-548 297h17m-9-8v17m531-9h17m-8-8v17" stroke-dasharray="3 4"/>
+            <desc id="vault-svg-desc">Castor 状态根目录存放 telemetry.jsonl、telemetry.csv、report.md、settings.json 和 hook_state。tasks 下的每项任务保留规格、元数据、事件、日志、报告和反馈。worktrees 下的各工作树使用带 codex 前缀和任务 ID 的独立分支。</desc>
+            <path class="guide" d="M310 2v348M19 139h582M19 338h582m-569-302h17m-9-8v17m531-9h17m-8-8v17m-548 321h17m-9-8v17m531-9h17m-8-8v17" stroke-dasharray="3 4"/>
             <g filter="url(#ink-roughen)">
-              <path class="pen paper-fill" d="M75 20q245-3 470 0l-2 90q-225 2-468 0z"/>
+              <path class="pen paper-fill" d="M75 20q245-3 470 0l-2 114q-225 2-468 0z"/>
               <path class="hatching" d="M76 21h68v48H76zm400 0h67v48h-67z"/>
               <path class="pen fine" d="M87 78q213 2 446 0"/>
-              <g transform="translate(0 40)">
+              <g transform="translate(0 64)">
                 <path class="pen" marker-end="url(#arrow-ink)" d="M290 71q-5 20-53 20-75 0-75 29"/>
                 <path class="blue" marker-end="url(#arrow-blue)" d="M330 71q5 20 53 20 75 0 75 29"/>
                 <path class="pen paper-fill" d="M31 124q98-4 262-2l-2 144q-149 3-260 0z"/>
@@ -681,75 +850,80 @@
               <text class="type" x="160" y="99">telemetry.jsonl</text>
               <text class="type" x="310" y="99">telemetry.csv</text>
               <text class="type" x="460" y="99">report.md</text>
-              <text class="label" x="162" y="194">任务记录</text>
-              <text class="label blue-text" x="458" y="194">独立 Git worktree</text>
+              <text class="type" x="235" y="123">settings.json</text>
+              <text class="type" x="385" y="123">hook_state/</text>
+              <text class="label" x="162" y="218">任务记录</text>
+              <text class="label blue-text" x="458" y="218">独立 Git worktree</text>
             </g>
             <g class="type">
-              <text x="77" y="220">tasks/&lt;task_id&gt;/</text>
-              <text x="77" y="244">spec.md / meta.json</text>
-              <text x="77" y="268">events-r1.jsonl</text>
-              <text x="77" y="292">report-r1.json</text>
-              <text class="blue-text" x="372" y="220">worktrees/&lt;task_id&gt;/</text>
-              <text class="blue-text" x="372" y="244">codex/&lt;task_id&gt;</text>
-              <text class="blue-text" x="372" y="268">base_ref · 默认 HEAD</text>
-              <text class="blue-text" x="372" y="292">独立工作目录与分支</text>
+              <text x="77" y="244">tasks/&lt;task_id&gt;/</text>
+              <text x="77" y="268">spec.md / meta.json</text>
+              <text x="77" y="292">events-r1.jsonl</text>
+              <text x="77" y="316">report-r1.json</text>
+              <text class="blue-text" x="372" y="244">worktrees/&lt;task_id&gt;/</text>
+              <text class="blue-text" x="372" y="268">codex/&lt;task_id&gt;</text>
+              <text class="blue-text" x="372" y="292">base_ref · 默认 HEAD</text>
+              <text class="blue-text" x="372" y="316">独立工作目录与分支</text>
             </g>
           </svg>
-          <figcaption>根目录下的导出文件汇集配置的实际表现与用户提出的改进意见。失败任务保留在记录中，汇总统计会排除这些任务。任务记录还保留 <code>stderr-r1.log</code>，以及返工开始后生成的 <code>feedback-r2.md</code> 和第二轮文件。用 <code>CODEX_CASTOR_STATE_DIR</code> 指定状态目录，用 <code>CODEX_BIN</code> 指定本地 Codex 可执行文件。</figcaption>
+          <figcaption><code>settings.json</code> 保存默认 <code>fast_mode</code> 和 <code>permission_mode</code>，<code>hook_state/</code> 保存各会话的记录游标与待记录轮次。任务目录还保存 <code>stderr-r1.log</code> 和 <code>feedback-r2.md</code> 等返工文件。用 <code>CODEX_CASTOR_STATE_DIR</code> 指定状态根目录，用 <code>CODEX_BIN</code> 指定本地 Codex 可执行文件。验收或续接前，同时检查任务外层状态与 <code>report.status</code>。</figcaption>
         </figure>
         <div class="catalog">
-          <article><h3>MCP 服务与报告 Schema</h3><p>服务端从 rollout 日志读取实际使用的模型与推理强度，把活动写入 <code>meta.json</code>，按客户端设置发送 MCP 进度与日志通知，并提取简明的失败原因。运行指标模块对写入加锁，同步 JSONL、CSV 与 Markdown 导出文件。汇总统计排除失败任务。报告 Schema 定义六项交付字段。资源地址为 <code>ui://codex-castor/monitor.html</code> 的 MCP App 提供任务和分析视图，可在任务卡片内填写反馈。</p><div class="catalog-links"><a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/server.py"><code>mcp/server.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/report.schema.json"><code>mcp/report.schema.json</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/telemetry.py"><code>mcp/telemetry.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/monitor.html"><code>mcp/monitor.html</code></a></div></article>
-          <article><h3>编排技能</h3><p>架构师按流程撰写自洽规格并独立验收。从 <code>~/.codex/models_cache.json</code> 查询当前模型，并显式传入 <code>model</code> 和 <code>reasoning_effort</code>。验收时汇报运行指标，每次汇报一轮结果后自动记录用户首条回复。</p><div class="catalog-links"><a href="https://github.com/JAY201368/codex-castor/blob/main/skills/codex-orchestrator/SKILL.md"><code>skills/codex-orchestrator/SKILL.md</code></a></div></article>
-          <article><h3>全局协议与配置模板</h3><p>角色分工、MCP 注册及七项工具的后台运行设置。派发或续接时，<code>toolSummary</code> 以 <code>[&lt;model&gt;·&lt;effort&gt;]</code> 开头。用 <code>codex_feedback</code> 记录用户的首条回复。</p><div class="catalog-links"><a href="https://github.com/JAY201368/codex-castor/blob/main/config/GEMINI.md"><code>config/GEMINI.md</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/config/mcp_config.example.json"><code>config/mcp_config.example.json</code></a></div></article>
-          <article><h3>安装器、诊断与测试</h3><p>安装器和 Doctor 均覆盖运行指标模块与分析工具，Doctor 还会验证 MCP 握手。运行 <code>python3 scripts/analytics.py summary</code> 查看汇总数据及近期任务，可用 <code>--model</code>、<code>--effort</code>、<code>--project</code> 或 <code>--since</code> 筛选。用 <code>backfill</code> 重建账本、<code>feedback</code> 记录评估或首条回复、<code>export</code> 导出 Markdown 或 CSV。也可运行测试、用 <code>--follow</code> 在终端跟踪事件，或在 Antigravity CLI 状态栏查看运行中的任务。</p><div class="catalog-links"><a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/install.py"><code>scripts/install.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/install.sh"><code>scripts/install.sh</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/doctor.py"><code>scripts/doctor.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/analytics.py"><code>scripts/analytics.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/watch.py"><code>scripts/watch.py</code></a> <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/statusline.py"><code>scripts/statusline.py</code></a> <a href="https://github.com/JAY201368/codex-castor/tree/main/tests/"><code>tests/</code></a></div></article>
+          <article>
+            <h3>MCP 服务端、监控面板与输入栏组件</h3>
+            <p>stdio 服务端管理 Codex 进程、工作树、限额与监控快照。指标模块将任务和反馈记录同步导出为 JSONL、CSV 和 Markdown，JSON Schema 定义六项交付字段。监控面板和输入栏组件在 Antigravity 内呈现运行状态。</p>
+            <div class="catalog-links">
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/server.py"><code>mcp/server.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/telemetry.py"><code>mcp/telemetry.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/report.schema.json"><code>mcp/report.schema.json</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/monitor.html"><code>mcp/monitor.html</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/composer_widget.js"><code>mcp/composer_widget.js</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/composer_bridge.py"><code>mcp/composer_bridge.py</code></a>
+            </div>
+          </article>
+          <article>
+            <h3>编排技能与全局协议</h3>
+            <p>编排技能说明如何撰写规格、从实时缓存选档并独立验收。全局协议明确角色分工，配置示例接入七项 MCP 工具，其中派发和续接在后台运行。</p>
+            <div class="catalog-links">
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/skills/codex-orchestrator/SKILL.md"><code>skills/codex-orchestrator/SKILL.md</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/config/GEMINI.md"><code>config/GEMINI.md</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/config/mcp_config.example.json"><code>config/mcp_config.example.json</code></a>
+            </div>
+          </article>
+          <article>
+            <h3>钩子、分析命令与终端工具</h3>
+            <p>唤醒钩子显示本轮指标并记录首条回复。<code>scripts/analytics.py</code> 的 <code>summary</code> 查看指标和任务历史，<code>backfill</code> 保留反馈并重建账本，<code>feedback</code> 更新评分或回复，<code>export</code> 重新导出 Markdown 和 CSV。终端看板和状态栏用于查看活跃任务。</p>
+            <p><code>summary</code> 支持用 <code>--model</code>、<code>--effort</code>、<code>--project</code> 或 <code>--since</code> 筛选。每个子命令都支持 <code>--state-dir PATH</code>。</p>
+            <div class="catalog-links">
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/hook.py"><code>scripts/hook.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/analytics.py"><code>scripts/analytics.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/watch.py"><code>scripts/watch.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/statusline.py"><code>scripts/statusline.py</code></a>
+            </div>
+          </article>
+          <article>
+            <h3>跨平台安装器、诊断与测试</h3>
+            <p>平台模块封装路径和进程清理，包括 Windows Job Object。安装器配置集成，Doctor 验证 MCP 握手，Python 与 Node.js 测试覆盖 macOS、Linux 和 Windows CI。</p>
+            <div class="catalog-links">
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/castor_platform.py"><code>mcp/castor_platform.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/windows_process.py"><code>mcp/windows_process.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/install.py"><code>scripts/install.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/install.sh"><code>scripts/install.sh</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/doctor.py"><code>scripts/doctor.py</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/tree/main/tests/"><code>tests/</code></a>
+              <a href="https://github.com/JAY201368/codex-castor/blob/main/docs/windows-testing.md"><code>docs/windows-testing.md</code></a>
+            </div>
+          </article>
         </div>
-      </section>
-
-      <section class="folio" id="install" aria-labelledby="install-heading">
-        <header class="folio-heading">
-          <p class="rubric"><span aria-hidden="true">❧</span>卷六 · 图版伍</p>
-          <h2 id="install-heading">快速安装</h2>
-          <p>运行前需准备好 Python 3.9+、Git、已登录的本地 Codex CLI 以及 Antigravity，随后在终端依次执行：</p>
-        </header>
-        <ol class="inscriptions">
-          <li class="inscription">
-            <h3 id="command-title-1">安装 Codex Castor</h3>
-            <p>克隆仓库并执行对应系统的安装命令。如需在 Antigravity CLI 内置状态栏下方显示运行中的任务，安装时加 <code>--install-statusline</code>。安装后重新加载 Antigravity。</p>
-            <p>macOS 和 Linux</p>
-            <div class="command" data-copy-block>
-              <pre><code>git clone https://github.com/JAY201368/codex-castor.git &amp;&amp; cd codex-castor &amp;&amp; ./scripts/install.sh</code></pre>
-              <button type="button" class="copy-button" aria-describedby="command-title-1" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
-            </div>
-            <p>Windows 11 x64 · PowerShell</p>
-            <div class="command" data-copy-block>
-              <pre><code>git clone https://github.com/JAY201368/codex-castor.git
-Set-Location codex-castor
-py -3 scripts/install.py</code></pre>
-              <button type="button" class="copy-button" aria-describedby="command-title-1" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
-            </div>
-          </li>
-          <li class="inscription">
-            <h3 id="command-title-2">运行环境诊断</h3>
-            <p>在仓库目录中检查配置与依赖，并实测一次 MCP stdio 握手。Windows 上运行 <code>py -3 scripts/doctor.py</code>。</p>
-            <div class="command" data-copy-block>
-              <pre><code>python3 scripts/doctor.py</code></pre>
-              <button type="button" class="copy-button" aria-describedby="command-title-2" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
-            </div>
-          </li>
-          <li class="inscription">
-            <h3 id="command-title-3">按需卸载</h3>
-            <p>移除安装器写入的 MCP 配置、技能与规则块。Windows 上运行 <code>py -3 scripts/install.py --uninstall</code>。如需一并清除历史运行记录，再加上 <code>--purge-state</code>。</p>
-            <div class="command" data-copy-block>
-              <pre><code>python3 scripts/install.py --uninstall</code></pre>
-              <button type="button" class="copy-button" aria-describedby="command-title-3" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
-            </div>
-          </li>
-        </ol>
-        <p class="sr-only" aria-live="polite" data-copy-status></p>
-        <aside class="security" aria-labelledby="security-heading">
-          <h3 id="security-heading">完整权限与独立验收</h3>
-          <p>为了支持无人值守的自主实现，<code>codex_dispatch</code> 与 <code>codex_resume</code> 会向 Codex CLI 传入 <code>--dangerously-bypass-approvals-and-sandbox</code> 和 <code>--dangerously-bypass-hook-trust</code>，请仅在可信的本地开发工作区中使用。Git worktree 可以隔离文件改动与分支，但 Codex 仍以当前系统用户权限运行；合并代码前，请由架构师独立审查 <code>git diff</code> 并运行测试。</p>
-        </aside>
+        <div class="testing-strip">
+          <h3 id="testing-heading">测试与开发</h3>
+          <div class="command" data-copy-block>
+            <pre><code>python3 -m unittest discover -s tests -v
+python3 scripts/doctor.py --repo-only</code></pre>
+            <button type="button" class="copy-button" aria-describedby="testing-heading" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button>
+          </div>
+          <p>Windows 上运行 <code>py -3 -X utf8 -m unittest discover -s tests -v</code> 和 <code>py -3 scripts/doctor.py --repo-only</code>。</p>
+        </div>
       </section>
     </main>
 
