@@ -10,7 +10,7 @@
 
 # Codex Castor
 
-*Gemini 说人话。Codex 闭嘴写码。等待零 Token。*
+*只跟 Gemini 聊，Codex 闷声写，挂机不烧 Token。*
 
 [![Release](https://img.shields.io/github/v/release/JAY201368/codex-castor?style=flat-square&color=274c5b)](https://github.com/JAY201368/codex-castor/releases/latest)
 [![Python 3.9+ 零依赖](https://img.shields.io/badge/python-3.9%2B%20%C2%B7%20zero%20deps-8f2d22?style=flat-square)](#quickstart)
