@@ -21,9 +21,7 @@
 
 </div>
 
-<!-- 演示视频位：在 GitHub 网页端编辑 README 时直接拖入 25 秒 .mp4 录屏，将生成的 https://github.com/user-attachments/assets/... 链接单独占一行贴在下方即可自动渲染播放器。 -->
-
-https://github.com/user-attachments/assets/41973e29-914a-4125-b0b1-f0892dc934e7
+https://github.com/user-attachments/assets/2d9f6c83-0cc8-4282-ad5e-82aa03b98218
 
 ---
 
