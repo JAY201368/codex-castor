@@ -17,30 +17,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from platform_fixture import run_node_fixture
+if __package__:
+    from .platform_fixture import run_node_fixture
+else:
+    from platform_fixture import run_node_fixture
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "mcp"))
 import composer_bridge as bridge
 
 
-class ComposerWidgetTests(unittest.TestCase):
-    widget = Path(bridge.__file__).with_name("composer_widget.js")
-
-    def test_widget_inherits_native_font(self):
-        source = self.widget.read_text(encoding="utf-8")
-        self.assertIn('WIDGET_VERSION = "1.1.3"', source)
-        self.assertIn("font-family: inherit;", source)
-        self.assertNotIn("Google Sans", source)
-        self.assertNotIn("--cc-sans", source)
-
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for widget syntax verification")
-    def test_widget_syntax(self):
-        result = subprocess.run(["node", "--check", self.widget], capture_output=True, text=True, timeout=5)
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    @unittest.skipUnless(shutil.which("node"), "Node.js is required for widget interaction verification")
-    def test_trigger_tooltip_lifecycle(self):
-        script = """
+WIDGET_DOM_FIXTURE = """
 const assert = require("node:assert/strict");
 
 class Element extends EventTarget {
@@ -53,8 +39,16 @@ class Element extends EventTarget {
   offsetHeight = 28;
   rect = { left: 250, top: 300, bottom: 328, width: 28 };
 
+  constructor(localName) {
+    super();
+    this.localName = localName;
+  }
+
   setAttribute(name, value) { this.attributes[name] = value; }
+  getAttribute(name) { return this.attributes[name] ?? null; }
   removeAttribute(name) { delete this.attributes[name]; }
+  set textContent(value) { this.text = value; }
+  get textContent() { return this.text ?? this.children.map(child => child.textContent).join(""); }
   getBoundingClientRect() { return this.rect; }
   get isConnected() { return this === root || Boolean(this.parentElement?.isConnected); }
   get childElementCount() { return this.children.length; }
@@ -90,12 +84,7 @@ root.clientWidth = 800;
 root.clientHeight = 600;
 const head = new Element();
 const body = new Element();
-const card = new Element();
-const model = new Element();
 root.append(head, body);
-body.append(card);
-card.append(model);
-model.closest = () => card;
 
 let now = 0;
 let sequence = 0;
@@ -113,9 +102,9 @@ function tick(ms) {
 Object.assign(globalThis, {
   document: Object.assign(new EventTarget(), {
     documentElement: root, head, body,
-    createElement: () => new Element(),
+    createElement: name => new Element(name),
     createElementNS: () => new Element(),
-    querySelectorAll: () => model.isConnected ? [model] : [],
+    querySelectorAll: () => [],
   }),
   window: new EventTarget(),
   matchMedia: () => new EventTarget(),
@@ -130,13 +119,41 @@ Object.assign(globalThis, {
   cancelAnimationFrame: id => clearTimeout(id),
   __codexCastorHost() {},
 });
+const fire = (target, type, props) => target.dispatchEvent(Object.assign(new Event(type), props));
+"""
+
+
+class ComposerWidgetTests(unittest.TestCase):
+    widget = Path(bridge.__file__).with_name("composer_widget.js")
+
+    def test_widget_inherits_native_font(self):
+        source = self.widget.read_text(encoding="utf-8")
+        self.assertIn('WIDGET_VERSION = "1.1.4"', source)
+        self.assertIn("font-family: inherit;", source)
+        self.assertNotIn("Google Sans", source)
+        self.assertNotIn("--cc-sans", source)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for widget syntax verification")
+    def test_widget_syntax(self):
+        result = subprocess.run(["node", "--check", self.widget], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for widget interaction verification")
+    def test_trigger_tooltip_lifecycle(self):
+        script = WIDGET_DOM_FIXTURE + """
+const card = new Element();
+const model = new Element();
+body.append(card);
+card.append(model);
+model.closest = () => card;
+document.querySelectorAll = selector =>
+  selector.startsWith(".surface-composer-card ") && model.isConnected ? [model] : [];
 require(process.argv[2]);
 
 const widget = globalThis.__codexCastorWidget;
 let button = model.nextElementSibling.children[0];
 const tooltipId = "codex-castor-composer-tooltip";
 const tooltip = () => body.children.find(child => child.id === tooltipId);
-const fire = (target, type, props) => target.dispatchEvent(Object.assign(new Event(type), props));
 function assertHidden() {
   assert.equal(tooltip(), undefined);
   assert.equal(button.attributes["aria-describedby"], undefined);
@@ -223,6 +240,114 @@ assert.equal(pill.dataset.open, "false");
 fire(button, "pointerenter");
 tick(150);
 assertHidden();
+"""
+        result = run_node_fixture(script, self.widget)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for widget interaction verification")
+    def test_monitor_icon_lifecycle_without_composer(self):
+        script = WIDGET_DOM_FIXTURE + """
+const candidates = new Set();
+const controlSelector = 'button, a, [role="tab"], [role="menuitem"], [role="option"], [role="treeitem"]';
+const replaced = "data-cc-replaced-icon";
+document.querySelectorAll = selector =>
+  selector === controlSelector ? [...candidates].filter(element => element.isConnected) : [];
+
+function entry(tag, role, title, hasLeading = true) {
+  const control = new Element(tag);
+  const leading = new Element("svg");
+  leading.rect = { width: 16 };
+  const wrapper = new Element("span");
+  wrapper.append(leading);
+  const label = new Element();
+  label.nodeType = 3;
+  label.textContent = title;
+  const close = new Element("button");
+  const trailing = new Element("svg");
+  trailing.closest = () => close;
+  close.append(trailing);
+  if (hasLeading) control.append(wrapper);
+  control.append(label, close);
+  control.setAttribute("role", role);
+  body.append(control);
+  if (tag === "button" || role) candidates.add(control);
+  candidates.add(close);
+  return { control, leading, label, trailing };
+}
+
+let notify;
+globalThis.MutationObserver = class {
+  constructor(callback) { notify = target => callback([{ target }]); }
+  observe(target, options) {
+    if (target === body) assert.equal(options.characterData, true);
+  }
+  disconnect() {}
+};
+
+const tab = entry("div", "tab", " Codex Monitor ");
+const plugin = entry("button", "", "Codex Monitor");
+plugin.leading.rect.width = 0;
+plugin.leading.setAttribute("width", "24");
+const menu = entry("div", "menuitem", "Codex Monitor");
+menu.leading.rect.width = 0;
+const sidebar = entry("div", "treeitem", "Codex Monitor");
+const unrelated = [
+  entry("div", "tab", "Files"),
+  entry("button", "", "Codex Monitor Settings"),
+  entry("p", "", "Codex Monitor"),
+  entry("div", "tab", "Codex Monitor", false),
+];
+require(process.argv[2]);
+
+const entries = [tab, plugin, menu, sidebar];
+const badges = entries.map(({ leading, trailing }) => {
+  assert.equal(leading.getAttribute(replaced), "true");
+  assert.equal(trailing.getAttribute(replaced), null);
+  const badge = leading.nextElementSibling;
+  assert.equal(badge.localName, "span");
+  assert.equal(badge.className, "cc-monitor-icon");
+  assert.equal(badge.dataset.codexCastorRoot, "monitor-icon");
+  assert.equal(badge.dataset.ccTheme, "light");
+  assert.equal(badge.getAttribute("aria-hidden"), "true");
+  return badge;
+});
+assert.deepEqual(badges.map(badge => badge.style.width), ["18px", "22px", "18px", "18px"]);
+for (const { leading, trailing } of unrelated) {
+  assert.equal(leading.getAttribute(replaced), null);
+  assert.equal(leading.nextElementSibling, undefined);
+  assert.equal(trailing.getAttribute(replaced), null);
+  assert.equal(trailing.nextElementSibling, undefined);
+}
+
+root.dataset.theme = "dark";
+notify(root);
+tick(16);
+assert.ok(badges.every(badge => badge.dataset.ccTheme === "dark"));
+root.dataset.theme = "light";
+notify(root);
+tick(16);
+assert.ok(badges.every(badge => badge.dataset.ccTheme === "light"));
+
+tab.label.textContent = "Review";
+notify(tab.label);
+tick(16);
+assert.equal(tab.leading.getAttribute(replaced), null);
+assert.equal(badges[0].parentElement, null);
+
+sidebar.control.remove();
+notify(body);
+tick(16);
+assert.equal(sidebar.leading.getAttribute(replaced), null);
+assert.equal(badges[3].parentElement, null);
+assert.equal(plugin.leading.nextElementSibling, badges[1]);
+assert.equal(menu.leading.nextElementSibling, badges[2]);
+
+globalThis.__codexCastorWidget.dispose();
+for (const [index, { leading, trailing }] of entries.entries()) {
+  assert.equal(leading.getAttribute(replaced), null);
+  assert.equal(trailing.getAttribute(replaced), null);
+  assert.equal(badges[index].parentElement, null);
+}
 """
         result = run_node_fixture(script, self.widget)
         self.assertEqual(result.returncode, 0, result.stderr)

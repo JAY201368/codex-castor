@@ -1,17 +1,19 @@
 (() => {
   "use strict";
 
-  const WIDGET_VERSION = "1.1.3";
+  const WIDGET_VERSION = "1.1.4";
   if (globalThis.__codexCastorWidget?.version === WIDGET_VERSION) return;
   globalThis.__codexCastorWidget?.dispose();
 
   const rootSelector = '[data-codex-castor-root="composer"]';
+  const monitorIconSelector = '[data-codex-castor-root="monitor-icon"]';
   const cardSelector = ".surface-composer-card";
   const modelSelector = '[data-testid="model-selector-trigger"]';
   const portalId = "codex-castor-composer-popover";
   const tooltipId = "codex-castor-composer-tooltip";
-  const ownSelector = `${rootSelector}, #${portalId}, #${tooltipId}`;
+  const ownSelector = `${rootSelector}, #${portalId}, #${tooltipId}, ${monitorIconSelector}`;
   const mounts = new Map();
+  const monitorIcons = new Map();
   const pending = new Map();
   const permissionOptions = [
     { value: "full_access", label: "Full access", description: "No sandbox · skip all approvals" },
@@ -57,7 +59,7 @@
       font-family: inherit;
     }
     ${rootSelector}[data-cc-theme="dark"], #${portalId}[data-cc-theme="dark"],
-    #${tooltipId}[data-cc-theme="dark"] {
+    #${tooltipId}[data-cc-theme="dark"], ${monitorIconSelector}[data-cc-theme="dark"] {
       --cc-popover: var(--popover, #1b2029);
       --cc-foreground: var(--popover-foreground, var(--foreground, #ecf0f5));
       --cc-muted: var(--muted-foreground, #9ca9ba);
@@ -89,6 +91,12 @@
     }
     ${rootSelector} .cc-trigger[data-fast="true"] .cc-trigger-label { color: var(--cc-fast); }
     ${rootSelector} .cc-logo { display: inline-block; width: 20px; height: 20px; flex: none; background: var(--cc-logo) center / contain no-repeat; }
+    [data-cc-replaced-icon="true"] { display: none !important; }
+    ${monitorIconSelector} {
+      display: inline-block; width: var(--cc-monitor-icon-size, 18px);
+      height: var(--cc-monitor-icon-size, 18px); flex: none; vertical-align: middle;
+      background: var(--cc-logo) center / contain no-repeat;
+    }
     ${rootSelector} .cc-trigger-label { font-size: 11px; font-weight: 550; }
     ${rootSelector} [hidden], #${portalId} [hidden] { display: none !important; }
     ${rootSelector} button:focus-visible, #${portalId} button:focus-visible {
@@ -631,9 +639,68 @@
     return null;
   }
 
+  function leadingMonitorSvg(control) {
+    let svg;
+    function reachesText(element) {
+      if (element.localName === "svg") {
+        const button = element.closest?.('button, [role="button"]');
+        // Nested action buttons retain their icons. A decorative wrapper can hold the leading icon.
+        if (!button || button === control || !control.contains(button) ||
+            button.getAttribute("aria-hidden") === "true") svg ??= element;
+        return false;
+      }
+      if (element.nodeType === 3) return Boolean(element.textContent.trim());
+      if (element.nodeType === 8) return false;
+      const children = element.childNodes ?? element.children ?? [];
+      if (children.length === 0) return Boolean(element.textContent?.trim());
+      return Array.from(children).some(reachesText);
+    }
+    return reachesText(control) ? svg : undefined;
+  }
+
+  function restoreMonitorIcon(svg, { badge }) {
+    svg.removeAttribute("data-cc-replaced-icon");
+    badge.remove();
+  }
+
+  function reconcileMonitorIcons() {
+    const seenSvgs = new Set();
+    for (const control of document.querySelectorAll('button, a, [role="tab"], [role="menuitem"], [role="option"], [role="treeitem"]')) {
+      if (control.closest?.(ownSelector) || control.textContent?.trim() !== "Codex Monitor") continue;
+      const svg = leadingMonitorSvg(control);
+      if (!svg || seenSvgs.has(svg)) continue;
+      seenSvgs.add(svg);
+      let entry = monitorIcons.get(svg);
+      if (!entry) {
+        const badge = node("span", "cc-monitor-icon");
+        badge.dataset.codexCastorRoot = "monitor-icon";
+        badge.setAttribute("aria-hidden", "true");
+        // Measure before hiding the SVG so later reconciliations keep the original size.
+        const width = svg.getBoundingClientRect?.().width || Number(svg.getAttribute?.("width"));
+        const size = width > 0 ? Math.max(16, Math.min(22, width + 2)) : 18;
+        if (badge.style.setProperty) badge.style.setProperty("--cc-monitor-icon-size", `${size}px`);
+        else badge.style.width = badge.style.height = `${size}px`;
+        entry = { badge, control };
+        monitorIcons.set(svg, entry);
+      }
+      entry.control = control;
+      const { badge } = entry;
+      if (svg.getAttribute("data-cc-replaced-icon") !== "true") svg.setAttribute("data-cc-replaced-icon", "true");
+      if (svg.nextElementSibling !== badge) svg.after(badge);
+      const mode = theme(entry.control);
+      if (badge.dataset.ccTheme !== mode) badge.dataset.ccTheme = mode;
+    }
+    for (const [svg, entry] of monitorIcons) {
+      if (seenSvgs.has(svg)) continue;
+      restoreMonitorIcon(svg, entry);
+      monitorIcons.delete(svg);
+    }
+  }
+
   function reconcile() {
     frame = 0;
     if (disposed) return;
+    reconcileMonitorIcons();
     const seen = new Set();
     let added = false;
     for (const model of document.querySelectorAll(`${cardSelector} ${modelSelector}`)) {
@@ -678,10 +745,12 @@
     if (disposed) return;
     document.head.append(style);
     observer = new MutationObserver(records => {
-      if (records.some(({ target }) => !target.closest?.(ownSelector))) schedule();
+      if (records.some(({ target }) => !(target.nodeType === 3 ? target.parentElement : target)?.closest?.(ownSelector))) {
+        schedule();
+      }
     });
-    observer.observe(document.body, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ["class", "data-theme", "style", "data-testid", "data-agy-powertools-root"] });
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true,
+      attributeFilter: ["class", "data-theme", "style", "role", "aria-hidden", "data-testid", "data-agy-powertools-root"] });
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape, true);
@@ -706,6 +775,8 @@
     close();
     for (const { host } of mounts.values()) host.remove();
     mounts.clear();
+    for (const [svg, entry] of monitorIcons) restoreMonitorIcon(svg, entry);
+    monitorIcons.clear();
     style.remove();
     for (const { timeout, reject } of pending.values()) {
       clearTimeout(timeout);
