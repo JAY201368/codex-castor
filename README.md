@@ -21,9 +21,7 @@
 
 </div>
 
-<!-- DEMO VIDEO SLOT: Drag and drop your 25-second .mp4 recording into GitHub's README editor and paste the generated https://github.com/user-attachments/assets/... URL on its own line below. -->
-
-https://github.com/user-attachments/assets/5ef7cb4c-914b-4e5f-a55f-bbb533259cee
+https://github.com/user-attachments/assets/fbc1e5a5-c2de-4a33-bd5c-026a986efa34
 
 ---
 
