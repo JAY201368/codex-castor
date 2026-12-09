@@ -14,16 +14,6 @@ MODULE_DIR = HERE if (HERE / "telemetry.py").is_file() else HERE.parent / "mcp"
 if str(MODULE_DIR) not in sys.path:
     sys.path.insert(0, str(MODULE_DIR))
 
-CODEX_TOOLS = ("codex_dispatch", "codex_resume")
-LAUNCH = re.compile(r"Tool is running as a background task with task id:\s*(\S+)")
-WAKEUP = re.compile(r'Task id "([^"]+)"\s*$')
-SENDER = re.compile(r"(?:^|\s)sender=(\S+)")
-RESULT_FIELDS = {"task_id", "round", "status"}
-RESULT_KEY = re.compile(r'"(task_id|round|status|artifacts|workdir|duration_seconds)"\s*:')
-RESULT_TASK = re.compile(r'"task_id"\s*:\s*"([^"]+)"')
-RESULT_ROUND = re.compile(r'"round"\s*:\s*(\d+)(?=\s*(?:[,}]|$))')
-DECODER = json.JSONDecoder()
-
 
 def safe_conversation_id(conversation_id):
     return re.sub(r"[^a-zA-Z0-9._-]+", "_", conversation_id).strip("._")[:120] or "default"
@@ -38,66 +28,33 @@ def user_prompt(content):
     return content.strip()
 
 
-def is_codex_call(call):
-    if not isinstance(call, dict):
-        return False
-    name = call.get("name")
-    args = call.get("args")
-    return isinstance(name, str) and (
-        name.endswith(CODEX_TOOLS)
-        or (name == "call_mcp_tool" and isinstance(args, dict) and args.get("ToolName") in CODEX_TOOLS)
-    )
+def link_task(state_root, state, task_id, *, dispatched=False):
+    from agy_conversations import is_safe_task_id
+    from telemetry import record_conversation_id
 
-
-def result_round(content, signature=()):
-    start = content.find("{")
-    if start == -1:
-        return None
-    body = content[start:]
+    if not is_safe_task_id(task_id):
+        return
+    dispatched_tasks = state.setdefault("dispatched_tasks", [])
+    if dispatched and task_id not in dispatched_tasks:
+        dispatched_tasks.append(task_id)
+        del dispatched_tasks[:-200]
+    linked_tasks = state.setdefault("linked_tasks", [])
+    if not (conversation_id := state.get("conversation_id")) or task_id in linked_tasks:
+        return
+    pending = state.setdefault("pending_links", [])
     try:
-        result, _ = DECODER.raw_decode(body)
-        keys = result.keys()
-        task_id, number = result.get("task_id"), result.get("round")
-    except json.JSONDecodeError:
-        # Antigravity may truncate the serialized result after its leading fields.
-        keys = set(RESULT_KEY.findall(body)) if signature else ()
-        task = RESULT_TASK.search(body)
-        number_match = RESULT_ROUND.search(body)
-        if not task or not number_match:
-            return None
-        task_id, number = task[1], int(number_match[1])
-    if signature and (not RESULT_FIELDS.issubset(keys) or not any(key in keys for key in signature)):
-        return None
-    if (
-        isinstance(task_id, str) and task_id and "\0" not in task_id
-        and Path(task_id).name == task_id and task_id not in (".", "..")
-        and type(number) is int and number >= 1
-    ):
-        return task_id, number
-    return None
-
-
-def completed_round(kind, content, state):
-    if kind == "GENERIC":
-        launch = LAUNCH.search(content)
-        if launch:
-            description = content.partition("Task Description:")[2]
-            if any(tool in description for tool in CODEX_TOOLS):
-                task = launch[1]
-                state["bg_tasks"] = [item for item in state["bg_tasks"] if item != task][-49:] + [task]
-        elif state["expect_sync_result"]:
-            return result_round(content, ("artifacts",))
-    elif kind == "SYSTEM_MESSAGE":
-        header, marker, body = content.partition("finished with result:")
-        if marker:
-            match = WAKEUP.search(header) or SENDER.search(header)
-            if match:
-                task = match[1]
-                if task in state["bg_tasks"]:
-                    state["bg_tasks"].remove(task)
-                    return result_round(body)
-                return result_round(body, ("artifacts", "workdir", "duration_seconds"))
-    return None
+        if (state_root / "tasks" / task_id / "meta.json").exists():
+            record_conversation_id(state_root, task_id, conversation_id)
+            linked_tasks.append(task_id)
+            if task_id in pending:
+                pending.remove(task_id)
+            return
+    except OSError:
+        # Retry after a transient error without interrupting wakeup or reply capture.
+        pass
+    if task_id not in pending:
+        pending.append(task_id)
+        del pending[:-50]
 
 
 def can_capture(state_root, state, task, number):
@@ -190,6 +147,7 @@ def format_wakeup_summary(task, number, meta):
 
 
 def scan(stream, state_root, state, live_input):
+    from agy_conversations import call_task_id, codex_call_name, completed_round
     from telemetry import read_meta
 
     baseline = live_input
@@ -211,7 +169,14 @@ def scan(stream, state_root, state, live_input):
         content = content if isinstance(content, str) else ""
         if kind == "PLANNER_RESPONSE":
             calls = step.get("tool_calls")
-            state["expect_sync_result"] = isinstance(calls, list) and any(is_codex_call(call) for call in calls)
+            state["expect_sync_result"] = False
+            if isinstance(calls, list):
+                for call in calls:
+                    tool = codex_call_name(call)
+                    if tool:
+                        state["expect_sync_result"] = True
+                        if tool == "codex_dispatch" and (task_id := call_task_id(call)):
+                            link_task(state_root, state, task_id, dispatched=True)
         elif kind == "USER_INPUT" and step.get("source") != "SYSTEM":
             state["expect_sync_result"] = False
             last_user_line = state["line_number"]
@@ -226,6 +191,7 @@ def scan(stream, state_root, state, live_input):
             if not completed:
                 continue
             task, number = completed
+            link_task(state_root, state, task, dispatched=(number == 1))
             if kind == "SYSTEM_MESSAGE":
                 newly_completed.setdefault(completed, state["line_number"])
             previous = state["pending"].get(task)
@@ -266,6 +232,8 @@ def update_state(state_path, conversation_id, transcript_path, state_root, live_
         state_path = state_path.with_name(f"{state_path.stem[:55]}~{digest}.json")
         state = read_meta(state_path) or {}
     state.setdefault("announced", {})
+    for field in ("linked_tasks", "dispatched_tasks", "pending_links"):
+        state.setdefault(field, [])
 
     transcript = Path(transcript_path).expanduser()
     info = transcript.stat()
@@ -276,6 +244,7 @@ def update_state(state_path, conversation_id, transcript_path, state_root, live_
         and info.st_ino == state.get("transcript_ino")
         and info.st_size == state.get("transcript_offset")
         and not state["pending"]
+        and not state["pending_links"]
     ):
         return
 
@@ -290,9 +259,13 @@ def update_state(state_path, conversation_id, transcript_path, state_root, live_
                 "conversation_id": conversation_id, "transcript_path": transcript_path, "transcript_ino": info.st_ino,
                 "transcript_offset": 0, "line_number": 0, "bg_tasks": [], "pending": {},
                 "recorded": state.get("recorded", {}), "announced": state["announced"], "expect_sync_result": False,
+                "linked_tasks": state["linked_tasks"], "dispatched_tasks": state["dispatched_tasks"],
+                "pending_links": state["pending_links"],
             }
         summaries = scan(stream, state_root, state, live_input)
 
+    for task in state["pending_links"][:]:
+        link_task(state_root, state, task)
     state["updated_at"] = utc_now()
     with atomic_output(state_path) as output:
         json.dump(state, output)

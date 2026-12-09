@@ -15,6 +15,8 @@ SPEC = importlib.util.spec_from_file_location("castor_hook", HOOK)
 hook = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(hook)
 
+from agy_conversations import completed_round, result_round
+
 
 def step(kind, content, **fields):
     return {"type": kind, "content": content, **fields}
@@ -70,22 +72,22 @@ class HookUnitTests(unittest.TestCase):
 
     def test_result_signature_and_invalid_rounds(self):
         signature = ("artifacts", "workdir")
-        self.assertEqual(hook.result_round(result("ok", workdir="/tmp") + "\ntrailer", signature), ("ok", 1))
-        self.assertEqual(hook.result_round(result("ok", artifacts={})[:-3], signature), ("ok", 1))
+        self.assertEqual(result_round(result("ok", workdir="/tmp") + "\ntrailer", signature), ("ok", 1))
+        self.assertEqual(result_round(result("ok", artifacts={})[:-3], signature), ("ok", 1))
         for task, number in (("../escape", 1), (".", 1), ("..", 1), ("", 1), ("ok", 0), ("ok", True), ("ok", "1")):
             with self.subTest(task=task, number=number):
-                self.assertIsNone(hook.result_round(result(task, number, artifacts={}), signature))
-        self.assertIsNone(hook.result_round(result("ok"), signature))
+                self.assertIsNone(result_round(result(task, number, artifacts={}), signature))
+        self.assertIsNone(result_round(result("ok"), signature))
 
     def test_background_tracking_is_deduplicated_and_bounded(self):
         state = {"bg_tasks": [], "expect_sync_result": True}
         for background in [*(f"conv/task-{index}" for index in range(51)), "conv/task-1"]:
-            hook.completed_round("GENERIC", launch(background)["content"], state)
-        hook.completed_round("GENERIC", launch("conv/unrelated", "other_tool")["content"], state)
+            completed_round("GENERIC", launch(background)["content"], state)
+        completed_round("GENERIC", launch("conv/unrelated", "other_tool")["content"], state)
         self.assertEqual(state["bg_tasks"], [*(f"conv/task-{index}" for index in range(2, 51)), "conv/task-1"])
         truncated = '{ "task_id": "known", "round": 3, "status": "comple'
         self.assertEqual(
-            hook.completed_round("SYSTEM_MESSAGE", wakeup("conv/task-1", truncated)["content"], state), ("known", 3),
+            completed_round("SYSTEM_MESSAGE", wakeup("conv/task-1", truncated)["content"], state), ("known", 3),
         )
         self.assertNotIn("conv/task-1", state["bg_tasks"])
 
@@ -104,6 +106,27 @@ class HookUnitTests(unittest.TestCase):
                 hook.scan(stream, Path("/unused"), state, None)
         self.assertEqual([item.args[1] for item in write.call_args_list], ["missing", "present"])
         self.assertEqual(state["pending"], {})
+
+    def test_record_conversation_id_validates_inputs_and_survives_round_saves(self):
+        from telemetry import read_meta, record_conversation_id, save_round_meta
+
+        with tempfile.TemporaryDirectory() as directory:
+            state_root = Path(directory)
+            task_dir = state_root / "tasks" / "linked"
+            meta_path = task_dir / "meta.json"
+            timestamps = {"updated_at": "unchanged", "finished_at": None}
+            stale = {"task_id": "linked", "round": 1, "status": "running", **timestamps}
+            self.assertFalse(record_conversation_id(state_root, "linked", "original"))
+            save_round_meta(state_root, task_dir, stale)
+            for tid, cid in ((None, "valid"), ("linked\0", "valid"), ("../linked", "valid"),
+                             ("linked", " "), ("linked", "../invalid"), ("linked", "a\\b"), ("linked", "bad\0")):
+                self.assertFalse(record_conversation_id(state_root, tid, cid))
+            self.assertTrue(record_conversation_id(state_root, "linked", " original "))
+            self.assertFalse(record_conversation_id(state_root, "linked", "resumed"))
+            self.assertEqual(read_meta(meta_path), {**stale, "conversation_id": "original"})
+            save_round_meta(state_root, task_dir, stale)
+            self.assertEqual(read_meta(meta_path), {**stale, "conversation_id": "original"})
+            self.assertEqual(stale["conversation_id"], "original")
 
 
 class HookSubprocessTests(unittest.TestCase):
@@ -155,6 +178,44 @@ class HookSubprocessTests(unittest.TestCase):
             entry["round"]: entry["prompt"]
             for entry in read(path).get("feedback", {}).get("user_first_prompts", [])
         }
+
+    def test_dispatch_links_explicit_ids_and_retries_pending_ids_after_rotation(self):
+        direct = self.task("direct-task", status="running", updated_at="original")
+        self.append(call("mcp_codex-castor_codex_dispatch", task_id=" direct / task "),
+                    call("call_mcp_tool", ToolName="codex_dispatch", Arguments={"task_id": " Wrapped! "}))
+        self.invoke(conversation="creator")
+        self.assertEqual(read(direct)["conversation_id"], "creator")
+        self.assertEqual(read(direct)["updated_at"], "original")
+        state_path = self.state_path("creator")
+        self.assertEqual(read(state_path)["dispatched_tasks"], ["direct-task", "Wrapped"])
+        self.assertEqual(read(state_path)["pending_links"], ["Wrapped"])
+
+        rotated = self.root / "rotated.jsonl"
+        rotated.touch()
+        self.invoke(conversation="creator", transcript=rotated)
+        self.assertEqual(read(state_path)["pending_links"], ["Wrapped"])
+        wrapped = self.task("Wrapped", status="running")
+        self.invoke(conversation="creator", transcript=rotated)
+        self.assertEqual(read(wrapped)["conversation_id"], "creator")
+        self.assertEqual(read(state_path)["pending_links"], [])
+        self.assertEqual(read(state_path)["linked_tasks"], ["direct-task", "Wrapped"])
+
+    def test_round_completion_links_generated_id_even_when_reply_capture_is_skipped(self):
+        task = self.task("generated", status="running")
+        self.append(call("mcp_codex-castor_codex_dispatch"),
+                    step("GENERIC", result("generated", artifacts={})))
+        self.invoke(conversation="creator")
+        original_state = read(self.state_path("creator"))
+        self.assertEqual(original_state["pending"], {})
+        self.assertEqual(original_state["dispatched_tasks"], ["generated"])
+        self.assertEqual(read(task)["conversation_id"], "creator")
+
+        resumed = self.root / "resumed.jsonl"
+        self.append(call("call_mcp_tool", ToolName="codex_resume", Arguments={"task_id": "generated"}),
+                    step("GENERIC", result("generated", 2, artifacts={})), transcript=resumed)
+        self.invoke(conversation="resuming", transcript=resumed)
+        self.assertEqual(read(task)["conversation_id"], "creator")
+        self.assertEqual(read(self.state_path("resuming"))["dispatched_tasks"], [])
 
     def test_wakeup_announces_a_round_once_even_with_preexisting_reply_and_legacy_state(self):
         task = self.task(
@@ -361,10 +422,12 @@ class HookSubprocessTests(unittest.TestCase):
         self.assertEqual(read(self.state_path())["transcript_offset"], self.transcript.stat().st_size)
 
     def test_validates_metadata_and_leaves_existing_feedback_in_place(self):
-        running = self.task("running", status="running")
+        running = self.task("running", status="running", conversation_id="creator")
         prior = self.task("prior", status="starting", round=2)
-        from_feedback = self.task("existing-feedback", feedback={"user_first_prompts": [{"round": 1, "prompt": "old"}]})
-        from_rounds = self.task("existing-round", rounds=[{"round": 1, "user_first_prompt": "old"}])
+        from_feedback = self.task("existing-feedback", conversation_id="creator",
+                                  feedback={"user_first_prompts": [{"round": 1, "prompt": "old"}]})
+        from_rounds = self.task("existing-round", conversation_id="creator",
+                                rounds=[{"round": 1, "user_first_prompt": "old"}])
         false_match = self.task("unrelated")
         originals = {path: path.read_bytes() for path in (running, from_feedback, from_rounds, false_match)}
         self.append(

@@ -205,6 +205,7 @@ class ServerHarness(unittest.TestCase):
             CODEX_BIN=str(fake),
             CODEX_HOME=str(self.codex_home),
             CODEX_CASTOR_STATE_DIR=str(self.state),
+            CODEX_CASTOR_AGY_DATA_DIR=str(self.root / "antigravity"),
             CODEX_CASTOR_MONITOR_HTML=str(self.monitor_html),
             CODEX_CASTOR_DISABLE_COMPOSER_UI="1",
             MOCK_CODEX_SYNC=str(self.sync),
@@ -505,6 +506,8 @@ class ServerTests(ServerHarness):
         monitor_meta = tools["codex_monitor"]["_meta"]
         self.assertEqual(tools["codex_monitor"]["inputSchema"]["properties"]["refresh_quota"],
                          {"type": "boolean", "default": False})
+        self.assertEqual(tools["codex_monitor"]["inputSchema"]["properties"]["include_archived"],
+                         {"type": "boolean", "default": False})
         self.assertEqual(monitor_meta["ui"], {"resourceUri": MONITOR_URI, "visibility": ["model", "app"]})
         self.assertEqual(monitor_meta["com.google.antigravity/ui"]["entrypoints"], [
             {"type": "aux_pane", "title": "Codex Monitor"},
@@ -681,6 +684,73 @@ class ServerTests(ServerHarness):
         detail, _ = self.monitor(task_id="session-00", limit=0, include_detail=True)
         self.assertEqual(detail["tasks"], [])
         self.assertEqual(detail["task_detail"]["config"]["project"], "HikariDaily")
+
+    def test_monitor_archives_settled_tasks_and_backfills_links_while_preserving_telemetry(self):
+        archived_id = "older-task"
+        active_id = "active-task"
+        cid = "creating-conversation"
+        agy = self.root / "antigravity"
+        annotation = agy / "annotations" / f"{cid}.pbtxt"
+        transcript = agy / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(json.dumps({"type": "PLANNER_RESPONSE", "tool_calls": [
+            {"name": "mcp_codex-castor_codex_dispatch", "args": {"task_id": archived_id}},
+        ]}), encoding="utf-8")
+        hook_state = self.state / "hook_state" / f"{cid}.json"
+        hook_state.parent.mkdir(parents=True)
+        hook_state.write_text(json.dumps({"conversation_id": cid, "dispatched_tasks": [active_id]}), encoding="utf-8")
+        self.call("codex_dispatch", task_id=archived_id, workdir=str(self.root), spec="historic task")
+        archived_meta = self.state / "tasks" / archived_id / "meta.json"
+        original = read_json(archived_meta)
+        baseline, _ = self.monitor()
+        self.assertEqual(baseline["archived_count"], 0)
+        self.assertEqual(read_json(archived_meta), {**original, "conversation_id": cid})
+
+        pending = self.send_tool("codex_dispatch", task_id=active_id, workdir=str(self.root), spec="observe-rollout-only")
+        self.await_meta(active_id, lambda meta: meta["status"] == "running")
+        annotation.parent.mkdir()
+        annotation.write_text('title:"existing conversation" archived:true', encoding="utf-8")
+        hidden, content = self.monitor(task_id=archived_id, include_detail=True)
+        self.assertEqual(content.splitlines()[0], "Codex Monitor: 1 active, 1 total")
+        self.assertEqual((hidden["total"], hidden["active_count"], hidden["archived_count"]), (1, 1, 1))
+        self.assertIsNone(hidden["selected_task"])
+        self.assertNotIn("task_detail", hidden)
+        active, = hidden["tasks"]
+        self.assertEqual((active["task_id"], active["conversation_id"], active["alive"], active["archived"]),
+                         (active_id, cid, True, True))
+        self.assertEqual(hidden["analytics"]["overall"]["task_count"], 1)
+
+        visible, _ = self.monitor(task_id=archived_id, include_archived=True, include_detail=True)
+        self.assertEqual((visible["total"], visible["archived_count"]), (2, 1))
+        self.assertEqual(visible["selected_task"]["task_id"], archived_id)
+        self.assertTrue(visible["selected_task"]["archived"])
+        self.assertEqual(visible["task_detail"]["task_id"], archived_id)
+        self.assertEqual(visible["analytics"], hidden["analytics"])
+        for value in (1, "false", None):
+            self.assertEqual(self.call("codex_monitor", include_archived=value, error=True),
+                             {"error": "include_archived must be a boolean"})
+
+        (self.sync / "finish").touch()
+        self.tool_result(pending)
+        self.assertEqual(read_json(self.state / "tasks" / active_id / "meta.json")["conversation_id"], cid)
+        settled, _ = self.monitor()
+        self.assertEqual(settled["tasks"], [])
+        self.assertEqual((settled["total"], settled["active_count"], settled["archived_count"]), (0, 0, 2))
+        self.assertEqual(settled["analytics"]["overall"]["task_count"], 2)
+        for filename in ("telemetry.jsonl", "telemetry.csv", "report.md"):
+            exported = (self.state / filename).read_text(encoding="utf-8")
+            self.assertIn(archived_id, exported)
+            self.assertIn(active_id, exported)
+
+        for annotation_text in ('title:"existing conversation" archived:false', 'title:"archived:true"'):
+            annotation.write_text(annotation_text, encoding="utf-8")
+            restored, _ = self.monitor()
+            self.assertEqual((restored["total"], restored["archived_count"]), (2, 0))
+            self.assertEqual({task["task_id"] for task in restored["tasks"]}, {archived_id, active_id})
+            self.assertFalse(any(task["archived"] for task in restored["tasks"]))
+            self.assertEqual(restored["analytics"], settled["analytics"])
+            annotation.write_text("archived:true", encoding="utf-8")
+            self.assertEqual(self.monitor()[0]["archived_count"], 2)
 
     def test_monitor_sorts_settled_tasks_by_finished_at_across_feedback(self):
         older = self.state / "tasks" / "older"

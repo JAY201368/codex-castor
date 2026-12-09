@@ -35,6 +35,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+import agy_conversations
 import telemetry
 from castor_platform import WINDOWS, build_env, configure_stdio, executable_path, find_codex, pid_alive, read_json_file
 from composer_bridge import ComposerBridge
@@ -52,6 +53,7 @@ MCP_APPS_EXTENSION = "io.modelcontextprotocol/ui"
 
 STATE_ROOT = telemetry.default_state_root()
 TASKS_ROOT = STATE_ROOT / "tasks"
+CONVERSATION_RESOLVER = agy_conversations.ConversationLinkResolver()
 WORKTREES_ROOT = STATE_ROOT / "worktrees"
 QUOTA_PATH = STATE_ROOT / "quota.json"
 QUOTA_LOCK = threading.Lock()
@@ -1677,6 +1679,7 @@ def last_round_finished_at(meta: Dict[str, Any], record: Optional[Dict[str, Any]
 
 def build_task_summary(
     meta: Dict[str, Any], alive: bool, task_dir: Path, record: Optional[Dict[str, Any]] = None,
+    *, archived: bool = False,
 ) -> Dict[str, Any]:
     if alive:
         meta = meta.copy()
@@ -1713,6 +1716,8 @@ def build_task_summary(
         **{field: meta.get(field) for field in fields},
         "last_round_finished_at": last_round_finished_at(meta, record),
         "task_id": meta.get("task_id", task_dir.name),
+        "conversation_id": nonempty_string(meta.get("conversation_id")),
+        "archived": bool(archived),
         "task_title": (nonempty_string(meta.get("title")) or telemetry.prompt_title(prompt)
                        or telemetry.extract_title(fallback, task_id=task_id)),
         "prompt_preview": telemetry.prompt_preview(prompt) or fallback,
@@ -2066,27 +2071,56 @@ def handle_codex_status(args: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
 def handle_codex_monitor(args: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
     global QUOTA_BOOTSTRAP_ATTEMPTED
     limit = task_limit(args)
+    include_archived = args.get("include_archived", False)
+    if type(include_archived) is not bool:
+        raise ValueError("include_archived must be a boolean")
     selected_id = sanitize_task_id(str(args["task_id"])) if args.get("task_id") else None
     tasks = list_task_metadata()
     records = telemetry.load_or_build_records(STATE_ROOT)
     by_task_id = {record["task_id"]: record for record in records}
+    agy_dirs = agy_conversations.discover_agy_data_dirs(STATE_ROOT)
+    missing_ids = {meta.get("task_id", task_dir.name) for task_dir, meta, _ in tasks
+                   if not nonempty_string(meta.get("conversation_id"))}
+    if missing_ids and (agy_dirs or (STATE_ROOT / "hook_state").is_dir()):
+        resolved = CONVERSATION_RESOLVER.resolve_missing_links(STATE_ROOT, missing_ids, agy_dirs)
+        for task_dir, meta, _ in tasks:
+            task_id = meta.get("task_id", task_dir.name)
+            if task_id not in resolved:
+                continue
+            cid = resolved[task_id]
+            meta["conversation_id"] = cid
+            try:
+                if not telemetry.record_conversation_id(STATE_ROOT, task_id, cid):
+                    # A hook or another poll may have linked this task since the metadata was listed.
+                    current = telemetry.read_meta(task_dir / "meta.json") or {}
+                    meta["conversation_id"] = nonempty_string(current.get("conversation_id")) or cid
+            except OSError as exc:
+                log_err(f"Could not link {task_id} to Antigravity conversation: {exc}")
+
+    annotated = []
+    for task_dir, meta, alive in tasks:
+        cid = nonempty_string(meta.get("conversation_id"))
+        archived = bool(cid and CONVERSATION_RESOLVER.is_archived(cid, agy_dirs))
+        annotated.append((task_dir, meta, alive, archived))
+    archived_count = sum(archived and not alive for _, _, alive, archived in annotated)
+    visible_tasks = [item for item in annotated if include_archived or item[2] or not item[3]]
 
     def sort_key(item):
-        task_dir, meta, alive = item
+        task_dir, meta, alive, _ = item
         task_id = meta.get("task_id", task_dir.name)
         started_at = str(meta.get("round_started_at") or meta.get("created_at") or "")
         sort_at = started_at if alive else str(last_round_finished_at(meta, by_task_id.get(task_id)) or "")
         return task_id == selected_id, alive, sort_at, started_at, task_id
 
-    tasks.sort(key=sort_key, reverse=True)
+    visible_tasks.sort(key=sort_key, reverse=True)
     summaries = []
     selected = None
     detail = None
-    for index, (task_dir, meta, alive) in enumerate(tasks):
+    for index, (task_dir, meta, alive, archived) in enumerate(visible_tasks):
         task_id = meta.get("task_id", task_dir.name)
         is_selected = task_id == selected_id
         if index < limit or is_selected:
-            summary = build_task_summary(meta, alive, task_dir, by_task_id.get(task_id))
+            summary = build_task_summary(meta, alive, task_dir, by_task_id.get(task_id), archived=archived)
             if index < limit:
                 summaries.append(summary)
             if is_selected:
@@ -2105,11 +2139,12 @@ def handle_codex_monitor(args: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
             if bootstrap:
                 refresh_codex_quota(wait=False)
 
-    active_count = sum(alive for _, _, alive in tasks)
+    active_count = sum(alive for _, _, alive, _ in visible_tasks)
     result = {
         "server_time": utc_now_iso(),
         "active_count": active_count,
-        "total": len(tasks),
+        "total": len(visible_tasks),
+        "archived_count": archived_count,
         "tasks": summaries,
         "selected_task": selected,
         "analytics": telemetry.compute_analytics(records),
@@ -2117,7 +2152,7 @@ def handle_codex_monitor(args: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
         "settings": load_settings(),
         "telemetry_dir": os.environ.get("CODEX_CASTOR_STATE_DIR", "~/.gemini/codex-castor"),
     }
-    lines = [f"Codex Monitor: {active_count} active, {len(tasks)} total"]
+    lines = [f"Codex Monitor: {active_count} active, {len(visible_tasks)} total"]
     visible = summaries + ([selected] if selected and selected not in summaries else [])
     for task in visible:
         elapsed = task["elapsed_seconds"]
@@ -2472,6 +2507,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "task_id": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 0, "default": 20},
                 "include_detail": {"type": "boolean", "default": False},
+                "include_archived": {"type": "boolean", "default": False},
                 "refresh_quota": {"type": "boolean", "default": False},
             },
         },

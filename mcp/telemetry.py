@@ -740,7 +740,7 @@ def upsert_task_record(state_root: Path, task_dir: Path, meta: dict) -> dict:
 
 
 def save_round_meta(state_root: Path, task_dir: Path, meta: dict) -> None:
-    """Preserve feedback written while a round's in-memory snapshot was in use."""
+    """Preserve feedback and the conversation link written during a round."""
     path = task_dir / "meta.json"
     with transaction(state_root):
         current = read_meta(path) or {}
@@ -749,7 +749,36 @@ def save_round_meta(state_root: Path, task_dir: Path, meta: dict) -> None:
             meta["feedback"] = feedback
         if "rounds" in meta:
             meta["rounds"] = apply_round_prompts(meta["rounds"], feedback)
+        conversation_id = meta.get("conversation_id")
+        current_id = current.get("conversation_id")
+        if (not isinstance(conversation_id, str) or not conversation_id.strip()) and (
+            isinstance(current_id, str) and current_id.strip()
+        ):
+            meta["conversation_id"] = current_id
         write_meta(path, meta)
+
+
+def record_conversation_id(state_root: Path, task_id: str, conversation_id: str) -> bool:
+    if (not isinstance(task_id, str) or not task_id or "\0" in task_id
+            or task_id in (".", "..") or Path(task_id).name != task_id):
+        return False
+    if not isinstance(conversation_id, str):
+        return False
+    cid = conversation_id.strip()
+    if (not cid or cid in (".", "..") or "\0" in cid or "/" in cid or "\\" in cid or Path(cid).name != cid):
+        return False
+
+    path = state_root / "tasks" / task_id / "meta.json"
+    with transaction(state_root):
+        meta = read_meta(path)
+        if not meta:
+            return False
+        original = meta.get("conversation_id")
+        if isinstance(original, str) and original.strip():
+            return False
+        meta["conversation_id"] = cid
+        write_meta(path, meta)
+    return True
 
 
 def record_feedback(state_root: Path, task_id: str, updates: dict) -> dict:

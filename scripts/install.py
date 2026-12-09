@@ -317,6 +317,7 @@ def run(args):
             ("mcp/composer_bridge.py", install_dir / "composer_bridge.py", 0o644),
             ("mcp/composer_widget.js", install_dir / "composer_widget.js", 0o644),
             ("mcp/telemetry.py", install_dir / "telemetry.py", 0o644),
+            ("mcp/agy_conversations.py", install_dir / "agy_conversations.py", 0o644),
             ("mcp/castor_platform.py", install_dir / "castor_platform.py", 0o644),
             ("mcp/windows_process.py", install_dir / "windows_process.py", 0o644),
             ("scripts/analytics.py", install_dir / "analytics.py", 0o755),
