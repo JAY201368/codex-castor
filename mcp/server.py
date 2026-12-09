@@ -1908,12 +1908,13 @@ def build_task_detail(task_dir, meta, alive, summary, record):
                 "status": "info", "body": "", "meta": {"round": number, "prompt_kind": kind},
             }
             total_items += 1
+        round_messages = OrderedDict()
         items, round_events = append_round_stream(
-            messages, task_dir / f"events-r{number}.jsonl", number, meta.get("effective_workdir"))
+            round_messages, task_dir / f"events-r{number}.jsonl", number, meta.get("effective_workdir"))
+        row.update(stream_items=items, stream_truncated=items > len(round_messages))
+        messages.update(round_messages)
         total_items += items
         event_count += max(round_events, (summary.get("event_count") or 0) if number == latest else 0)
-        while len(messages) > 250:
-            messages.popitem(last=False)
     usage = summary.get("total_usage") or telemetry.sum_usage(rounds)
     duration = summary.get("total_duration_seconds")
     if alive:

@@ -14,7 +14,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from platform_fixture import WINDOWS, environment, script_executable
+if __package__:
+    from .platform_fixture import WINDOWS, environment, script_executable
+else:
+    from platform_fixture import WINDOWS, environment, script_executable
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "mcp" / "server.py"
@@ -661,6 +664,7 @@ class ServerTests(ServerHarness):
         self.assertEqual(messages[1]["ts"], first[2]["timestamp"])
         self.assertEqual(messages[4]["meta"]["files"], [{"path": "schema.py", "kind": "add"}])
         self.assertEqual(messages[5]["meta"], report)
+        self.assertEqual(detail["total_stream_items"], len(messages))
         self.assertFalse(detail["messages_truncated"])
 
     def test_monitor_project_fallback_and_selected_list_limits(self):
@@ -819,9 +823,40 @@ class ServerTests(ServerHarness):
         self.assertTrue(detail["prompts"][0]["truncated"])
         self.assertEqual(detail["total_stream_items"], 260)
         self.assertEqual(len(detail["messages"]), 250)
+        self.assertEqual(detail["runtime"]["rounds"][0]["stream_items"], 260)
+        self.assertTrue(detail["runtime"]["rounds"][0]["stream_truncated"])
         self.assertTrue(detail["messages"][0]["body"].startswith("Message 10:"))
         self.assertTrue(detail["messages"][-1]["body"].startswith("Message 259:"))
         self.assertEqual(detail["stderr_tail"].splitlines()[0], "20")
+        self.assertLess(len(json.dumps(snapshot, ensure_ascii=False).encode()) + len(content.encode()), 1024**2)
+
+    def test_monitor_detail_retains_stream_items_per_round(self):
+        task = self.state / "tasks" / "large-multi-round"
+        task.mkdir(parents=True)
+        (task / "meta.json").write_text(json.dumps({"task_id": task.name, "status": "completed", "round": 2}))
+        counts = (260, 250)
+        for round_number, count in enumerate(counts, 1):
+            with (task / f"events-r{round_number}.jsonl").open("w") as f:
+                for i in range(count):
+                    f.write(json.dumps({"type": "item.completed", "item": {"id": str(i), "type": "agent_message",
+                                       "text": f"Message {i}: " + "界" * 800}}) + "\n")
+
+        snapshot, content = self.monitor(task_id=task.name, include_detail=True)
+        detail = snapshot["task_detail"]
+        rounds = detail["runtime"]["rounds"]
+        self.assertEqual([r["stream_items"] for r in rounds], list(counts))
+        self.assertEqual([r["stream_truncated"] for r in rounds], [True, False])
+        self.assertEqual(detail["total_stream_items"], sum(counts) + 2)
+        self.assertTrue(detail["messages_truncated"])
+        messages = detail["messages"]
+        self.assertEqual([(m["round"], m["kind"]) for m in messages],
+                         [(1, "round_start")] + [(1, "message")] * 250 +
+                         [(2, "round_start")] + [(2, "message")] * 250)
+        self.assertEqual([m["stream_id"] for m in messages if m["kind"] == "message"],
+                         [f"1-{i}" for i in range(11, 261)] + [f"2-{i}" for i in range(1, 251)])
+        self.assertTrue(messages[1]["body"].startswith("Message 10:"))
+        self.assertTrue(messages[252]["body"].startswith("Message 0:"))
+        self.assertTrue(messages[1]["meta"]["truncated"])
         self.assertLess(len(json.dumps(snapshot, ensure_ascii=False).encode()) + len(content.encode()), 1024**2)
 
     def test_dispatch_in_direct_workdir_and_resume_by_task_id(self):

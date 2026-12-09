@@ -675,7 +675,7 @@ function switchView(next, id = "") {
   byId("sub-heading").replaceChildren();
   byId("sub-body").replaceChildren();
   detailView.scrollTop = 0;
-  detailState = {round: null, raw: false, filter: "All", opened: new Set()};
+  detailState = {round: null, streamRound: null, raw: false, filter: "All", opened: new Set()};
   render();
   if (next === "detail") {
     byId("back")?.focus({preventScroll: true});
@@ -1273,6 +1273,12 @@ function choiceGroup(label, values, current, choose) {
 }
 function setOption(key, value) {
   detailState[key] = value;
+  if (key === "streamRound" || key === "round") {
+    const stream = key === "streamRound";
+    const viewport = document.querySelector(stream ? "#stream .stream-viewport" : "#prompt .prompt-surface");
+    if (viewport) viewport.scrollTop = 0;
+    if (subView === (stream ? "stream" : "prompt")) byId("sub-body").scrollTop = 0;
+  }
   renderDetail(selectedTask());
 }
 async function copyText(text) {
@@ -1411,6 +1417,36 @@ function rememberOpen(el, key) {
   el.dataset.openKey = key;
   el.open = detailState.opened.has(key);
 }
+function streamRounds() {
+  const rounds = detail?.runtime?.rounds;
+  if (rounds?.length) return rounds;
+  const numbers = new Set();
+  for (const prompt of detail?.prompts || []) if (Number.isInteger(prompt.round)) numbers.add(prompt.round);
+  for (const item of detail?.messages || []) if (Number.isInteger(item.round)) numbers.add(item.round);
+  return [...numbers].sort((a, b) => a - b).map(round => ({round, kind: round === 1 ? "dispatch" : "resume"}));
+}
+function currentStreamRound(rounds = streamRounds()) {
+  return rounds.find(r => r.round === detailState.streamRound) || rounds[rounds.length - 1] || null;
+}
+function streamMessagesForRound(activeRound, multiRound) {
+  const messages = detail?.messages || [];
+  return multiRound && activeRound ? messages.filter(item => item.round === activeRound.round && item.kind !== "round_start") : messages;
+}
+function streamItemCount(rounds = streamRounds()) {
+  if (rounds.length > 1) {
+    const activeRound = currentStreamRound(rounds);
+    return activeRound.stream_items ?? streamMessagesForRound(activeRound, true).length;
+  }
+  return detail?.total_stream_items ?? 0;
+}
+function appendStreamRoundTabs(parent) {
+  const rounds = streamRounds();
+  if (rounds.length < 2) return;
+  const tabs = choiceGroup("Stream round", rounds.map(r => [r.round,
+    "Round " + r.round + " · " + cap(r.kind || (r.round === 1 ? "dispatch" : "resume"))]),
+    currentStreamRound(rounds).round, v => setOption("streamRound", v));
+  tabs.classList.add("prompt-tabs"); parent.append(tabs);
+}
 function streamControls() {
   const choices = ["All", "Messages", "Commands", "Files"];
   return choiceGroup("Stream filter", choices.map(v => [v,v]), detailState.filter, v => setOption("filter", v));
@@ -1419,8 +1455,9 @@ function streamPanel() {
   const section = panel("Message Stream");
   const controls = node("div", "reading-controls");
   controls.append(streamControls(), fullViewButton("stream"));
-  if (detail) section.firstChild.replaceChildren(groupTitle("Message Stream", detail.total_stream_items));
+  if (detail) section.firstChild.replaceChildren(groupTitle("Message Stream", streamItemCount()));
   section.firstChild.append(controls);
+  appendStreamRoundTabs(section);
   section.append(streamContent());
   return section;
 }
@@ -1429,14 +1466,21 @@ function streamContent(full = false) {
   const section = node("div", full ? "full-stream" : "stream-viewport");
   if (!full) section.tabIndex = 0;
   if (!data) return loading(section, "messages");
+  const rounds = streamRounds();
+  const activeRound = currentStreamRound(rounds);
+  const multiRound = rounds.length > 1;
+  if (activeRound) section.dataset.streamRound = String(activeRound.round);
+  const roundItems = streamMessagesForRound(activeRound, multiRound);
+  const count = multiRound ? activeRound.stream_items ?? roundItems.length : data.total_stream_items;
+  const truncated = multiRound ? activeRound.stream_truncated || count > roundItems.length : data.messages_truncated;
   if (data.summary_only) section.append(node("p", "muted history-hint",
     "Showing recent activity. Restart the MCP server to load full session history."));
-  if (data.messages_truncated) section.append(node("p", "muted",
-    "Showing latest " + data.messages.length + " of " + data.total_stream_items + " stream items"));
+  if (truncated) section.append(node("p", "muted",
+    "Showing latest " + roundItems.length + " of " + count + " stream items"));
   const stream = node("div", "stream");
   const kinds = {Messages: ["message", "report", "error"], Commands: ["command"], Files: ["file_change"]};
-  const offset = data.total_stream_items - data.messages.length;
-  data.messages.forEach((item, i) => {
+  const offset = count - roundItems.length;
+  roundItems.forEach((item, i) => {
     if (detailState.filter === "All" || kinds[detailState.filter]?.includes(item.kind)) {
       const key = item.stream_id ?? item.round + "-" + (offset + i);
       const row = streamRow(item, key);
@@ -1446,7 +1490,7 @@ function streamContent(full = false) {
   });
   if (!stream.childElementCount) stream.append(node("p", "muted", "No matching stream items."));
   section.append(stream);
-  if (data.stderr_tail) {
+  if (data.stderr_tail && (!multiRound || activeRound.round === rounds[rounds.length - 1].round)) {
     const stderr = node("details", "event");
     stderr.append(node("summary", "", "Stderr output"), node("pre", "output", data.stderr_tail));
     rememberOpen(stderr, "stderr"); section.append(stderr);
@@ -1483,7 +1527,8 @@ function detailSection(id, dependencies, build, parent = detailView) {
   if (old && sectionKeys.get(id) === key) return old;
   const focusKey = old?.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
   const scrollable = ".prompt-surface, .stream-viewport";
-  const viewport = parent.id === "sub-body" ? parent : old?.querySelector(scrollable);
+  const full = parent.id === "sub-body";
+  const viewport = full ? parent : old?.querySelector(scrollable);
   const scrollTop = viewport?.scrollTop;
   // Anchor the first visible stream item when earlier items change or age out.
   const top = viewport?.getBoundingClientRect().top;
@@ -1494,12 +1539,16 @@ function detailSection(id, dependencies, build, parent = detailView) {
   if (old) old.replaceWith(el); else parent.append(el);
   sectionKeys.set(id, key);
   if (scrollTop) {
-    const scroller = parent.id === "sub-body" ? parent : el.querySelector(scrollable);
+    const scroller = full ? parent : el.querySelector(scrollable);
     if (scroller) {
-      scroller.scrollTop = scrollTop;
-      const row = anchor && Array.from(el.querySelectorAll("[data-stream-key]"))
-        .find(entry => entry.dataset.streamKey === anchor.dataset.streamKey);
-      if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchorTop;
+      const previousRound = (full ? old : viewport)?.dataset.streamRound;
+      const nextRound = (full ? el : scroller).dataset.streamRound;
+      scroller.scrollTop = previousRound === nextRound ? scrollTop : 0;
+      if (previousRound === nextRound && anchor) {
+        const row = Array.from(el.querySelectorAll("[data-stream-key]"))
+          .find(entry => entry.dataset.streamKey === anchor.dataset.streamKey);
+        if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchorTop;
+      }
     }
   }
   if (focusKey) [...el.querySelectorAll("[data-focus]")].find(n => n.dataset.focus === focusKey)?.focus({preventScroll: true});
@@ -1515,11 +1564,12 @@ function subHeader(task) {
   const title = node("h2", "", subView === "prompt" ? "Prompt" : "Message Stream");
   title.id = "sub-title";
   line.append(title);
-  if (subView === "stream" && detail) line.append(node("span", "pill", number(detail.total_stream_items)));
+  if (subView === "stream" && detail) line.append(node("span", "pill", number(streamItemCount())));
   name.append(line, node("p", "muted", task?.task_title || selected));
   bar.append(back, name, subView === "prompt" ? promptControls() : streamControls());
   header.append(bar);
   if (subView === "prompt") appendRoundTabs(header);
+  if (subView === "stream") appendStreamRoundTabs(header);
   return header;
 }
 function setSubView(next) {
@@ -1539,12 +1589,15 @@ function setSubView(next) {
 }
 function renderDetail(task) {
   const promptKey = [detail?.prompts, detailState.round, detailState.raw];
-  const streamKey = [detail?.messages, detail?.total_stream_items, detail?.stderr_tail, detail?.summary_only, detailState.filter];
+  const rounds = streamRounds();
+  const streamHeaderKey = [detailState.filter, detailState.streamRound, rounds, detail ? streamItemCount(rounds) : null];
+  const streamKey = [streamHeaderKey, detail?.messages, detail?.total_stream_items, detail?.messages_truncated,
+    detail?.stderr_tail, detail?.summary_only];
   if (subView) {
     captureDisclosures(subLayer);
     const prompt = subView === "prompt";
-    detailSection("reading-header", [subView, task?.task_title, prompt ? promptKey :
-      [detailState.filter, detail?.total_stream_items]], () => subHeader(task), byId("sub-heading"));
+    detailSection("reading-header", [subView, task?.task_title, prompt ? promptKey : streamHeaderKey],
+      () => subHeader(task), byId("sub-heading"));
     detailSection("reading-body", [subView, prompt ? promptKey : streamKey],
       () => prompt ? promptContent(true) : streamContent(true), byId("sub-body"));
     return;
@@ -1837,11 +1890,8 @@ function demoDetail(task) {
     const usage = Object.fromEntries(Object.entries(task.usage).map(([k,v]) =>
       [k, multi ? (last ? Math.ceil(v / 2) : Math.floor(v / 2)) : v]));
     usage.total_tokens = usage.input_tokens + usage.output_tokens;
-    rounds.push({round: p.round, kind: p.kind, prompt_file: p.filename, model: task.effective_model,
-      reasoning_effort: task.effective_reasoning_effort, duration_seconds: multi ? (last ? 80 : 327.18) : task.elapsed_seconds,
-      status: last ? task.status : "completed", usage, started_at: p.round === 1 ? task.created_at : task.round_started_at,
-      finished_at: last ? task.finished_at : task.round_started_at});
     if (multi) add(p.round, "round_start", "Round " + p.round + " · " + cap(p.kind));
+    const streamStart = messages.length;
     if (multi && !last) {
       add(p.round, "reasoning", "Reasoning", "Compare the settings before and after a second installation.");
       add(p.round, "tool", "read_resource", "", {server: "workspace", tool: "read_resource"});
@@ -1862,6 +1912,11 @@ function demoDetail(task) {
           ["scripts/statusline.py"], commands_run: [cmd], tests_summary: "All targeted checks passed.", open_issues: []});
       add(p.round, "turn_status", "Turn completed", "", {usage});
     }
+    rounds.push({round: p.round, kind: p.kind, prompt_file: p.filename, model: task.effective_model,
+      reasoning_effort: task.effective_reasoning_effort, duration_seconds: multi ? (last ? 80 : 327.18) : task.elapsed_seconds,
+      status: last ? task.status : "completed", usage, started_at: p.round === 1 ? task.created_at : task.round_started_at,
+      finished_at: last ? task.finished_at : task.round_started_at,
+      stream_items: messages.length - streamStart, stream_truncated: false});
   }
   const config = {...task, effective_workdir: task.workdir, requested_workdir: task.workdir,
     worktree_enabled: !!task.worktree_branch, round_count: task.round};
