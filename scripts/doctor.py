@@ -57,7 +57,8 @@ def probe_version(name, executable):
 
 def read_config(path):
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"), parse_constant=reject_json_constant)
+        text = path.read_text(encoding="utf-8-sig")
+        data = {} if not text.strip() else json.loads(text, parse_constant=reject_json_constant)
         if not isinstance(data, dict) or not isinstance(data.get("mcpServers"), dict):
             raise ValueError("expected an object-valued mcpServers")
         entry = data["mcpServers"].get(SERVER_NAME)

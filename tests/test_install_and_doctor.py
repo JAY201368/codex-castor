@@ -237,6 +237,21 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(self.rules.read_text().count(START), 1)
         self.assertEqual(self.rules.read_text().count(END), 1)
 
+    def test_blank_mcp_config_is_treated_as_empty(self):
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_bytes(b"")
+        missing = self.doctor(expected=1)["mcp_config"]
+        self.assertEqual(missing["status"], "FAIL")
+        self.assertNotIn("Expecting value", missing["message"])
+
+        for blank in (b"", b" \r\n\t", b"\xef\xbb\xbf"):
+            with self.subTest(blank=blank):
+                self.config.write_bytes(blank)
+                self.run_script(INSTALL, "--codex-bin", self.codex)
+                entry = read_json(self.config)["mcpServers"]["codex-castor"]
+                self.assertEqual(entry["timeoutSeconds"], -1)
+                self.assertEqual(self.doctor()["mcp_config"]["status"], "PASS")
+
     def test_existing_markers_are_updated_without_changing_surrounding_bytes(self):
         self.gemini.mkdir()
         before = b"  My rules  \r\n\r\n"

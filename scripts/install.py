@@ -76,7 +76,10 @@ def read_json_object(path):
     except FileNotFoundError:
         return None, {}
     try:
-        data = json.loads(raw.decode("utf-8-sig"), parse_constant=reject_json_constant)
+        text = raw.decode("utf-8-sig")
+        if not text.strip():
+            return raw, {}
+        data = json.loads(text, parse_constant=reject_json_constant)
     except ValueError as exc:
         raise ValueError(f"Invalid JSON in {path}: {exc}") from exc
     if not isinstance(data, dict):
