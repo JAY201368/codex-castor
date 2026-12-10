@@ -187,6 +187,94 @@ for _ in range(5):
         self.assertIsNone(telemetry.reconstruct_task_record(folder, meta)["rounds"][0]["duration_seconds"])
         self.assertEqual(telemetry.reconstruct_task_record(folder, {**meta, "rounds": [first]})["total_usage"]["total_tokens"], 190)
 
+    def test_recovery_requires_a_completed_turn_after_the_last_stream_error(self):
+        path = self.root / "events-r1.jsonl"
+        error = {"type": "error", "error": {"message": " Reconnecting... 2/5 "}}
+        completed = {"type": "turn.completed"}
+        failed = {"type": "turn.failed"}
+        ignored = {"type": "error", "message": "Codex is ignoring a hook"}
+        trust_warning = {"type": "error", "error": "notice about --dangerously-bypass-hook-trust"}
+        blank = {"type": "error", "message": " "}
+        self.assertFalse(telemetry.recovered_from_transient_errors(path))
+        cases = (
+            ([None, error, completed], True),
+            ([error, completed, error, completed, ignored, blank], True),
+            ([ignored, trust_warning, blank, completed], False),
+            ([completed], False),
+            ([error], False),
+            ([error, failed], False),
+            ([completed, error], False),
+            ([error, completed, error], False),
+            ([error, failed, completed], False),
+        )
+        for events, expected in cases:
+            with self.subTest(events=events):
+                path.write_text("{bad json}\n" + "\n".join(map(json.dumps, events)), encoding="utf-8")
+                self.assertIs(telemetry.recovered_from_transient_errors(path), expected)
+
+    def test_legacy_reconstruction_and_ledger_reconcile_recovered_tasks_for_analytics(self):
+        error = {"type": "error", "error": "Reconnecting... 2/5"}
+        completed = {"type": "turn.completed"}
+        cases = (
+            ("recovered", 0, [error, completed], "completed"),
+            ("nonzero", 1, [error, completed], "failed"),
+            ("turn-failed", 0, [error, {"type": "turn.failed"}, completed], "failed"),
+        )
+        legacy_records = []
+        original_metadata = {}
+        for task_id, code, events, expected in cases:
+            with self.subTest(task_id=task_id):
+                folder, meta = write_history(self.state, task_id, round=1, status="failed", exit_code=code)
+                (folder / "events-r1.jsonl").write_text("\n".join(map(json.dumps, events)), encoding="utf-8")
+                meta_path = folder / "meta.json"
+                original_metadata[meta_path] = meta_path.read_bytes()
+                record = telemetry.reconstruct_task_record(folder, meta)
+                self.assertEqual(record["status"], expected)
+                self.assertEqual(record["rounds"][0]["status"], expected)
+
+                old_round = {**record["rounds"][0], "status": "failed"}
+                legacy_records.append({**record, "status": "failed", "rounds": [old_round]})
+                missing_exit_code = {**old_round, "exit_code": None}
+                reconstructed = telemetry.reconstruct_task_record(folder, {**meta, "rounds": [missing_exit_code]})
+                self.assertEqual(reconstructed["rounds"][0]["status"], expected)
+                self.assertEqual(missing_exit_code["status"], "failed")
+
+        for with_ledger in (False, True):
+            with self.subTest(with_ledger=with_ledger):
+                if with_ledger:
+                    (self.state / "telemetry.jsonl").write_text(
+                        "\n".join(map(json.dumps, legacy_records)), encoding="utf-8",
+                    )
+                records = telemetry.load_or_build_records(self.state)
+                self.assertEqual({r["task_id"]: r["status"] for r in records},
+                                 {task_id: status for task_id, _, _, status in cases})
+                self.assertTrue(all(r["status"] == r["rounds"][0]["status"] for r in records))
+                analytics = telemetry.compute_analytics(records)
+                self.assertEqual(analytics["overall"]["task_count"], 1)
+                self.assertEqual(analytics["overall"]["completed_count"], 1)
+        for meta_path, original in original_metadata.items():
+            self.assertEqual(meta_path.read_bytes(), original)
+
+    def test_ledger_reconciliation_handles_round_order_and_missing_history(self):
+        folder, _ = write_history(self.state, round=None, status="failed", exit_code=0)
+        (folder / "events-r1.jsonl").write_text('{"type":"error","message":"Reconnecting..."}\n'
+                                                '{"type":"turn.completed"}\n', encoding="utf-8")
+        record = {"task_id": folder.name, "status": "failed"}
+        self.assertEqual(telemetry.reconcile_task_record(self.state, record)["status"], "completed")
+
+        fatal = {"round": 2, "status": "failed", "exit_code": 1}
+        recovered = {"round": 1, "status": "failed", "exit_code": 0}
+        record["rounds"] = [fatal, recovered]
+        reconciled = telemetry.reconcile_task_record(self.state, record)
+        self.assertEqual(reconciled["status"], "failed")
+        self.assertEqual([r["status"] for r in reconciled["rounds"]], ["failed", "completed"])
+        self.assertEqual(recovered["status"], "failed")
+
+        healthy = {**record, "status": "completed", "rounds": [fatal]}
+        with mock.patch.object(telemetry, "reconcile_round_status") as reconcile:
+            self.assertIs(telemetry.reconcile_task_record(self.state, healthy), healthy)
+            reconcile.assert_not_called()
+
     def test_backfill_merges_metadata_and_ledger_feedback_and_exports_text(self):
         folder, meta = write_history(self.state, feedback={"rating": 4, "tags": ["fast"]})
         record = telemetry.reconstruct_task_record(folder, meta)

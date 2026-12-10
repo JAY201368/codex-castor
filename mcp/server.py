@@ -960,9 +960,7 @@ def _extract_report_summary(raw_text_or_path):
 
 
 def _turn_failure_message(ev: Dict[str, Any]) -> str:
-    error = ev.get("error")
-    message = error.get("message") if isinstance(error, dict) else error
-    return str(message or ev.get("message") or "").strip()
+    return telemetry.event_error_message(ev)
 
 
 def summarize_event(ev: Dict[str, Any]) -> Optional[Tuple[str, str]]:
@@ -976,8 +974,10 @@ def summarize_event(ev: Dict[str, Any]) -> Optional[Tuple[str, str]]:
         if not noisy_warning(message) and (summary := clean_error_summary(message, 140)):
             return "error", f"⚠ {summary}"
         return "error", ev_type
-    if ev_type == "error" and not noisy_warning(str(ev.get("message", ""))):
-        return "error", f"⚠ {compact_text(ev.get('message'), 140)}"
+    if ev_type == "error":
+        message = _turn_failure_message(ev)
+        if message and not noisy_warning(message):
+            return "error", f"⚠ {compact_text(message, 140)}"
     item = ev.get("item")
     if ev_type not in ("item.started", "item.completed") or not isinstance(item, dict):
         return None
@@ -1114,6 +1114,7 @@ def execute_codex_round(
         }
     )
     meta.pop("windows_job", None)
+    meta.pop("runtime_error", None)
     telemetry.save_round_meta(STATE_ROOT, task_dir, meta)
 
     cancel_flag = threading.Event()
@@ -1121,6 +1122,7 @@ def execute_codex_round(
     proc: Optional[subprocess.Popen] = None
     last_agent_message = ""
     fatal_errors: List[str] = []
+    pending_stream_errors: List[str] = []
     event_count = 0
     last_rollout_probe = float("-inf")
 
@@ -1174,15 +1176,17 @@ def execute_codex_round(
                     ev_type = ev.get("type")
                     if ev_type == "thread.started" and ev.get("thread_id"):
                         meta["session_id"] = ev["thread_id"]
-                    elif ev_type == "turn.completed" and isinstance(ev.get("usage"), dict):
-                        meta["usage"] = ev["usage"]
-                        meta["_turn_usage_reported"] = True
+                    elif ev_type == "turn.completed":
+                        pending_stream_errors.clear()
+                        if isinstance(ev.get("usage"), dict):
+                            meta["usage"] = ev["usage"]
+                            meta["_turn_usage_reported"] = True
                     elif ev_type == "turn.failed":
                         fatal_errors.append(_turn_failure_message(ev) or "turn.failed")
                     elif ev_type == "error":
-                        msg = str(ev.get("message") or "").strip()
+                        msg = _turn_failure_message(ev)
                         if msg and not noisy_warning(msg):
-                            fatal_errors.append(msg)
+                            pending_stream_errors.append(msg)
                     elif ev_type == "item.completed":
                         item = ev.get("item")
                         if isinstance(item, dict) and item.get("type") == "agent_message" and item.get("text"):
@@ -1222,6 +1226,9 @@ def execute_codex_round(
         if proc is not None and proc.poll() is None:
             terminate_process_group(proc)
         exit_code = proc.wait() if proc is not None else None
+        if exit_code == 0:
+            # Preserve the failure if the process exited cleanly before Castor raised.
+            meta["runtime_error"] = True
     finally:
         if proc is not None and proc.stdout is not None:
             proc.stdout.close()
@@ -1233,14 +1240,14 @@ def execute_codex_round(
     duration = round(time.monotonic() - started_mono, 2)
     if cancel_flag.is_set() or (WINDOWS and exit_code == CANCEL_EXIT_CODE):
         final_status = "cancelled"
-    elif exit_code == 0 and not fatal_errors:
+    elif exit_code == 0 and not fatal_errors and not pending_stream_errors:
         final_status = "completed"
     else:
         final_status = "failed"
 
     error_summary = ""
     if final_status == "failed":
-        for message in reversed(fatal_errors):
+        for message in (*reversed(fatal_errors), *reversed(pending_stream_errors)):
             if error_summary := _failure_reason(message):
                 break
         if not error_summary:
@@ -1288,6 +1295,7 @@ def execute_codex_round(
         "round": round_num,
         "status": final_status,
         "exit_code": exit_code,
+        "error_summary": meta["error_summary"],
         "session_id": meta.get("session_id"),
         "workdir": str(effective_workdir),
         "worktree": meta.get("worktree"),
@@ -1305,8 +1313,9 @@ def execute_codex_round(
             "stderr_file": str(stderr_path),
         },
     }
-    if fatal_errors:
-        result_payload["errors"] = fatal_errors[-5:]
+    reported_errors = [*fatal_errors, *(pending_stream_errors if final_status == "failed" else ())]
+    if reported_errors:
+        result_payload["errors"] = reported_errors[-5:]
     if stderr_tail:
         result_payload["stderr_tail"] = stderr_tail
     refresh_codex_quota(wait=False)
@@ -1610,7 +1619,7 @@ def _failed_round_stderr_summary(meta, task_dir: Path) -> str:
 
 def latest_activity(meta, task_dir, alive, status):
     if not alive and status == "completed":
-        report = _extract_report_summary(task_dir / f"report-r{meta.get('round') or 1}.json")
+        report = _extract_report_summary(task_dir / f"report-r{telemetry.latest_round_number(meta)}.json")
         if report:
             return {"kind": "report", "text": report}
     prefixes = {"▶": "command", "✓": "command", "✗": "command", "✎": "file", "💬": "message",
@@ -1649,7 +1658,9 @@ def latest_activity(meta, task_dir, alive, status):
             # Older metadata can contain a JSON prefix cut off by compact_text.
             raw = _extract_report_summary(raw) or "Assistant report"
         if kind == "error":
-            if noisy_warning(raw) or (not alive and status == "failed" and not _failure_reason(raw)):
+            if noisy_warning(raw) or (not alive and status == "completed"):
+                continue
+            if not alive and status == "failed" and not _failure_reason(raw):
                 continue
         return {"kind": kind if kind in prefixes.values() else "status", "text": compact_text(raw, 160)}
     return {"kind": fallback_kind, "text": str(status or "Idle")}
@@ -1687,6 +1698,14 @@ def build_task_summary(
     status = meta.get("status")
     if status == "running" and not alive:
         status = "interrupted"
+    if not alive and status == "failed" and meta.get("exit_code") == 0:
+        entry = {**meta, "round": telemetry.latest_round_number(meta)}
+        if telemetry.reconcile_round_status(task_dir, entry)["status"] == "completed":
+            status = "completed"
+            activity = meta.get("current_activity") or meta.get("last_event")
+            if isinstance(activity, str) and (activity == "failed" or activity.startswith("failed (")):
+                activity = "completed" + activity[len("failed"):]
+            meta = {**meta, "current_activity": activity, "error_summary": None}
 
     elapsed = meta.get("duration_seconds")
     if alive:
@@ -1738,7 +1757,7 @@ def build_task_summary(
 
 
 def noisy_warning(message):
-    return "is ignoring" in message or "--dangerously-bypass-hook-trust" in message
+    return telemetry.is_noisy_warning(message)
 
 
 def stream_item(event, number, workdir, prior):
@@ -1864,7 +1883,7 @@ def append_round_stream(messages, path, number, workdir):
 
 
 def build_task_detail(task_dir, meta, alive, summary, record):
-    latest = max(1, int(meta.get("round") or 1))
+    latest = telemetry.latest_round_number(meta)
     history = {r["round"]: r for r in (record or {}).get("rounds", [])}
     history.update({r["round"]: r for r in meta.get("rounds") or []})
     worktree = meta.get("worktree") or {}
@@ -1891,6 +1910,8 @@ def build_task_detail(task_dir, meta, alive, summary, record):
                             "text": text[:120000], "truncated": len(text) > 120000})
 
         r = history.get(number) or telemetry.historical_round(task_dir, meta, number, latest)
+        if number < latest:
+            r = telemetry.reconcile_round_status(task_dir, r)
         row = {key: r.get(key) for key in (
             "status", "model", "reasoning_effort", "duration_seconds", "started_at", "finished_at")}
         row.update(round=number, kind=kind, prompt_file=path.name,
@@ -2056,11 +2077,14 @@ def handle_codex_status(args: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
                     if activity:
                         recent_events.append(activity[1])
 
+        result = {**summary, "recent_events": recent_events[-8:]}
+        if summary["status"] == "completed":
+            return result, False
         stderr_tail = ""
         err_file = meta.get("current_stderr_file")
         if err_file and Path(err_file).is_file():
             stderr_tail = "\n".join(Path(err_file).read_text(encoding="utf-8", errors="replace").splitlines()[-15:])
-        return {**summary, "recent_events": recent_events[-8:], "stderr_tail": stderr_tail}, False
+        return {**result, "stderr_tail": stderr_tail}, False
 
     limit = task_limit(args)
     tasks = list_task_metadata()

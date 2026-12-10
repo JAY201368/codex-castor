@@ -1,6 +1,7 @@
 """End-to-end MCP tests using a local, deterministic Codex fixture."""
 
 import importlib.util
+import io
 import json
 import os
 import queue
@@ -97,6 +98,16 @@ def wait_for(path):
             raise RuntimeError("Timed out waiting for " + str(path))
         time.sleep(0.01)
 
+reconnect_messages = {
+    "transient-reconnect": (
+        "Reconnecting... 2/5 (stream disconnected before completion: IO error: "
+        "peer closed connection without sending TLS close_notify)"
+    ),
+    "transient-reconnect-no-usage": "Reconnecting... 1/5 (workspace routing discovery failed)",
+    "reconnect-then-turn-failed": "Reconnecting... 5/5 (timeout)",
+    "reconnect-then-exit-nonzero": "Reconnecting... 2/5 (temporary reset)",
+    "reconnect-then-trailing-error": "Reconnecting... 2/5 (temporary reset)",
+}
 event("thread.started", thread_id=session)
 if prompt.startswith("parallel-"):
     (sync / prompt).touch()
@@ -124,6 +135,18 @@ elif prompt == "activity-burst":
     event("item.completed", item={"type": "command_execution", "command": "/bin/bash -lc 'git status'",
                                   "exit_code": 1})
     event("item.completed", item={"type": "error", "message": "notice about --dangerously-bypass-hook-trust"})
+elif prompt in reconnect_messages:
+    event("turn.started")
+    event("error", message=reconnect_messages[prompt])
+    if prompt == "reconnect-then-turn-failed":
+        event("turn.failed", error={"message": "Error: stream disconnected after 5 retries"})
+        sys.exit(1)
+    if prompt == "transient-reconnect":
+        event("item.completed", item={"type": "agent_message", "text": "Continued after reconnecting."})
+elif prompt == "unrecovered-stream-error":
+    event("turn.started")
+    event("error", error={"message": "Error: stream terminated unexpectedly"})
+    sys.exit(0)
 elif prompt == "fail-turn":
     event("turn.failed", error={"message": "Error: request rejected for thread " + session})
     event("turn.failed")
@@ -162,10 +185,15 @@ report = {
 }
 report_path.write_text(json.dumps(report), encoding="utf-8")
 event("item.completed", item={"type": "agent_message", "text": json.dumps(report)})
-if prompt == "observe-rollout-only":
+if prompt in ("observe-rollout-only", "transient-reconnect-no-usage"):
     event("turn.completed")
 else:
     event("turn.completed", usage={"input_tokens": 12, "output_tokens": 4})
+if prompt == "reconnect-then-exit-nonzero":
+    print("RuntimeError: post-turn crash", file=sys.stderr)
+    sys.exit(1)
+if prompt == "reconnect-then-trailing-error":
+    event("error", message="Error: stream terminated after completion")
 """
 
 
@@ -448,6 +476,119 @@ class ServerTests(ServerHarness):
         status = self.call("codex_status", task_id=task_id)
         self.assertIsNone(status["error_summary"])
         self.assertEqual(status["latest_activity"]["kind"], "report")
+
+    def test_dispatch_and_resume_complete_after_stream_recovery(self):
+        for spec, usage in (("transient-reconnect", USAGE), ("transient-reconnect-no-usage", None)):
+            with self.subTest(spec=spec):
+                result = self.call("codex_dispatch", task_id=spec, workdir=str(self.root), spec=spec)
+                self.assertEqual((result["status"], result["exit_code"], result["usage"]), ("completed", 0, usage))
+                self.assertIsNone(result["error_summary"])
+                self.assertNotIn("errors", result)
+
+                meta = read_json(Path(result["artifacts"]["task_dir"]) / "meta.json")
+                self.assertEqual(meta["status"], "completed")
+                self.assertIsNone(meta["error_summary"])
+                self.assertEqual(meta["rounds"][0]["status"], "completed")
+
+                status = self.call("codex_status", task_id=spec)
+                snapshot, _ = self.monitor(task_id=spec, include_detail=True)
+                for summary in (status, snapshot["selected_task"]):
+                    self.assertEqual(summary["status"], "completed")
+                    self.assertIsNone(summary["error_summary"])
+                    self.assertEqual(summary["latest_activity"], {"kind": "report", "text": "Handled " + spec})
+                    self.assertNotIn("stderr_tail", summary)
+                detail = snapshot["task_detail"]
+                self.assertEqual(detail["runtime"]["rounds"][0]["status"], "completed")
+                self.assertNotIn("stderr_tail", detail)
+                [error] = [item for item in detail["messages"] if item["kind"] == "error"]
+                self.assertTrue(error["body"].startswith("Reconnecting..."), error)
+
+        resumed = self.call("codex_resume", task_id="transient-reconnect", feedback="transient-reconnect-no-usage")
+        self.assertEqual((resumed["round"], resumed["status"]), (2, "completed"))
+        self.assertIsNone(resumed["error_summary"])
+        self.assertNotIn("errors", resumed)
+
+    def test_stream_errors_fail_only_when_unrecovered_or_a_fatal_error_occurs(self):
+        cases = (
+            ("unrecovered-stream-error", 0, "stream terminated unexpectedly",
+             ["Error: stream terminated unexpectedly"]),
+            ("reconnect-then-turn-failed", 1, "stream disconnected after 5 retries",
+             ["Error: stream disconnected after 5 retries", "Reconnecting... 5/5 (timeout)"]),
+            ("reconnect-then-exit-nonzero", 1, "RuntimeError: post-turn crash", []),
+            ("reconnect-then-trailing-error", 0, "stream terminated after completion",
+             ["Error: stream terminated after completion"]),
+        )
+        for spec, code, reason, errors in cases:
+            with self.subTest(spec=spec):
+                result = self.call("codex_dispatch", error=True, task_id=spec, workdir=str(self.root), spec=spec)
+                self.assertEqual((result["status"], result["exit_code"], result["error_summary"]),
+                                 ("failed", code, reason))
+                if errors:
+                    self.assertEqual(result["errors"], errors)
+                else:
+                    self.assertNotIn("errors", result)
+                status = self.call("codex_status", task_id=spec)
+                self.assertEqual(status["status"], "failed")
+                self.assertEqual(status["latest_activity"], {"kind": "error", "text": reason})
+
+    def test_legacy_stream_recovery_updates_status_and_round_history_on_read(self):
+        reconnect = "Reconnecting... 2/5 (temporary reset)"
+        events = [{"type": "error", "message": reconnect}, {"type": "turn.completed"}]
+        for latest in (1, 2):
+            with self.subTest(latest=latest):
+                task_id = f"legacy-recovered-{latest}"
+                stderr = self.state / "tasks" / task_id / f"stderr-r{latest}.log"
+                task = self.record_failed_task(
+                    task_id, round_num=latest, exit_code=0,
+                    current_activity="failed (12.34s)", error_summary=reconnect,
+                    recent_activities=[{"kind": "error", "text": f"⚠ {reconnect}"}],
+                    rounds=[{"round": n, "status": "failed", "exit_code": 0} for n in range(1, latest + 1)],
+                    current_stderr_file=str(stderr),
+                )
+                for number in range(1, latest + 1):
+                    (task / f"events-r{number}.jsonl").write_text("\n".join(map(json.dumps, events)))
+                stderr.write_text(reconnect)
+                if latest == 1:
+                    (task / "report-r1.json").write_text(json.dumps({"summary": "Legacy report"}))
+                    expected_activity = {"kind": "report", "text": "Legacy report"}
+                else:
+                    expected_activity = {"kind": "status", "text": "completed (12.34s)"}
+                meta_path = task / "meta.json"
+                original = meta_path.read_bytes()
+
+                status = self.call("codex_status", task_id=task.name)
+                snapshot, _ = self.monitor(task_id=task.name, include_detail=True)
+                card = next(row for row in snapshot["tasks"] if row["task_id"] == task.name)
+                for summary in (status, snapshot["selected_task"], card):
+                    self.assertEqual(summary["status"], "completed")
+                    self.assertIsNone(summary["error_summary"])
+                    self.assertEqual(summary["current_activity"], "completed (12.34s)")
+                    self.assertEqual(summary["latest_activity"], expected_activity)
+                    self.assertNotIn("stderr_tail", summary)
+                detail = snapshot["task_detail"]
+                self.assertEqual([r["status"] for r in detail["runtime"]["rounds"]], ["completed"] * latest)
+                self.assertNotIn("stderr_tail", detail)
+                self.assertEqual(meta_path.read_bytes(), original)
+                self.assertEqual(snapshot["analytics"]["overall"]["completed_count"], latest)
+
+    def test_legacy_genuine_failures_keep_failed_status(self):
+        error = {"type": "error", "message": "Reconnecting... 2/5 (temporary reset)"}
+        completed = {"type": "turn.completed"}
+        cases = (
+            ("legacy-turn-failed", 0, [error, {"type": "turn.failed"}, completed]),
+            ("legacy-trailing-error", 0, [error, completed, error]),
+            ("legacy-nonzero", 1, [error, completed]),
+        )
+        for task_id, code, events in cases:
+            with self.subTest(task_id=task_id):
+                task = self.record_failed_task(task_id, exit_code=code)
+                (task / "events-r1.jsonl").write_text("\n".join(map(json.dumps, events)))
+                status = self.call("codex_status", task_id=task_id)
+                snapshot, _ = self.monitor(task_id=task_id, include_detail=True)
+                self.assertEqual(status["status"], "failed")
+                self.assertEqual(snapshot["selected_task"]["status"], "failed")
+                self.assertEqual(snapshot["task_detail"]["runtime"]["rounds"][0]["status"], "failed")
+                self.assertEqual(snapshot["analytics"]["overall"]["task_count"], 0)
 
     def test_failed_dispatch_persists_stderr_reason(self):
         task_id = "stderr-failure"
@@ -1792,6 +1933,36 @@ class FailureSummaryTests(unittest.TestCase):
         self.assertEqual(activity, {"kind": "error", "text": "connection lost"})
         event = {"type": "turn.failed", "error": {}, "message": "fallback event message"}
         self.assertEqual(self.server.summarize_event(event), ("error", "⚠ fallback event message"))
+
+    def test_runtime_exception_after_recovered_stream_stays_failed_on_read(self):
+        with tempfile.TemporaryDirectory() as path:
+            state = Path(path)
+            task = state / "tasks" / "runtime-failure"
+            task.mkdir(parents=True)
+            prompt = task / "spec.md"
+            prompt.write_text("Run Codex.")
+            proc = mock.Mock(stdout=io.BytesIO(
+                b'{"type":"error","message":"Reconnecting..."}\n{"type":"turn.completed"}\n'
+            ), pid=12345)
+            proc.poll.return_value = proc.wait.return_value = 0
+            proc.castor_job.name = "runtime-failure-job"
+            with (mock.patch.object(self.server, "STATE_ROOT", state),
+                  mock.patch.object(self.server, "launch_codex", return_value=proc),
+                  mock.patch.object(self.server, "refresh_rollout_metadata", side_effect=RuntimeError("runtime failure")),
+                  mock.patch.object(self.server, "refresh_codex_quota"),
+                  mock.patch.object(self.server, "collect_git_summary", return_value={})):
+                result = self.server.execute_codex_round(
+                    req_id=1, task_id=task.name, round_num=1, cmd=[], prompt_file=prompt,
+                    effective_workdir=task, task_dir=task, meta={"task_id": task.name},
+                )
+            self.assertEqual((result["status"], result["exit_code"], result["error_summary"]),
+                             ("failed", 0, "runtime failure"))
+            self.assertEqual(result["errors"], ["runtime failure"])
+            meta = read_json(task / "meta.json")
+            self.assertEqual(self.server.build_task_summary(meta, False, task)["status"], "failed")
+            [record] = self.server.telemetry.load_records(state)
+            self.assertEqual(record["status"], "failed")
+            self.assertEqual(record["rounds"][0]["status"], "failed")
 
     def test_warning_events_are_excluded_from_error_activity(self):
         for message in ("Codex is ignoring a hook", "notice about --dangerously-bypass-hook-trust"):

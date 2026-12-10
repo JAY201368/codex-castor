@@ -290,6 +290,90 @@ def jsonl(path: Path):
         return
 
 
+def is_noisy_warning(message: str) -> bool:
+    return "is ignoring" in message or "--dangerously-bypass-hook-trust" in message
+
+
+def event_error_message(event: dict) -> str:
+    error = event.get("error")
+    message = error.get("message") if isinstance(error, dict) else error
+    if message is not None and (text := str(message).strip()):
+        return text
+    message = event.get("message")
+    return "" if message is None else str(message).strip()
+
+
+def recovered_from_transient_errors(events_path: Path) -> bool:
+    saw_transient_error = saw_turn_completed = pending_error = False
+    try:
+        if not events_path.is_file():
+            return False
+        for event in jsonl(events_path):
+            event_type = event.get("type")
+            if event_type == "turn.failed":
+                return False
+            if event_type == "error":
+                message = event_error_message(event)
+                if message and not is_noisy_warning(message):
+                    saw_transient_error = pending_error = True
+            elif event_type == "turn.completed":
+                saw_turn_completed = True
+                pending_error = False
+    except OSError:
+        return False
+    return saw_transient_error and saw_turn_completed and not pending_error
+
+
+def latest_round_number(meta: dict) -> int:
+    number = meta.get("round")
+    return number if type(number) is int and number > 0 else 1
+
+
+def reconcile_round_status(task_dir: Path, round_entry: dict, *, default_exit_code=None) -> dict:
+    if round_entry.get("status") != "failed" or round_entry.get("runtime_error"):
+        return round_entry
+    exit_code = round_entry.get("exit_code")
+    if exit_code is None:
+        exit_code = default_exit_code
+    if exit_code != 0:
+        return round_entry
+    number = round_entry.get("round")
+    if type(number) is int and number > 0 and recovered_from_transient_errors(task_dir / f"events-r{number}.jsonl"):
+        return {**round_entry, "status": "completed"}
+    return round_entry
+
+
+def reconcile_task_record(state_root: Path, record: dict) -> dict:
+    status = record.get("status")
+    rounds = record.get("rounds") or []
+    if status != "failed" and not any(r.get("status") == "failed" and r.get("exit_code") == 0 for r in rounds):
+        return record
+    task_id = record.get("task_id")
+    if not isinstance(task_id, str) or not task_id:
+        return record
+
+    task_dir = state_root / "tasks" / task_id
+    reconciled_rounds = [reconcile_round_status(task_dir, r) for r in rounds]
+    if status == "failed":
+        if reconciled_rounds:
+            latest = max((r for r in reconciled_rounds if type(r.get("round")) is int),
+                         key=lambda r: r["round"], default=reconciled_rounds[-1])
+            if latest.get("status") == "completed":
+                status = "completed"
+        else:
+            try:
+                meta = read_meta(task_dir / "meta.json")
+            except OSError:
+                meta = None
+            if meta:
+                status = reconcile_round_status(
+                    task_dir, {**meta, "status": status, "round": latest_round_number(meta)},
+                )["status"]
+    if status == record.get("status") and reconciled_rounds == rounds:
+        return record
+    return {**record, "status": status, "rounds": reconciled_rounds}
+
+
 def merge_feedback(*sources) -> dict:
     """Merge fields independently and keep the latest recorded prompt for each round."""
     result = {}
@@ -341,6 +425,7 @@ def round_record(number, kind, prompt_file: Path, meta: dict, **overrides) -> di
         "finished_at": meta.get("finished_at"),
         "status": meta.get("status"),
         "exit_code": meta.get("exit_code"),
+        **({"runtime_error": True} if meta.get("runtime_error") and number == latest_round_number(meta) else {}),
         "duration_seconds": meta.get("duration_seconds"),
         "duration_estimated": False,
         "model": meta.get("effective_model") or meta.get("model"),
@@ -421,10 +506,13 @@ def update_totals(meta: dict, task_dir: Path) -> None:
 
 
 def reconstruct_task_record(task_dir: Path, meta: dict) -> dict:
-    latest = max(1, int(meta.get("round", 1)))
+    latest = latest_round_number(meta)
     existing = {item["round"]: item for item in meta.get("rounds") or []}
     rounds = [
-        existing[number] if number in existing else historical_round(task_dir, meta, number, latest)
+        reconcile_round_status(
+            task_dir, existing[number] if number in existing else historical_round(task_dir, meta, number, latest),
+            default_exit_code=meta.get("exit_code") if number == latest else None,
+        )
         for number in range(1, latest + 1)
     ]
     feedback = merge_feedback(round_prompts(rounds), meta.get("feedback"))
@@ -432,11 +520,15 @@ def reconstruct_task_record(task_dir: Path, meta: dict) -> dict:
     data = {**meta, "rounds": rounds}
     update_totals(data, task_dir)
     workdir = meta.get("requested_workdir") or meta.get("effective_workdir")
+    status = meta.get("status")
+    if status == "failed" and meta.get("exit_code") == 0:
+        status = reconcile_round_status(task_dir, {**meta, "round": latest})["status"]
     return {
         "task_id": meta.get("task_id") or task_dir.name,
         "project": Path(workdir).name if workdir else None,
         "workdir": workdir,
-        **{key: meta.get(key) for key in ("created_at", "updated_at", "finished_at", "status")},
+        **{key: meta.get(key) for key in ("created_at", "updated_at", "finished_at")},
+        "status": status,
         **{key: rounds[-1].get(key) for key in ("model", "reasoning_effort", "model_source", "reasoning_effort_source")},
         **{key: data[key] for key in TOTAL_FIELDS},
         "round_count": len(rounds),
@@ -452,7 +544,10 @@ def ordered_records(records) -> list:
 
 
 def load_records(state_root: Path) -> list:
-    return ordered_records(item for item in jsonl(state_root / "telemetry.jsonl") if item.get("task_id"))
+    return ordered_records(
+        reconcile_task_record(state_root, item)
+        for item in jsonl(state_root / "telemetry.jsonl") if item.get("task_id")
+    )
 
 
 def record_with_feedback(record: dict, prior: dict | None) -> dict:
