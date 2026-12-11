@@ -103,7 +103,8 @@ def check_files(name, server, skill, analytics, hook_script):
         for path in (server, schema, server.with_name("telemetry.py"), server.with_name("castor_platform.py"),
                      server.with_name("windows_process.py"), server.with_name("composer_bridge.py"),
                      server.with_name("composer_widget.js"), server.with_name("agy_conversations.py"),
-                     analytics, hook_script, skill):
+                     analytics, analytics.with_name("watch.py"), analytics.with_name("watch_tui.py"),
+                     hook_script, skill):
             if not path.is_file():
                 raise ValueError(f"Missing file: {path}")
         data = json.loads(schema.read_text(encoding="utf-8"), parse_constant=reject_json_constant)
@@ -116,7 +117,7 @@ def check_files(name, server, skill, analytics, hook_script):
             raise ValueError(f"{schema} must be a JSON object listing the required report fields")
     except (OSError, ValueError) as exc:
         return check(name, "FAIL", str(exc))
-    return check(name, "PASS", f"Server, composer widget, report schema, telemetry, AGY conversations, analytics, hook, and skill found ({server.parent})")
+    return check(name, "PASS", f"Server, composer widget, report schema, telemetry, AGY conversations, analytics, terminal monitor, hook, and skill found ({server.parent})")
 
 
 def check_hooks(hooks_path, hook_script):

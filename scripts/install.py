@@ -321,6 +321,8 @@ def run(args):
             ("mcp/castor_platform.py", install_dir / "castor_platform.py", 0o644),
             ("mcp/windows_process.py", install_dir / "windows_process.py", 0o644),
             ("scripts/analytics.py", install_dir / "analytics.py", 0o755),
+            ("scripts/watch.py", install_dir / "watch.py", 0o755),
+            ("scripts/watch_tui.py", install_dir / "watch_tui.py", 0o644),
             ("scripts/hook.py", hook_target, 0o755),
             ("mcp/report.schema.json", install_dir / "report.schema.json", 0o644),
             ("skills/codex-orchestrator/SKILL.md", skill_dir / "SKILL.md", 0o644),

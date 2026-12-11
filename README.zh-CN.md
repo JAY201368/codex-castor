@@ -138,7 +138,8 @@ py -3 scripts/install.py --install-statusline
   - **Tasks（任务）** 区分运行中任务与可折叠的 **By Project（按项目）** 历史，带分类计数筛选（`All`、`Active`、`Rated`、`Unrated`）、模型/推理强度/Fast 标签、失败原因摘要、二次确认取消按钮、全屏 **原始 Prompt** 与分类 **活动流** 阅读视图（多轮返工支持逐轮切换），以及内嵌 1–5 星评分和备注。
   - **Analytics（分析）** 呈现总体关键指标与 **Model × Reasoning Effort** 表现矩阵（自动剔除失败任务），方便依据真实数据调整选档。
 - **零开销唤醒钩子**（`scripts/hook.py`）：Antigravity `PreInvocation` 钩子在唤醒时直接把本轮模型、推理强度、耗时和 Token 总量通过 `metadata.user_markdown` 渲染在会话中，并静默记录该轮首条用户回复原文。
-- **终端看板与 Antigravity CLI 状态栏**：运行 `python3 scripts/watch.py`（或 `--follow [TASK_ID]`）即可在终端实时跟踪；启用 `--install-statusline` 后在 CLI 内置状态栏下方叠放活跃任务（`stack_with_default: true`，空闲自动隐藏）。
+- **终端监控**。在终端运行 `python3 scripts/watch.py`，安装后可在任意目录运行 `python3 ~/.gemini/config/codex-castor/watch.py`。用 `--demo` 体验示例会话。按 `1`/`2` 切换任务与分析，方向键移动和筛选，回车展开项目或打开会话。按 `p`/`l` 查看完整提示词与消息流，`/` 搜索，`e` 评价，连按两次 `x` 取消任务，`s` 设置 Fast 模式与权限，`r` 刷新配额，`?` 查看全部快捷键。用 `--plain` 打开经典看板，`--once --json` 输出快照，`--follow [TASK_ID]` 跟踪事件。
+- **Antigravity CLI 状态栏**。通过 `--install-statusline` 将活跃任务显示在 CLI 内置状态栏下方（`stack_with_default: true`，空闲时隐藏）。
 - **标准 MCP 进度通知**：传入 `_meta.progressToken` 可接收 `notifications/progress`，或通过 `logging/setLevel` 接收 `notifications/message`。
 
 <div align="center">
@@ -159,6 +160,17 @@ py -3 scripts/install.py --install-statusline
     <img alt="Codex Monitor Analytics 视图：模型与推理强度表现矩阵" src="docs/assets/monitor-analytics-light.png" width="100%">
   </picture>
   <sub><strong>Analytics 视图</strong>——模型 × 推理强度实证表现矩阵，自动同步本地 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 与 <code>report.md</code>。</sub>
+</div>
+
+<br>
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/monitor-tui-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/monitor-tui-light.png">
+    <img alt="Codex Castor 终端监控 TUI 界面预览" src="docs/assets/monitor-tui-light.png" width="100%">
+  </picture>
+  <sub><strong>终端监控（TUI）</strong>——零依赖全键盘交互面板（<code>python3 scripts/watch.py --demo</code>），与 GUI 端共享同一套任务分层、5h/7d 配额、会话详情、全屏 Prompt/活动流阅读、评分与 Fast/权限控制。</sub>
 </div>
 
 <details>
@@ -253,7 +265,7 @@ flowchart LR
 | [`config/mcp_config.example.json`](config/mcp_config.example.json) · [`config/GEMINI.md`](config/GEMINI.md) | Antigravity MCP 后台接入示例（`background: "always"`）与全局角色分工协议。 |
 | [`scripts/install.py`](scripts/install.py) · [`scripts/install.sh`](scripts/install.sh) · [`scripts/doctor.py`](scripts/doctor.py) | 跨平台安装器、钩子合并、卸载与 MCP stdio 握手自检。 |
 | [`scripts/hook.py`](scripts/hook.py) · [`scripts/analytics.py`](scripts/analytics.py) | 零 Token `PreInvocation` 唤醒与首条回复记录钩子，以及命令行分析工具。 |
-| [`scripts/statusline.py`](scripts/statusline.py) · [`scripts/watch.py`](scripts/watch.py) | Antigravity CLI 原生状态栏脚本与终端实时看板。 |
+| [`scripts/watch.py`](scripts/watch.py) · [`scripts/watch_tui.py`](scripts/watch_tui.py) · [`scripts/statusline.py`](scripts/statusline.py) | 交互式终端监控、事件跟踪与可选的 Antigravity CLI 状态栏。 |
 | [`tests/`](tests/) | 覆盖 macOS、Linux 与 Windows CI 的 Python `unittest` 与 Node.js UI 测试套件。 |
 
 <details>

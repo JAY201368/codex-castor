@@ -69,6 +69,8 @@ class ScriptTests(unittest.TestCase):
             self.install_dir / "castor_platform.py": ROOT / "mcp" / "castor_platform.py",
             self.install_dir / "windows_process.py": ROOT / "mcp" / "windows_process.py",
             self.install_dir / "analytics.py": ROOT / "scripts" / "analytics.py",
+            self.install_dir / "watch.py": ROOT / "scripts" / "watch.py",
+            self.install_dir / "watch_tui.py": ROOT / "scripts" / "watch_tui.py",
             self.install_dir / "hook.py": ROOT / "scripts" / "hook.py",
             self.install_dir / "report.schema.json": ROOT / "mcp" / "report.schema.json",
             self.skill / "SKILL.md": ROOT / "skills" / "codex-orchestrator" / "SKILL.md",

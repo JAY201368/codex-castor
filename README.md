@@ -138,7 +138,8 @@ Codex Castor gives you full visibility at **zero LLM tokens**:
   - **Tasks** groups live runs and collapsible **By Project** history with filter counts (`All`, `Active`, `Rated`, `Unrated`), model/effort/Fast badges, concise failure summaries, two-step **Cancel** confirmation, full-screen **Prompt** & categorized **Activity Stream** viewers (per round for multi-round rework), and inline 1–5 star ratings & notes.
   - **Analytics** displays overall KPIs and a **Model × Reasoning Effort** matrix (excluding failed runs from aggregates) so Gemini and you can pick the fastest, cleanest tier for each kind of task.
 - **Zero-token Wakeup Hook** (`scripts/hook.py`): An Antigravity `PreInvocation` hook that renders each finished round's model, effort, duration, and token count inline via `metadata.user_markdown` and silently captures your first reply verbatim.
-- **Terminal & Antigravity CLI**: Run `python3 scripts/watch.py` (or `--follow [TASK_ID]`) for a standalone live terminal dashboard, or enable `--install-statusline` to stack active tasks beneath Antigravity CLI's default status bar (`stack_with_default: true`; silent when idle).
+- **Terminal Monitor**. Run `python3 scripts/watch.py` in a terminal, or `python3 ~/.gemini/config/codex-castor/watch.py` from any directory after installation. Add `--demo` to explore sample sessions. Use `1`/`2` for Tasks and Analytics, arrows to navigate and filter, and Enter to expand a project or open a session. Use `p` and `l` for full prompts and message streams, `/` to search, `e` to rate a session, `x` twice to cancel, `s` for Fast mode and permissions, `r` to refresh quota, and `?` for all shortcuts. `--plain` selects the classic dashboard, `--once --json` emits a snapshot, and `--follow [TASK_ID]` tails events.
+- **Antigravity CLI status line**. Add `--install-statusline` to show active tasks beneath Antigravity CLI's default status bar (`stack_with_default: true`, silent when idle).
 - **Standard MCP notifications**: Pass `_meta.progressToken` for `notifications/progress`, or set `logging/setLevel` to `info`/`debug` for `notifications/message`.
 
 <div align="center">
@@ -159,6 +160,17 @@ Codex Castor gives you full visibility at **zero LLM tokens**:
     <img alt="Codex Monitor Analytics view showing Model by Reasoning Effort matrix" src="docs/assets/monitor-analytics-light.png" width="100%">
   </picture>
   <sub><strong>Analytics view</strong> — empirical Model × Reasoning Effort matrix synced with local <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</sub>
+</div>
+
+<br>
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/monitor-tui-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/monitor-tui-light.png">
+    <img alt="Codex Castor Terminal Monitor TUI preview" src="docs/assets/monitor-tui-light.png" width="100%">
+  </picture>
+  <sub><strong>Terminal Monitor (TUI)</strong> — zero-dependency keyboard-driven monitor (<code>python3 scripts/watch.py --demo</code>) sharing the same data, 5h/7d quota, session details, full-screen prompt/stream readers, ratings, and Fast/permission controls as the GUI panel.</sub>
 </div>
 
 <details>
@@ -253,7 +265,7 @@ All seven tools use `eager: true` in Antigravity (`timeoutSeconds: -1`). The std
 | [`config/mcp_config.example.json`](config/mcp_config.example.json) · [`config/GEMINI.md`](config/GEMINI.md) | Antigravity MCP wiring (`background: "always"`) and global role-division protocol. |
 | [`scripts/install.py`](scripts/install.py) · [`scripts/install.sh`](scripts/install.sh) · [`scripts/doctor.py`](scripts/doctor.py) | Cross-platform installer, hook merger, uninstaller, and stdio handshake health check. |
 | [`scripts/hook.py`](scripts/hook.py) · [`scripts/analytics.py`](scripts/analytics.py) | Zero-token `PreInvocation` wakeup/reply hook and CLI analytics tool. |
-| [`scripts/statusline.py`](scripts/statusline.py) · [`scripts/watch.py`](scripts/watch.py) | Antigravity CLI native status line and standalone live terminal watcher. |
+| [`scripts/watch.py`](scripts/watch.py) · [`scripts/watch_tui.py`](scripts/watch_tui.py) · [`scripts/statusline.py`](scripts/statusline.py) | Interactive terminal monitor, event tailing, and the optional Antigravity CLI status line. |
 | [`tests/`](tests/) | Automated Python `unittest` and Node.js UI fixture suite run across macOS, Linux, and Windows CI. |
 
 <details>

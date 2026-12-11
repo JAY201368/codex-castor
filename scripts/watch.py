@@ -6,16 +6,262 @@ from itertools import islice
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shlex
 import sys
 import time
 
-from statusline import (
-    LIVE_STATUSES, TaskSettings, activity, clean, clock, codex_home, config_differences,
-    elapsed, object_value, pid_alive, read_meta, recency, reverse_lines, scan_tasks, state_dir, timestamp, trim,
-)
-from castor_platform import configure_stdio, enable_terminal_sequences
+HERE = Path(__file__).resolve().parent
+MCP_DIR = HERE if (HERE / "server.py").is_file() else HERE.parent / "mcp"
+for directory in (MCP_DIR, HERE):
+    if str(directory) not in sys.path:
+        sys.path.insert(0, str(directory))
+
+from castor_platform import configure_stdio, enable_terminal_sequences, pid_alive, read_json_file
+
+
+LIVE_STATUSES = {"starting", "running"}
+SETTINGS = (("model", "model"), ("reasoning_effort", "model_reasoning_effort"))
+
+
+def state_dir():
+    return os.path.expanduser(os.environ.get("CODEX_CASTOR_STATE_DIR", "~/.gemini/codex-castor"))
+
+
+def codex_home():
+    return os.path.expanduser(os.environ.get("CODEX_HOME", "~/.codex"))
+
+
+def object_value(value):
+    return value if isinstance(value, dict) else {}
+
+
+def read_meta(path):
+    try:
+        return object_value(read_json_file(path))
+    except (OSError, ValueError):
+        return {}
+
+
+def scan_tasks(root):
+    try:
+        with os.scandir(os.path.join(root, "tasks")) as entries:
+            for entry in entries:
+                if not entry.is_dir():
+                    continue
+                task = read_meta(os.path.join(entry.path, "meta.json"))
+                if not task:
+                    continue
+                task["task_id"] = task.get("task_id") or entry.name
+                task["alive"] = task.get("status") in LIVE_STATUSES and pid_alive(task.get("pid"), task.get("windows_job"))
+                yield entry.path, task
+    except OSError:
+        return
+
+
+def recency(task):
+    return str(task.get("updated_at") or task.get("created_at") or ""), task["task_id"]
+
+
+def read_config(home):
+    """Read the two root-level Codex settings on Python 3.9 and newer."""
+    try:
+        with open(os.path.join(home, "config.toml"), encoding="utf-8") as stream:
+            try:
+                import tomllib
+            except ImportError:
+                # On 3.9 and 3.10, these settings use single-line TOML strings.
+                import re
+
+                assignment = re.compile(
+                    r"""^\s*(model|model_reasoning_effort)\s*=\s*("(?:(?:\\.)|[^"\\])*"|'[^']*')\s*(?:#.*)?$"""
+                )
+                config = {}
+                for line in stream:
+                    if line.lstrip().startswith("["):
+                        break
+                    match = assignment.match(line)
+                    if match:
+                        key, value = match.groups()
+                        config[key] = json.loads(value) if value.startswith('"') else value[1:-1]
+                return config
+            return tomllib.loads(stream.read())
+    except (OSError, ValueError):
+        return {}
+
+
+def reverse_lines(stream, start=0):
+    """Walk a rollout backwards without loading an entire session into memory."""
+    position = stream.seek(0, os.SEEK_END)
+    prefix = b""
+    while position > start:
+        size = min(position - start, 65536)
+        position -= size
+        stream.seek(position)
+        prefix, *lines = (stream.read(size) + prefix).split(b"\n")
+        yield from reversed(lines)
+    if prefix:
+        yield prefix
+
+
+def latest_turn_context(home, session_id, *, round_start=None, earliest=None):
+    if not isinstance(session_id, str) or not session_id:
+        return {}
+    if not all(char.isascii() and (char.isalnum() or char in "-_") for char in session_id):
+        return {}
+
+    from glob import escape, iglob
+
+    pattern = os.path.join(escape(home), "sessions", "*", "*", "*", f"rollout-*{session_id}*.jsonl")
+    rollouts = []
+    for path in iglob(pattern):
+        try:
+            rollouts.append((os.stat(path).st_mtime_ns, path))
+        except OSError:
+            continue
+    for _, path in sorted(rollouts, reverse=True):
+        try:
+            with open(path, "rb") as stream:
+                start = None
+                if isinstance(round_start, list) and len(round_start) == 3:
+                    saved_path, inode, offset = round_start
+                    if isinstance(saved_path, str) and os.path.abspath(path) == os.path.abspath(saved_path):
+                        stat = os.fstat(stream.fileno())
+                        if stat.st_ino == inode and type(offset) is int and 0 <= offset <= stat.st_size:
+                            start = offset
+                for line in reverse_lines(stream, start=start or 0):
+                    if b"turn_context" not in line:
+                        continue
+                    try:
+                        event = object_value(json.loads(line))
+                    except ValueError:
+                        continue
+                    if event.get("type") == "turn_context":
+                        if start is None and earliest is not None:
+                            event_time = timestamp(event.get("timestamp"))
+                            if event_time is None or event_time < earliest:
+                                continue
+                        return object_value(event.get("payload"))
+        except OSError:
+            continue
+    return {}
+
+
+class TaskSettings:
+    def __init__(self, home):
+        self.home = home
+        self.config = None
+
+    def enrich(self, task):
+        if any(not task.get("config_" + field) for field, _ in SETTINGS):
+            if self.config is None:
+                self.config = read_config(self.home)
+        if any(not task.get("effective_" + field) or task.get(field + "_source") != "runtime_rollout"
+               for field, _ in SETTINGS):
+            round_number = task.get("round")
+            started = None
+            if type(round_number) is int and round_number > 1 and any(
+                    task.get(field + "_source") == "override" for field, _ in SETTINGS):
+                started = timestamp(task.get("round_started_at"))
+            context = latest_turn_context(
+                self.home, task.get("session_id"), round_start=task.get("_rollout_round_start"),
+                earliest=started - 2.0 if started is not None else None,
+            )
+        else:
+            context = {}
+        mode = object_value(context.get("collaboration_mode"))
+        runtime = {
+            "model": context.get("model"),
+            "reasoning_effort": context.get("effort") or object_value(mode.get("settings")).get("reasoning_effort"),
+        }
+        for field, key in SETTINGS:
+            config_key = "config_" + field
+            effective_key = "effective_" + field
+            source_key = field + "_source"
+            config = task.get(config_key) or (self.config or {}).get(key)
+            task[config_key] = config
+            if task.get(effective_key) and task.get(source_key) == "runtime_rollout":
+                continue
+            if runtime[field]:
+                task[effective_key], task[source_key] = runtime[field], "runtime_rollout"
+            elif task.get(effective_key):
+                task[source_key] = task.get(source_key) or "unknown"
+            elif task.get(field):
+                task[effective_key], task[source_key] = task[field], "override"
+            else:
+                task[effective_key], task[source_key] = config, "config" if config else "unknown"
+
+
+def config_differences(task):
+    return [task["config_" + field] for field, _ in SETTINGS
+            if task.get("config_" + field) and task.get("effective_" + field)
+            and task["config_" + field] != task["effective_" + field]]
+
+
+def timestamp(value):
+    if not isinstance(value, str):
+        return None
+    from datetime import datetime, timezone
+
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def elapsed(task, now):
+    duration = task.get("duration_seconds")
+    if not task["alive"] and type(duration) in (int, float) and 0 <= duration < float("inf"):
+        return duration
+    start = timestamp(task.get("round_started_at"))
+    if start is None:
+        start = timestamp(task.get("created_at"))
+    end = now if task["alive"] else timestamp(task.get("finished_at") or task.get("updated_at"))
+    return max(0, end - start) if end is not None and start is not None else 0
+
+
+def clock(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return (f"{hours:02d}:" if hours else "") + f"{minutes:02d}:{seconds:02d}"
+
+
+def clean(value):
+    # Keep terminal control characters from task output out of the display.
+    return "".join(ch if ch.isprintable() or ch == "\u200d" else " " for ch in str(value)).strip()
+
+
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def activity(task):
+    return clean(task.get("current_activity") or task.get("last_event") or "Waiting for activity")
+
+
+def fast_mode(task):
+    return bool(task.get("fast_mode")) or str(task.get("effective_service_tier") or "").lower() in ("fast", "priority")
+
+
+def display_width(text):
+    from unicodedata import combining, east_asian_width
+
+    return sum(0 if combining(ch) or ch in "\ufe0e\ufe0f\u200d"
+               else 2 if east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def trim(text, width):
+    if display_width(text) <= width:
+        return text
+    used = 0
+    for index, char in enumerate(text):
+        used += display_width(char)
+        if used >= width:
+            return text[:index].rstrip() + "…"
+    return text
 
 
 ICONS = {"completed": "✓", "failed": "✗", "cancelled": "⊘", "interrupted": "⊘"}
@@ -87,9 +333,10 @@ def task_rows(root):
     return sorted(scan_tasks(root), key=lambda row: (row[1]["alive"], recency(row[1])), reverse=True)
 
 
-def event_clock(value, fallback=None):
+def event_clock(value, fallback=None, *, local=False):
     epoch = timestamp(value)
-    return time.strftime("%H:%M:%S", time.gmtime(epoch if epoch is not None else fallback))
+    convert = time.localtime if local else time.gmtime
+    return time.strftime("%H:%M:%S", convert(epoch if epoch is not None else fallback))
 
 
 def render_frame(tasks, active_count, total, color):
@@ -176,19 +423,78 @@ def summarize_event(event):
     return ""
 
 
+def follow_event(event, pending):
+    """Reuse the monitor's event parser for rich items, retaining classic CLI output."""
+    from server import _extract_report_summary, stream_item
+
+    kind = event.get("type")
+    item = object_value(event.get("item"))
+    item_type = item.get("type")
+    if kind in ("turn.failed", "error") or item_type == "error":
+        entry = stream_item(event, 1, None, None)
+        return f"✗ {trim(clean(entry['body']), SNIPPET_WIDTH)}" if entry else ""
+    if item_type in ("reasoning", "web_search", "mcp_tool_call") and kind == "item.started":
+        item_id = item.get("id")
+        entry = stream_item(event, 1, None, None)
+        if isinstance(item_id, (int, str)) and entry:
+            pending[item_id] = entry
+        return ""
+    if kind == "item.completed" and item_type in ("agent_message", "reasoning", "web_search", "mcp_tool_call"):
+        item_id = item.get("id")
+        prior = pending.pop(item_id, None) if isinstance(item_id, (int, str)) else None
+        entry = stream_item(event, 1, None, prior)
+        if entry and entry["kind"] == "report":
+            meta = entry["meta"]
+            summary = _extract_report_summary(item.get("text")) or clean(entry["body"])
+            lines = [f"✦ Final Report [{clean(meta['status'])}]: {summary}"]
+            for label, value in (("files", meta.get("files_changed")), ("tests", meta.get("tests_summary")),
+                                 ("open issues", meta.get("open_issues"))):
+                if value:
+                    if isinstance(value, list):
+                        value = ", ".join(map(clean, value))
+                    lines.append(f"  {label}: {trim(clean(value), SNIPPET_WIDTH)}")
+            return "\n".join(lines)
+        if item_type != "agent_message":
+            if not entry:
+                return ""
+            icon = {"reasoning": "💭", "search": "🔎", "tool": "⚙"}[entry["kind"]]
+            title = entry["body"] or entry["title"]
+            if entry["kind"] == "tool" and entry["meta"].get("server"):
+                title = f"{entry['meta']['server']} · {title}"
+            return f"{icon} {trim(clean(title), SNIPPET_WIDTH)}"
+    return summarize_event(event)
+
+
+def print_stderr_tail(directory, number):
+    from server import noisy_warning
+
+    path = Path(directory) / f"stderr-r{number}.log"
+    try:
+        with path.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - 16384))
+            lines = stream.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return
+    tail = [line for raw in lines if (line := clean(ANSI_ESCAPE.sub("", raw))) and not noisy_warning(line)]
+    if tail:
+        print(f"Stderr output · r{number}", flush=True)
+        for line in tail[-10:]:
+            print(f"  {trim(line, SNIPPET_WIDTH)}", flush=True)
+
+
 def round_number(task):
     value = task.get("round")
     return value if type(value) is int and value > 0 else 1
 
 
-def print_header(task, color, now):
+def print_header(task, color, now, *, local=False):
     label = f"CODEX CASTOR · FOLLOW  {clean(task['task_id'])}  r{round_number(task)}"
     print(paint(label, "1;36", color))
     location = " · ".join(clean(task[key]) for key in ("workdir", "worktree_branch") if task.get(key))
     if location:
         print(f"  {location}")
     print(f"  {model_line(task)}")
-    print(f"  Elapsed {clock(elapsed(task, now))} · Event times in UTC", flush=True)
+    print(f"  Elapsed {clock(elapsed(task, now))} · Event times in {'local time' if local else 'UTC'}", flush=True)
 
 
 def event_logs(directory, first_round):
@@ -201,7 +507,7 @@ def event_logs(directory, first_round):
     return sorted(logs)
 
 
-def tail_events(path, cursor, final, color):
+def tail_events(path, cursor, final, color, *, local=False):
     try:
         with open(path, "rb") as stream:
             state = os.fstat(stream.fileno())
@@ -209,6 +515,7 @@ def tail_events(path, cursor, final, color):
             offset = cursor[1] if cursor and cursor[0] == identity and cursor[1] <= state.st_size else 0
             stream.seek(offset)
             saw_usage = bool(offset and cursor[2])
+            pending = cursor[3] if offset else {}
             for line in iter(stream.readline, b""):
                 if not final and not line.endswith(b"\n"):
                     break
@@ -217,13 +524,13 @@ def tail_events(path, cursor, final, color):
                     event = object_value(json.loads(line))
                 except ValueError:
                     continue
-                summary = summarize_event(event)
+                summary = follow_event(event, pending)
                 if summary:
-                    stamp = event_clock(event.get("timestamp") or event.get("ts"))
+                    stamp = event_clock(event.get("timestamp") or event.get("ts"), local=local)
                     print(f"[{stamp}] {paint(summary, '36', color) if summary.startswith('▶') else summary}", flush=True)
                 if event.get("type") == "turn.completed" and usage_line(event.get("usage")):
                     saw_usage = True
-            return identity, offset, saw_usage
+            return identity, offset, saw_usage, pending
     except OSError:
         return cursor
 
@@ -242,7 +549,9 @@ def follow(args, color):
     first_round = round_number(task)
     banner = None
     reported_end = None
+    reported_stderr = set()
     cursors = {}
+    local = getattr(args, "local_time", False)
     while True:
         latest = read_meta(meta_path)
         if not latest:
@@ -263,7 +572,7 @@ def follow(args, color):
         current_round = round_number(view)
         signature = (current_round, model_line(view))
         if signature != banner:
-            print_header(view, color, now)
+            print_header(view, color, now, local=local)
             banner = signature
         try:
             logs = event_logs(directory, first_round)
@@ -272,9 +581,12 @@ def follow(args, color):
         for number, path in logs:
             # A new log can appear after we read the previous round's metadata.
             final = number < current_round or (number == current_round and terminal)
-            cursor = tail_events(path, cursors.get(path), final, color)
+            cursor = tail_events(path, cursors.get(path), final, color, local=local)
             if cursor is not None:
                 cursors[path] = cursor
+        failed_rounds = {r["round"] for r in view.get("rounds") or []
+                         if type(r.get("round")) is int and first_round <= r["round"] < current_round
+                         and r.get("status") == "failed"}
         if terminal and reported_end != (current_round, view["status"]):
             reported_end = (current_round, view["status"])
             code = view.get("exit_code")
@@ -285,6 +597,11 @@ def follow(args, color):
             tokens = usage_line(view.get("usage"))
             if tokens and not saw_usage:
                 print(tokens, flush=True)
+            if view["status"] == "failed":
+                failed_rounds.add(current_round)
+        for number in sorted(failed_rounds - reported_stderr):
+            print_stderr_tail(directory, number)
+            reported_stderr.add(number)
         if terminal and not args.keep_open:
             return 0
         time.sleep(args.interval)
@@ -319,8 +636,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", default=state_dir())
     parser.add_argument("--codex-home", default=codex_home())
-    parser.add_argument("--interval", type=float, default=0.5)
-    parser.add_argument("--limit", type=int, default=8)
+    parser.add_argument("--interval", type=float, help="Override the polling interval in seconds")
+    parser.add_argument("--limit", type=int, help="Limit displayed tasks (plain: 8, TUI: 200)")
     parser.add_argument("--active-only", action="store_true")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("-f", "--follow", nargs="?", const="auto", metavar="TASK_ID")
@@ -329,20 +646,41 @@ def main():
     colors.add_argument("--no-color", action="store_true")
     colors.add_argument("--color", action="store_true")
     parser.add_argument("--json", action="store_true", help="Emit all tasks as JSON with --once")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--tui", action="store_true", help="Open the interactive terminal monitor")
+    mode.add_argument("--plain", action="store_true", help="Use the classic text dashboard")
+    mode.add_argument("--demo", action="store_true", help="Open the interactive monitor with sample tasks")
+    parser.add_argument("--task", metavar="TASK_ID", help="Open the named session in the TUI")
+    parser.add_argument("--view", choices=("tasks", "analytics"), default="tasks", help="Initial TUI view")
+    parser.add_argument("--include-archived", action="store_true", help="Show archived sessions in the TUI")
+    parser.add_argument("--local-time", action="store_true", help="Use local event times in --follow")
     args = parser.parse_args()
-    if not math.isfinite(args.interval) or args.interval <= 0 or args.limit < 1:
+    if ((args.interval is not None and (not math.isfinite(args.interval) or args.interval <= 0))
+            or (args.limit is not None and args.limit < 1)):
         parser.error("--interval and --limit must be positive")
     if args.json and (not args.once or args.follow is not None):
         parser.error("--json requires dashboard mode with --once")
     args.state_dir = os.path.expanduser(args.state_dir)
     args.codex_home = os.path.expanduser(args.codex_home)
     tty = enable_terminal_sequences()
+    plain = args.plain or args.once or args.json or args.follow is not None
+    if plain and (args.tui or args.demo):
+        parser.error("--tui and --demo require interactive monitor mode")
     color = args.color or (tty and not args.no_color and "NO_COLOR" not in os.environ)
     try:
+        if not plain and (args.tui or args.demo or (tty and sys.stdin.isatty())):
+            if not tty or not sys.stdin.isatty():
+                parser.error("the interactive monitor requires a terminal with ANSI support")
+            from watch_tui import run_monitor
+
+            return run_monitor(args, color and "NO_COLOR" not in os.environ)
+        args.interval = args.interval if args.interval is not None else 0.5
+        args.limit = args.limit if args.limit is not None else 8
         return follow(args, color) if args.follow is not None else dashboard(args, color, tty)
     except KeyboardInterrupt:
         return 0
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("watch", sys.modules[__name__])
     sys.exit(main())

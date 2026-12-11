@@ -108,6 +108,21 @@ class TaskFixture(unittest.TestCase):
 
 
 class StatuslineTests(TaskFixture):
+    def test_fast_badge_and_clean_finished_activity(self):
+        self.task("fast-task", effective_service_tier="PRIORITY")
+        output = self.run_cli("statusline", "--no-color", "--width", "160")
+        self.assertIn("gpt-6.2-sol·high · Fast", output)
+        self.task("fast-task", status="failed", error_summary="\x1b[31mDependency missing\x1b[0m")
+        output = self.run_cli("statusline", "--all", "--no-color", "--width", "160")
+        self.assertIn("failed · Dependency missing", output)
+        self.assertNotIn("[31m", output)
+        self.task("fast-task", status="completed", fast_mode=True,
+                  current_activity=json.dumps({"status": "completed", "summary": "Ready to review"}))
+        output = self.run_cli("statusline", "--all", "--no-color", "--width", "160")
+        self.assertIn("Fast", output)
+        self.assertIn("completed · Ready to review", output)
+        self.assertNotIn('"summary"', output)
+
     def test_idle_and_corrupt_state_stay_silent(self):
         self.assertEqual(self.run_cli("statusline"), "")
         path = self.task("broken")
@@ -229,6 +244,31 @@ class StatuslineTests(TaskFixture):
 
 
 class WatchTests(TaskFixture):
+    def test_follow_preprocesses_reports_rich_items_and_stderr(self):
+        path = self.task("failed-report", status="failed", exit_code=1)
+        report = {"status": "partial", "summary": "Checks finished.", "files_changed": ["scripts/watch.py"],
+                  "tests_summary": "Two checks passed.", "open_issues": ["Fixture missing."]}
+        self.write_events(path, 1, [
+            {"type": "error", "message": "--dangerously-bypass-hook-trust is ignoring hooks"},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": json.dumps(report)}},
+            {"type": "item.completed", "item": {"type": "reasoning", "text": "Compare the outputs."}},
+            {"type": "item.started", "item": {"id": "search", "type": "web_search", "query": "CLI syntax"}},
+            {"type": "item.completed", "item": {"id": "search", "type": "web_search"}},
+            {"type": "item.completed", "item": {"type": "mcp_tool_call", "server": "fixture", "tool": "read"}},
+        ])
+        (path / "stderr-r1.log").write_text(
+            "\n".join(["host is ignoring hooks", *(f"stderr line {i:02d}" for i in range(12)),
+                       "\x1b[31mError: build failed\x1b[0m", ""]), encoding="utf-8",
+        )
+        output = self.run_cli("watch", "-f", "failed-report", "--no-color", "--local-time")
+        for expected in ("Event times in local time", "✦ Final Report [partial]: Checks finished.",
+                         "files: scripts/watch.py", "tests: Two checks passed.", "open issues: Fixture missing.",
+                         "💭 Compare the outputs.", "🔎 CLI syntax", "⚙ fixture · read",
+                         "Stderr output · r1", "stderr line 03", "Error: build failed"):
+            self.assertIn(expected, output)
+        for unwanted in ("is ignoring", '"summary":', "stderr line 02", "\x1b"):
+            self.assertNotIn(unwanted, output)
+
     def test_dashboard_shows_live_details_and_finished_summary(self):
         entries = [{"ts": self.stamp, "text": f"prior activity {number}"} for number in range(5)]
         self.task("live", config_reasoning_effort="xhigh", recent_activities=entries)
