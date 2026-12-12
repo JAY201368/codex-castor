@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterator, List, Optional, Tuple
 
 SERVER_NAME = "codex-castor"
-SERVER_VERSION = "1.5.0"
+SERVER_VERSION = "1.5.1"
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", DEFAULT_PROTOCOL_VERSION, "2025-06-18", "2025-11-25")
 
@@ -2754,6 +2754,8 @@ def main() -> int:
                 set_fast_mode=lambda enabled: save_settings({"fast_mode": enabled}),
                 set_permission_mode=set_composer_permission_mode,
                 log=log_err,
+                auto_relaunch=(os.environ.get("CODEX_CASTOR_DISABLE_AUTO_RELAUNCH") != "1"),
+                relaunch_state_path=STATE_ROOT / "cdp-relaunch.json",
             )
             COMPOSER_BRIDGE.start()
         for raw_line in sys.stdin:

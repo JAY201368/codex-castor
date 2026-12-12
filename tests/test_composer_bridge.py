@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -477,6 +478,298 @@ class TargetDiscoveryTests(unittest.TestCase):
             self.assertFalse(bridge.is_hub_target({**target, "url": "http://localhost" + path}))
         self.assertFalse(bridge.is_hub_target({**target, "url": "http://localhost/", "type": "iframe"}))
         self.assertFalse(bridge.is_hub_target({"url": "http://localhost/", "type": "page"}))
+
+
+class AntigravityHostTests(unittest.TestCase):
+    def test_parse_ps_etime(self):
+        for value, seconds in (("42", 42.0), ("03:24", 204.0), ("01:03:24", 3804.0),
+                               ("  2-01:03:24\n", 176604.0), ("00:00", 0.0)):
+            with self.subTest(value=value):
+                self.assertEqual(bridge.parse_ps_etime(value), seconds)
+        for value in ("", "bad", "3.5", "-3", "1-00:42", "1::02", "00:60", "0-24:00:00"):
+            with self.subTest(value=value):
+                self.assertIsNone(bridge.parse_ps_etime(value))
+
+    def test_extract_macos_app_bundle(self):
+        for bundle in ("/Applications/Antigravity.app", "/Users/Fake User/My Apps/Antigravity.app"):
+            executable = bundle + "/Contents/MacOS/Antigravity"
+            for command in (executable, executable + " --example", f'"{executable}" --example'):
+                with self.subTest(command=command):
+                    self.assertEqual(bridge.extract_macos_app_bundle(command), bundle)
+        for command in (
+            "/Applications/Antigravity Helper.app/Contents/MacOS/Antigravity Helper",
+            "/Applications/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)",
+            "/Applications/Antigravity.app/Contents/Resources/bin/language_server --example",
+            "/Applications/Antigravity.app/Contents/MacOS/Antigravity-other",
+            "/Applications/OtherAntigravity.app/Contents/MacOS/Antigravity",
+            "/usr/bin/python3 /Applications/Antigravity.app/Contents/MacOS/Antigravity",
+            "/usr/local/bin/language_server --host=/Applications/Antigravity.app/Contents/MacOS/Antigravity",
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(bridge.extract_macos_app_bundle(command))
+
+    def test_command_has_remote_debugging_port(self):
+        for flag in ("--remote-debugging-port=0", "--remote-debugging-port=9222", "--remote-debugging-port 9222"):
+            with self.subTest(flag=flag):
+                self.assertTrue(bridge.command_has_remote_debugging_port(f"antigravity {flag}"))
+        for args in ("", "--remote-debugging-port-file=foo", "--name=--remote-debugging-port=0",
+                     '--label="enable --remote-debugging-port=0 later"', "-- --remote-debugging-port=0"):
+            with self.subTest(args=args):
+                self.assertFalse(bridge.command_has_remote_debugging_port(f"antigravity {args}"))
+
+    @mock.patch.object(sys, "platform", "darwin")
+    @mock.patch.object(bridge.subprocess, "check_output")
+    def test_finds_macos_host_through_language_server(self, ps):
+        command = "/My Apps/Antigravity.app/Contents/MacOS/Antigravity --remote-debugging-port 9222"
+        ps.side_effect = [
+            "  20  00:01 /usr/bin/python3 mcp/server.py\n",
+            "  10  00:02 /My Apps/Antigravity.app/Contents/Resources/bin/language_server\n",
+            f"   1  00:03 {command}\n",
+        ]
+        self.assertEqual(bridge.find_ancestor_antigravity_host(30), {
+            "platform": "darwin", "pid": 10, "app_path": "/My Apps/Antigravity.app",
+            "command": command, "uptime_seconds": 3.0, "has_cdp_flag": True,
+        })
+        self.assertEqual(ps.call_args_list, [
+            mock.call(["ps", "-o", "ppid=,etime=,command=", "-p", str(pid)],
+                      text=True, timeout=2.0, stderr=subprocess.DEVNULL)
+            for pid in (30, 20, 10)
+        ])
+
+    @mock.patch.object(sys, "platform", "darwin")
+    @mock.patch.object(bridge.subprocess, "check_output")
+    def test_macos_walk_stops_at_root_cycle_or_depth_limit(self, ps):
+        for parent, max_depth, calls in ((1, 16, 2), (30, 16, 2), (10, 1, 1)):
+            with self.subTest(parent=parent, max_depth=max_depth):
+                ps.reset_mock(side_effect=True)
+                ps.side_effect = ["20 00:01 /usr/bin/python3 -m unittest", f"{parent} 02:03 /bin/zsh"]
+                self.assertIsNone(bridge.find_ancestor_antigravity_host(30, max_depth=max_depth))
+                self.assertEqual(ps.call_count, calls)
+
+    @mock.patch.object(sys, "platform", "linux")
+    def test_linux_walk_skips_electron_helpers_and_reads_uptime(self):
+        paths = {
+            Path("/proc/21/cmdline"): b"/opt/My Apps/Antigravity\x00--type=renderer\x00",
+            Path("/proc/20/cmdline"): b"/opt/My Apps/Antigravity\x00--remote-debugging-port=0\x00",
+            Path("/proc/21/stat"): "21 (Antigravity ) helper) S 20 " + "0 " * 17 + "5000 0",
+            Path("/proc/20/stat"): "20 (Antigravity) S 1 " + "0 " * 17 + "4000 0",
+            Path("/proc/uptime"): "65.00 100.00",
+        }
+        with mock.patch.object(Path, "read_text", autospec=True, side_effect=lambda path, **_: paths[path]), \
+             mock.patch.object(Path, "read_bytes", autospec=True, side_effect=lambda path: paths[path]), \
+             mock.patch.object(os, "sysconf", create=True, return_value=100) as sysconf:
+            expected = {
+                "platform": "linux", "pid": 20, "exe_path": "/opt/My Apps/Antigravity",
+                "command": "/opt/My Apps/Antigravity --remote-debugging-port=0",
+                "uptime_seconds": 25.0, "has_cdp_flag": True,
+            }
+            self.assertEqual(bridge.find_ancestor_antigravity_host(21), expected)
+            sysconf.assert_called_once_with("SC_CLK_TCK")
+            sysconf.side_effect = OSError
+            self.assertEqual(bridge.find_ancestor_antigravity_host(21), {**expected, "uptime_seconds": None})
+
+    @mock.patch.object(sys, "platform", "win32")
+    def test_unsupported_platform(self):
+        self.assertIsNone(bridge.find_ancestor_antigravity_host(30))
+
+
+class AntigravityRelaunchTests(unittest.TestCase):
+    mac_host = {"platform": "darwin", "pid": 20, "app_path": "/My Apps/Antigravity.app", "has_cdp_flag": False}
+    linux_host = {"platform": "linux", "pid": 21, "exe_path": "/opt/My Apps/antigravity", "has_cdp_flag": False}
+    detached = dict(start_new_session=True, close_fds=True, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def test_relaunch_state(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "state" / "cdp-relaunch.json"
+            self.assertFalse(bridge.should_skip_relaunch(state, 20, 1000, 120))
+            bridge.record_relaunch_attempt(state, 20, 1000)
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"pid": 20, "attempted_at": 1000})
+            self.assertTrue(bridge.should_skip_relaunch(state, 20, 2000, 120))
+            self.assertTrue(bridge.should_skip_relaunch(state, 21, 1119, 120))
+            self.assertFalse(bridge.should_skip_relaunch(state, 21, 1120, 120))
+            for corrupt in ("{", "[]", '{"pid": 20, "attempted_at": "invalid"}'):
+                state.write_text(corrupt, encoding="utf-8")
+                self.assertFalse(bridge.should_skip_relaunch(state, 21, 1119, 120))
+
+    @mock.patch.object(bridge.subprocess, "Popen")
+    def test_spawns_a_detached_python_helper(self, popen):
+        self.assertTrue(bridge.spawn_antigravity_relaunch(self.mac_host))
+        args, = popen.call_args.args
+        self.assertEqual(args[:2], [sys.executable, "-c"])
+        compile(args[2], "<relaunch helper>", "exec")
+        self.assertEqual(args[3:], [str(Path(bridge.__file__).resolve().parent), "darwin", "20", self.mac_host["app_path"]])
+        self.assertEqual(popen.call_args.kwargs, self.detached)
+        popen.side_effect = OSError
+        self.assertFalse(bridge.spawn_antigravity_relaunch(self.linux_host))
+        self.assertFalse(bridge.spawn_antigravity_relaunch({**self.mac_host, "pid": 1}))
+        self.assertEqual(popen.call_count, 2)
+
+    def test_macos_graceful_quit_and_sigterm_fallback(self):
+        quit_command = ["osascript", "-e", 'tell application id "com.google.antigravity" to quit']
+        for quit_error in (None, subprocess.CalledProcessError(1, quit_command), subprocess.TimeoutExpired(quit_command, 5)):
+            with self.subTest(quit_error=quit_error), \
+                 mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=self.mac_host), \
+                 mock.patch.object(bridge.os, "kill") as kill, \
+                 mock.patch.object(bridge.subprocess, "run", side_effect=[quit_error, None]) as run, \
+                 mock.patch.object(bridge.time, "sleep") as sleep:
+                kill.side_effect = [None, ProcessLookupError] if quit_error else [ProcessLookupError]
+                bridge._relaunch_antigravity("darwin", 20, self.mac_host["app_path"])
+                expected_signals = [mock.call(20, bridge.signal.SIGTERM)] if quit_error else []
+                self.assertEqual(kill.call_args_list, expected_signals + [mock.call(20, 0)])
+                self.assertEqual(run.call_args_list, [
+                    mock.call(quit_command, timeout=5.0, check=True),
+                    mock.call(["open", "-a", self.mac_host["app_path"], "--args", "--remote-debugging-port=0"], timeout=5.0),
+                ])
+                sleep.assert_called_once_with(0.4)
+
+    def test_linux_waits_for_exit_and_aborts_if_host_stays_alive(self):
+        for exits in (True, False):
+            with self.subTest(exits=exits), \
+                 mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=self.linux_host), \
+                 mock.patch.object(bridge.os, "kill") as kill, \
+                 mock.patch.object(bridge.subprocess, "Popen") as popen, \
+                 mock.patch.object(bridge.time, "monotonic", side_effect=(0.0, 0.0, 10.0)), \
+                 mock.patch.object(bridge.time, "sleep") as sleep:
+                if exits:
+                    kill.side_effect = [None, None, ProcessLookupError]
+                bridge._relaunch_antigravity("linux", 21, self.linux_host["exe_path"])
+                self.assertEqual(kill.call_args_list, [mock.call(21, bridge.signal.SIGTERM), mock.call(21, 0), mock.call(21, 0)])
+                if exits:
+                    popen.assert_called_once_with([self.linux_host["exe_path"], "--remote-debugging-port=0"], **self.detached)
+                    self.assertEqual(sleep.call_args_list, [mock.call(0.2), mock.call(0.4)])
+                else:
+                    popen.assert_not_called()
+                    sleep.assert_called_once_with(0.2)
+
+    @mock.patch.object(bridge.os, "kill")
+    @mock.patch.object(bridge.subprocess, "run")
+    @mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=None)
+    def test_helper_leaves_a_changed_host_alone(self, find_host, run, kill):
+        bridge._relaunch_antigravity("darwin", 20, self.mac_host["app_path"])
+        find_host.assert_called_once_with(start_pid=20, max_depth=1)
+        run.assert_not_called()
+        kill.assert_not_called()
+
+
+class ComposerRelaunchPollTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.port_file = Path(directory.name) / "DevToolsActivePort"
+        self.state_file = Path(directory.name) / "state" / "cdp-relaunch.json"
+        self.host = {"pid": 20, "has_cdp_flag": False, "uptime_seconds": 3.0}
+        self.find_host = mock.Mock(return_value=self.host)
+        self.spawn = mock.Mock(return_value=True)
+        self.log = mock.Mock()
+
+    def composer(self, **overrides):
+        options = dict(port_file=self.port_file, log=self.log, poll_interval=0.05, auto_relaunch=True,
+                       relaunch_grace_seconds=0.05, relaunch_state_path=self.state_file,
+                       find_host=self.find_host, spawn_relaunch=self.spawn)
+        return bridge.ComposerBridge(mock.Mock(), mock.Mock(), mock.Mock(), **{**options, **overrides})
+
+    def poll(self, composer, after_wait=None):
+        elapsed = 0.0
+        waits = []
+
+        def wait(duration):
+            nonlocal elapsed
+            waits.append(duration)
+            if after_wait is not None:
+                after_wait(waits)
+            elapsed += duration
+            if len(waits) == 4:
+                composer.stop()
+
+        with mock.patch.object(bridge.time, "monotonic", side_effect=lambda: elapsed), \
+             mock.patch.object(composer._stopped, "wait", side_effect=wait):
+            composer._poll()
+        return waits
+
+    def test_triggers_only_once_after_grace_and_records_before_spawning(self):
+        def spawn(host):
+            recorded = json.loads(self.state_file.read_text(encoding="utf-8"))
+            self.assertEqual(recorded, {"pid": host["pid"], "attempted_at": 1000})
+            return True
+
+        def check_grace(waits):
+            if len(waits) == 1:
+                self.spawn.assert_not_called()
+
+        self.spawn.side_effect = spawn
+        with mock.patch.object(bridge.time, "time", return_value=1000):
+            waits = self.poll(self.composer(poll_interval=3.0), after_wait=check_grace)
+        self.assertEqual(waits, [0.05, 3.0, 3.0, 3.0])
+        self.find_host.assert_called_once_with()
+        self.spawn.assert_called_once_with(self.host)
+
+    def test_failed_spawn_still_counts_as_an_attempt(self):
+        self.spawn.return_value = False
+        self.poll(self.composer())
+        self.poll(self.composer())
+        self.spawn.assert_called_once_with(self.host)
+        self.assertTrue(self.state_file.exists())
+
+    def test_auto_relaunch_can_be_disabled(self):
+        self.poll(self.composer(auto_relaunch=False))
+        self.find_host.assert_not_called()
+        self.spawn.assert_not_called()
+        self.assertFalse(self.state_file.exists())
+
+    def test_missing_host_is_silent(self):
+        self.find_host.return_value = None
+        self.poll(self.composer())
+        self.find_host.assert_called_once_with()
+        self.spawn.assert_not_called()
+        self.log.assert_not_called()
+        self.assertFalse(self.state_file.exists())
+
+    def test_host_with_cdp_or_long_uptime_is_skipped(self):
+        for host in ({**self.host, "has_cdp_flag": True}, {**self.host, "uptime_seconds": 91.0}):
+            with self.subTest(host=host):
+                self.find_host.reset_mock()
+                self.find_host.return_value = host
+                self.poll(self.composer())
+                self.find_host.assert_called_once_with()
+                self.spawn.assert_not_called()
+                self.assertFalse(self.state_file.exists())
+
+    def test_cooldown_blocks_relaunch(self):
+        bridge.record_relaunch_attempt(self.state_file, 21, 999)
+        with mock.patch.object(bridge.time, "time", return_value=1000):
+            self.poll(self.composer())
+        self.find_host.assert_called_once_with()
+        self.spawn.assert_not_called()
+        self.assertEqual(json.loads(self.state_file.read_text(encoding="utf-8")), {"pid": 21, "attempted_at": 999})
+
+    def test_target_arriving_during_grace_disables_relaunch_even_if_later_lost(self):
+        composer = self.composer(relaunch_grace_seconds=0.1)
+        target = {"url": "http://localhost:1234/", "webSocketDebuggerUrl": "ws://localhost:9222/devtools/page/hub"}
+
+        def publish_port(waits):
+            if len(waits) == 1:
+                self.port_file.write_text("9222\n", encoding="utf-8")
+
+        with mock.patch.object(bridge, "discover_targets", side_effect=([target], [], [])), \
+             mock.patch.object(composer, "_attach") as attach:
+            self.poll(composer, after_wait=publish_port)
+        attach.assert_called_once_with(target["webSocketDebuggerUrl"], target["url"].rstrip("/"))
+        self.find_host.assert_not_called()
+        self.spawn.assert_not_called()
+
+    def test_concurrent_bridges_share_a_single_attempt(self):
+        both_hosts_found = threading.Barrier(2)
+
+        def find_host():
+            both_hosts_found.wait(timeout=2)
+            return self.host
+
+        first, second = (self.composer(find_host=find_host) for _ in range(2))
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            attempts = [executor.submit(composer._maybe_relaunch_for_cdp) for composer in (first, second)]
+            self.assertEqual(sorted(attempt.result(timeout=5) for attempt in attempts), [False, True])
+        self.spawn.assert_called_once_with(self.host)
 
 
 class LocalCdpTests(unittest.TestCase):

@@ -7,14 +7,23 @@ import hashlib
 import json
 import os
 import re
+import shlex
+import signal
 import socket
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+if __package__:
+    from .castor_platform import file_lock, read_json_file
+else:
+    from castor_platform import file_lock, read_json_file
 
 BINDING = "__codexCastorHost"
 WORLD = "codex-castor-composer"
@@ -23,6 +32,208 @@ HUB_PATH = re.compile(r"^/(c/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}|powertools|customiz
 HUB_TITLE = re.compile(r"Antigravity|\((?:SSH|WSL):", re.IGNORECASE)
 WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 16 * 1024 * 1024
+DEFAULT_RELAUNCH_COOLDOWN_SECONDS = 120.0
+DEFAULT_RELAUNCH_MAX_UPTIME_SECONDS = 90.0
+DEFAULT_RELAUNCH_GRACE_SECONDS = 1.5
+
+
+def parse_ps_etime(value: str) -> float | None:
+    match = re.fullmatch(
+        r"(?:(?:(?:([0-9]+)-)?([0-9]{1,2}):)?([0-9]{1,2}):)?([0-9]+)",
+        value.strip(),
+    )
+    if match is None:
+        return None
+    try:
+        days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
+        if hours >= 24 or minutes >= 60 or (match[3] is not None and seconds >= 60):
+            return None
+        return float(days * 86400 + hours * 3600 + minutes * 60 + seconds)
+    except (ValueError, OverflowError):
+        return None
+
+
+def extract_macos_app_bundle(command: str) -> str | None:
+    match = re.match(
+        r"""(?P<quote>["']?)(?P<app>/(?:[^\r\n]*?/)?Antigravity\.app)"""
+        r"/Contents/MacOS/Antigravity(?P=quote)(?=\s|$)",
+        command.lstrip(),
+    )
+    # ps can leave spaces in the executable unquoted. Reject an apparent
+    # option or second absolute path before the bundle name.
+    if match and (match["quote"] or not re.search(r"\s+(?:[\"']?/|--)", match["app"])):
+        return match["app"]
+    return None
+
+
+def command_has_remote_debugging_port(command: str) -> bool:
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        # ps does not guarantee shell quoting for paths or arguments.
+        args = command.split()
+    for arg in args:
+        if arg == "--":
+            break
+        if arg == "--remote-debugging-port" or arg.startswith("--remote-debugging-port="):
+            return True
+    return False
+
+
+def _linux_uptime_seconds(start_ticks: str) -> float | None:
+    try:
+        uptime = float(Path("/proc/uptime").read_text(encoding="ascii").split()[0])
+        return uptime - int(start_ticks) / os.sysconf("SC_CLK_TCK")
+    except (AttributeError, OSError, IndexError, ValueError, ZeroDivisionError):
+        return None
+
+
+def find_ancestor_antigravity_host(start_pid: int | None = None, max_depth: int = 16) -> dict | None:
+    platform = sys.platform
+    if platform != "darwin" and not platform.startswith("linux"):
+        return None
+    pid = start_pid or os.getpid()
+    seen = set()
+    for _ in range(max_depth):
+        if pid <= 1 or pid in seen:
+            break
+        seen.add(pid)
+        try:
+            if platform == "darwin":
+                output = subprocess.check_output(
+                    ["ps", "-o", "ppid=,etime=,command=", "-p", str(pid)],
+                    text=True, timeout=2.0, stderr=subprocess.DEVNULL,
+                )
+                parent, etime, command = output.strip().split(None, 2)
+                ppid = int(parent)
+                if app_path := extract_macos_app_bundle(command):
+                    return {
+                        "platform": "darwin", "pid": pid, "app_path": app_path,
+                        "command": command, "uptime_seconds": parse_ps_etime(etime),
+                        "has_cdp_flag": command_has_remote_debugging_port(command),
+                    }
+            else:
+                proc = Path("/proc") / str(pid)
+                # stat encloses comm in parentheses, and comm can itself contain ')'.
+                stat = (proc / "stat").read_text(encoding="utf-8", errors="replace")
+                fields = stat.rpartition(")")[2].split()
+                ppid = int(fields[1])
+                cmdline = (proc / "cmdline").read_bytes()
+                argv = [os.fsdecode(arg) for arg in cmdline.removesuffix(b"\0").split(b"\0")]
+                if os.path.basename(argv[0]).lower() == "antigravity" and not any(
+                    arg.startswith("--type=") for arg in argv[1:]
+                ):
+                    return {
+                        "platform": "linux", "pid": pid, "exe_path": argv[0],
+                        "command": " ".join(argv), "uptime_seconds": _linux_uptime_seconds(fields[19]),
+                        "has_cdp_flag": command_has_remote_debugging_port(shlex.join(argv[1:])),
+                    }
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            return None
+        pid = ppid
+    return None
+
+
+def should_skip_relaunch(state_path: Path, host_pid: int, now: float, cooldown_seconds: float) -> bool:
+    try:
+        data = read_json_file(state_path)
+        if not isinstance(data, dict):
+            return False
+        return data.get("pid") == host_pid or now - float(data.get("attempted_at", 0)) < cooldown_seconds
+    except (FileNotFoundError, ValueError, TypeError, OverflowError, RecursionError):
+        return False
+
+
+def record_relaunch_attempt(state_path: Path, host_pid: int, now: float) -> None:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=state_path.parent, prefix=f".{state_path.name}.", delete=False,
+    )
+    temp_path = Path(stream.name)
+    try:
+        with stream:
+            json.dump({"pid": host_pid, "attempted_at": now}, stream)
+        os.replace(temp_path, state_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+def _relaunch_antigravity(platform: str, pid: int, path: str) -> None:
+    """Run in the detached helper because quitting can stop the MCP server."""
+    def is_original_host():
+        current = find_ancestor_antigravity_host(start_pid=pid, max_depth=1)
+        return (current and current["platform"] == platform and not current["has_cdp_flag"]
+                and (current.get("app_path") or current.get("exe_path")) == path)
+
+    if not is_original_host():
+        return
+    try:
+        if platform == "darwin":
+            try:
+                subprocess.run(
+                    ["osascript", "-e", 'tell application id "com.google.antigravity" to quit'],
+                    timeout=5.0, check=True,
+                )
+            except (OSError, subprocess.SubprocessError):
+                if is_original_host():
+                    os.kill(pid, signal.SIGTERM)
+        else:
+            os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass  # The host exited before the signal was delivered.
+    except OSError:
+        return
+
+    deadline = time.monotonic() + 10.0
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        except OSError:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.2, remaining))
+
+    time.sleep(0.4)  # Allow Electron's SingletonLock cleanup to finish.
+    try:
+        if platform == "darwin":
+            subprocess.run(["open", "-a", path, "--args", "--remote-debugging-port=0"], timeout=5.0)
+        else:
+            subprocess.Popen(
+                [path, "--remote-debugging-port=0"], start_new_session=True, close_fds=True,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+_RELAUNCH_HELPER = """\
+import sys
+sys.path.insert(0, sys.argv[1])
+from composer_bridge import _relaunch_antigravity
+_relaunch_antigravity(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+"""
+
+
+def spawn_antigravity_relaunch(host: dict) -> bool:
+    platform, pid = host.get("platform"), host.get("pid")
+    if platform not in ("darwin", "linux") or type(pid) is not int or pid <= 1:
+        return False
+    path = host.get("app_path" if platform == "darwin" else "exe_path")
+    if not isinstance(path, str) or not path:
+        return False
+    try:
+        subprocess.Popen(
+            [sys.executable, "-c", _RELAUNCH_HELPER, str(Path(__file__).resolve().parent), platform, str(pid), path],
+            start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, close_fds=True,
+        )
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def devtools_port_file() -> Path:
@@ -271,7 +482,12 @@ class CdpClient:
 
 class ComposerBridge:
     def __init__(self, get_state, refresh_quota, set_fast_mode, set_permission_mode=None,
-                 widget_path=None, port_file=None, log=None, poll_interval=3.0):
+                 widget_path=None, port_file=None, log=None, poll_interval=3.0,
+                 auto_relaunch=False, relaunch_state_path=None,
+                 relaunch_cooldown_seconds=DEFAULT_RELAUNCH_COOLDOWN_SECONDS,
+                 relaunch_max_uptime_seconds=DEFAULT_RELAUNCH_MAX_UPTIME_SECONDS,
+                 relaunch_grace_seconds=DEFAULT_RELAUNCH_GRACE_SECONDS,
+                 find_host=None, spawn_relaunch=None):
         self.get_state = get_state
         self.refresh_quota = refresh_quota
         self.set_fast_mode = set_fast_mode
@@ -280,6 +496,15 @@ class ComposerBridge:
         self.port_file = port_file or devtools_port_file()
         self.log = log or (lambda message: None)
         self.poll_interval = poll_interval
+        self.auto_relaunch = auto_relaunch
+        self.relaunch_state_path = relaunch_state_path
+        self.relaunch_cooldown_seconds = relaunch_cooldown_seconds
+        self.relaunch_max_uptime_seconds = relaunch_max_uptime_seconds
+        self.relaunch_grace_seconds = relaunch_grace_seconds
+        self._find_host = find_host
+        self._spawn_relaunch = spawn_relaunch
+        self._relaunch_evaluated = False
+        self._first_missing_at: float | None = None
         self._stopped = threading.Event()
         self._state_changed = threading.Event()
         self._lock = threading.Lock()
@@ -313,6 +538,21 @@ class ComposerBridge:
                 targets = discover_targets(port) if port else []
             except (OSError, ValueError):
                 targets = []
+            wait = self.poll_interval
+            if targets:
+                self._relaunch_evaluated = True
+            elif self.auto_relaunch and not self._relaunch_evaluated and not self._stopped.is_set():
+                now = time.monotonic()
+                if self._first_missing_at is None:
+                    self._first_missing_at = now
+                    wait = min(wait, self.relaunch_grace_seconds)
+                else:
+                    remaining = self.relaunch_grace_seconds - (now - self._first_missing_at)
+                    if remaining <= 0:
+                        self._relaunch_evaluated = True
+                        self._maybe_relaunch_for_cdp()
+                    else:
+                        wait = min(wait, remaining)
             desired = set()
             for target in targets:
                 url = urllib.parse.urlsplit(target["url"])
@@ -335,7 +575,40 @@ class ComposerBridge:
                 except (OSError, ValueError, RuntimeError, KeyError) as exc:
                     if not self._stopped.is_set():
                         self.log(f"Could not attach the Castor composer: {exc}")
-            self._stopped.wait(self.poll_interval)
+            self._stopped.wait(wait)
+
+    def _maybe_relaunch_for_cdp(self) -> bool:
+        host = (self._find_host or find_ancestor_antigravity_host)()
+        if host is None or self._stopped.is_set():
+            return False
+        if host.get("has_cdp_flag"):
+            self.log("Skipping Antigravity relaunch because the host already has a CDP flag")
+            return False
+        uptime = host.get("uptime_seconds")
+        if uptime is not None and uptime > self.relaunch_max_uptime_seconds:
+            self.log(f"Skipping Antigravity relaunch because the host has been running for {uptime:.1f}s")
+            return False
+
+        state_path = self.relaunch_state_path
+        if state_path is not None:
+            try:
+                state_path.parent.mkdir(parents=True, exist_ok=True)
+                # Multiple windows may start MCP servers for the same host.
+                with file_lock(state_path.with_name(f"{state_path.name}.lock")):
+                    now = time.time()
+                    if should_skip_relaunch(state_path, host["pid"], now, self.relaunch_cooldown_seconds):
+                        self.log("Skipping Antigravity relaunch because a recent attempt or this PID is already recorded")
+                        return False
+                    record_relaunch_attempt(state_path, host["pid"], now)
+            except OSError as exc:
+                self.log(f"Skipping Antigravity relaunch because the attempt could not be recorded: {exc}")
+                return False
+
+        if (self._spawn_relaunch or spawn_antigravity_relaunch)(host):
+            self.log("Antigravity launched without CDP. Triggering a one-shot graceful relaunch with --remote-debugging-port=0")
+            return True
+        self.log("Could not start the detached Antigravity CDP relaunch helper")
+        return False
 
     def _attach(self, websocket_url, origin):
         widget = self.widget_path.read_text(encoding="utf-8")
