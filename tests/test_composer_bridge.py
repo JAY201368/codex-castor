@@ -481,6 +481,8 @@ class TargetDiscoveryTests(unittest.TestCase):
 
 
 class AntigravityHostTests(unittest.TestCase):
+    windows_exe = r"C:\Program Files\Antigravity\Antigravity.exe"
+
     def test_parse_ps_etime(self):
         for value, seconds in (("42", 42.0), ("03:24", 204.0), ("01:03:24", 3804.0),
                                ("  2-01:03:24\n", 176604.0), ("00:00", 0.0)):
@@ -516,6 +518,19 @@ class AntigravityHostTests(unittest.TestCase):
                      '--label="enable --remote-debugging-port=0 later"', "-- --remote-debugging-port=0"):
             with self.subTest(args=args):
                 self.assertFalse(bridge.command_has_remote_debugging_port(f"antigravity {args}"))
+
+    def test_command_has_remote_debugging_port_with_windows_quoting(self):
+        for platform in ("darwin", "win32"):
+            with mock.patch.object(sys, "platform", platform):
+                for args, expected in (
+                    ("--remote-debugging-port=0", True),
+                    ('"--remote-debugging-port=9222"', True),
+                    ('"--remote-debugging-port" 9222', True),
+                    ('"--" "--remote-debugging-port=9222"', False),
+                    ('--label="enable --remote-debugging-port=0 later"', False),
+                ):
+                    with self.subTest(platform=platform, args=args):
+                        self.assertIs(bridge.command_has_remote_debugging_port(f'"{self.windows_exe}" {args}'), expected)
 
     @mock.patch.object(sys, "platform", "darwin")
     @mock.patch.object(bridge.subprocess, "check_output")
@@ -568,7 +583,76 @@ class AntigravityHostTests(unittest.TestCase):
             sysconf.side_effect = OSError
             self.assertEqual(bridge.find_ancestor_antigravity_host(21), {**expected, "uptime_seconds": None})
 
+    def test_parses_windows_host_record(self):
+        exe = r"C:\Users\测试\Antigravity/ANTIGRAVITY.EXE"
+        command = f'"{exe}" "--remote-debugging-port=0"'
+        record = {"pid": 20, "exe_path": exe, "command": command, "uptime_seconds": 2.5}
+        self.assertEqual(bridge._parse_windows_host_record(record), {
+            **record, "platform": "win32", "has_cdp_flag": True,
+        })
+        host = bridge._parse_windows_host_record({"pid": 20, "exe_path": self.windows_exe})
+        self.assertEqual(host["command"], self.windows_exe)
+        self.assertFalse(host["has_cdp_flag"])
+        self.assertIsNone(host["uptime_seconds"])
+        for value, expected in ((0, 0.0), (-1, None), ("3", None), (True, None), (float("nan"), None)):
+            with self.subTest(uptime=value):
+                host = bridge._parse_windows_host_record({**record, "uptime_seconds": value})
+                self.assertEqual(host["uptime_seconds"], expected)
+
+    def test_rejects_invalid_windows_host_records(self):
+        record = {"pid": 20, "exe_path": self.windows_exe}
+        for invalid in (
+            None, [], {**record, "pid": 1}, {**record, "pid": True}, {**record, "pid": "20"},
+            {**record, "exe_path": ""}, {**record, "exe_path": "Antigravity.exe"},
+            {**record, "exe_path": "powershell.exe"},
+            {**record, "exe_path": r"C:\Bin\python.exe"}, {**record, "command": 42},
+        ):
+            with self.subTest(record=invalid):
+                self.assertIsNone(bridge._parse_windows_host_record(invalid))
+        for args in ("--type=renderer", '"--type=gpu-process"', '"--type" renderer'):
+            with self.subTest(args=args):
+                command = f'"{self.windows_exe}" {args}'
+                self.assertIsNone(bridge._parse_windows_host_record({**record, "command": command}))
+        command = f'"{self.windows_exe}" "--" --type=renderer'
+        self.assertIsNotNone(bridge._parse_windows_host_record({**record, "command": command}))
+
     @mock.patch.object(sys, "platform", "win32")
+    @mock.patch.object(bridge.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True)
+    @mock.patch.object(bridge.subprocess, "check_output")
+    def test_finds_windows_host_with_one_powershell_call(self, powershell):
+        executable = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        record = {"pid": 20, "exe_path": self.windows_exe, "command": f'"{self.windows_exe}" --remote-debugging-port=0',
+                  "uptime_seconds": 3.0}
+        powershell.return_value = json.dumps(record)
+        with mock.patch.object(bridge.os.path, "expandvars", return_value=executable) as expandvars, \
+             mock.patch.object(bridge.os.path, "exists", return_value=True), \
+             mock.patch.object(bridge.os, "getpid", return_value=30):
+            self.assertEqual(bridge.find_ancestor_antigravity_host(max_depth=6), {
+                **record, "platform": "win32", "has_cdp_flag": True,
+            })
+        expandvars.assert_called_once_with(bridge.POWERSHELL)
+        powershell.assert_called_once()
+        args, = powershell.call_args.args
+        self.assertEqual(args[:-1], [executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command"])
+        for source in (bridge.POWERSHELL_UTF8, "$processId = 30", "$hop -lt 6", "ContainsKey($processId)",
+                       "Get-CimInstance Win32_Process", "$proc.ParentProcessId", "ConvertTo-Json -Compress"):
+            self.assertIn(source, args[-1])
+        self.assertEqual(powershell.call_args.kwargs, dict(creationflags=0x08000000, text=True, encoding="utf-8",
+                         errors="replace", timeout=5.0, stderr=subprocess.DEVNULL))
+
+    @mock.patch.object(sys, "platform", "win32")
+    @mock.patch.object(bridge.os.path, "exists", return_value=False)
+    @mock.patch.object(bridge.subprocess, "check_output")
+    def test_windows_discovery_handles_empty_output_and_powershell_errors(self, powershell, _exists):
+        for result in ("", "null\n", "invalid JSON", FileNotFoundError(),
+                       subprocess.CalledProcessError(1, "powershell.exe"),
+                       subprocess.TimeoutExpired("powershell.exe", 5.0)):
+            with self.subTest(result=result):
+                powershell.side_effect = [result]
+                self.assertIsNone(bridge.find_ancestor_antigravity_host(30))
+                self.assertEqual(powershell.call_args.args[0][0], "powershell.exe")
+
+    @mock.patch.object(sys, "platform", "freebsd14")
     def test_unsupported_platform(self):
         self.assertIsNone(bridge.find_ancestor_antigravity_host(30))
 
@@ -576,8 +660,12 @@ class AntigravityHostTests(unittest.TestCase):
 class AntigravityRelaunchTests(unittest.TestCase):
     mac_host = {"platform": "darwin", "pid": 20, "app_path": "/My Apps/Antigravity.app", "has_cdp_flag": False}
     linux_host = {"platform": "linux", "pid": 21, "exe_path": "/opt/My Apps/antigravity", "has_cdp_flag": False}
-    detached = dict(start_new_session=True, close_fds=True, stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    windows_exe = r"C:\Program Files\Antigravity\Antigravity.exe"
+    windows_host = {"platform": "win32", "pid": 22, "exe_path": windows_exe, "has_cdp_flag": False}
+    redirected = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    detached = dict(start_new_session=True, close_fds=True, **redirected)
+    windows_detached_flags = 0x00000200 | 0x00000008
+    windows_helper_flags = windows_detached_flags | 0x08000000
 
     def test_relaunch_state(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -604,6 +692,28 @@ class AntigravityRelaunchTests(unittest.TestCase):
         self.assertFalse(bridge.spawn_antigravity_relaunch(self.linux_host))
         self.assertFalse(bridge.spawn_antigravity_relaunch({**self.mac_host, "pid": 1}))
         self.assertEqual(popen.call_count, 2)
+
+    @mock.patch.object(bridge.subprocess, "Popen")
+    def test_spawns_windows_helper_with_breakaway(self, popen):
+        self.assertTrue(bridge.spawn_antigravity_relaunch(self.windows_host))
+        popen.assert_called_once_with(
+            [sys.executable, "-c", bridge._RELAUNCH_HELPER, str(Path(bridge.__file__).resolve().parent),
+             "win32", "22", self.windows_exe],
+            creationflags=self.windows_helper_flags | 0x01000000, close_fds=True, **self.redirected,
+        )
+
+    @mock.patch.object(bridge.subprocess, "Popen")
+    def test_windows_helper_retries_without_breakaway(self, popen):
+        for second_result in (None, OSError(), ValueError()):
+            with self.subTest(second_result=second_result):
+                popen.reset_mock()
+                popen.side_effect = [PermissionError(), second_result]
+                self.assertIs(bridge.spawn_antigravity_relaunch(self.windows_host), second_result is None)
+                args = popen.call_args.args
+                self.assertEqual(popen.call_args_list, [
+                    mock.call(*args, creationflags=flags, close_fds=True, **self.redirected)
+                    for flags in (self.windows_helper_flags | 0x01000000, self.windows_helper_flags)
+                ])
 
     def test_macos_graceful_quit_and_sigterm_fallback(self):
         quit_command = ["osascript", "-e", 'tell application id "com.google.antigravity" to quit']
@@ -642,12 +752,63 @@ class AntigravityRelaunchTests(unittest.TestCase):
                     popen.assert_not_called()
                     sleep.assert_called_once_with(0.2)
 
+    @mock.patch.object(sys, "platform", "win32")
+    @mock.patch.object(bridge.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True)
+    def test_windows_gracefully_quits_then_relaunches(self):
+        windows_process = mock.Mock()
+        windows_process.process_alive.side_effect = [True, False]
+        with mock.patch.dict(sys.modules, {"windows_process": windows_process}), \
+             mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=self.windows_host) as find, \
+             mock.patch.object(bridge.subprocess, "run") as run, \
+             mock.patch.object(bridge.subprocess, "Popen") as popen, \
+             mock.patch.object(bridge.os, "kill") as kill, \
+             mock.patch.object(bridge.time, "sleep") as sleep:
+            bridge._relaunch_antigravity("win32", 22, self.windows_exe)
+        find.assert_called_once_with(start_pid=22, max_depth=1)
+        run.assert_called_once_with(["taskkill", "/PID", "22"], timeout=5.0, creationflags=0x08000000,
+                                    **self.redirected)
+        self.assertEqual(windows_process.process_alive.call_args_list, [mock.call(22), mock.call(22)])
+        self.assertEqual(sleep.call_args_list, [mock.call(0.2), mock.call(0.4)])
+        popen.assert_called_once_with([self.windows_exe, "--remote-debugging-port=0"],
+                                      creationflags=self.windows_detached_flags, close_fds=True, **self.redirected)
+        kill.assert_not_called()
+
+    def test_windows_aborts_when_liveness_is_unknown_or_shutdown_times_out(self):
+        for alive, probes in ((True, 2), (None, 1)):
+            with self.subTest(alive=alive), \
+                 mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=self.windows_host), \
+                 mock.patch.object(bridge, "_is_process_alive", return_value=alive) as is_alive, \
+                 mock.patch.object(bridge.subprocess, "run") as run, \
+                 mock.patch.object(bridge.subprocess, "Popen") as popen, \
+                 mock.patch.object(bridge.os, "kill") as kill, \
+                 mock.patch.object(bridge.time, "monotonic", side_effect=(0.0, 0.0, 10.0)), \
+                 mock.patch.object(bridge.time, "sleep") as sleep:
+                bridge._relaunch_antigravity("win32", 22, self.windows_exe)
+                self.assertEqual(is_alive.call_args_list, [mock.call("win32", 22)] * probes)
+                run.assert_called_once_with(["taskkill", "/PID", "22"], timeout=5.0,
+                                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **self.redirected)
+                if alive:
+                    sleep.assert_called_once_with(0.2)
+                else:
+                    sleep.assert_not_called()
+                popen.assert_not_called()
+                kill.assert_not_called()
+
+    @mock.patch.object(sys, "platform", "win32")
+    def test_windows_liveness_returns_none_on_os_error(self):
+        windows_process = mock.Mock()
+        windows_process.process_alive.side_effect = PermissionError
+        with mock.patch.dict(sys.modules, {"windows_process": windows_process}):
+            self.assertIsNone(bridge._is_process_alive("win32", 22))
+        windows_process.process_alive.assert_called_once_with(22)
+
     @mock.patch.object(bridge.os, "kill")
     @mock.patch.object(bridge.subprocess, "run")
     @mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=None)
     def test_helper_leaves_a_changed_host_alone(self, find_host, run, kill):
-        bridge._relaunch_antigravity("darwin", 20, self.mac_host["app_path"])
-        find_host.assert_called_once_with(start_pid=20, max_depth=1)
+        for host in (self.mac_host, self.windows_host):
+            bridge._relaunch_antigravity(host["platform"], host["pid"], host.get("app_path") or host["exe_path"])
+        self.assertEqual(find_host.call_args_list, [mock.call(start_pid=pid, max_depth=1) for pid in (20, 22)])
         run.assert_not_called()
         kill.assert_not_called()
 
@@ -710,6 +871,18 @@ class ComposerRelaunchPollTests(unittest.TestCase):
         self.poll(self.composer())
         self.spawn.assert_called_once_with(self.host)
         self.assertTrue(self.state_file.exists())
+
+    @mock.patch.object(sys, "platform", "win32")
+    @mock.patch.object(bridge.subprocess, "Popen")
+    @mock.patch.object(bridge.subprocess, "check_output")
+    def test_windows_poll_discovers_host_and_launches_helper_once(self, powershell, popen):
+        windows_exe = r"C:\Program Files\Antigravity\Antigravity.exe"
+        powershell.return_value = json.dumps({"pid": 22, "exe_path": windows_exe, "uptime_seconds": 3})
+        self.poll(self.composer(find_host=None, spawn_relaunch=None))
+        powershell.assert_called_once()
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.args[0][-3:], ["win32", "22", windows_exe])
+        self.assertEqual(json.loads(self.state_file.read_text(encoding="utf-8"))["pid"], 22)
 
     def test_auto_relaunch_can_be_disabled(self):
         self.poll(self.composer(auto_relaunch=False))

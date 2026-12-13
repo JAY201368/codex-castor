@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shlex
@@ -21,9 +22,9 @@ import urllib.request
 from pathlib import Path
 
 if __package__:
-    from .castor_platform import file_lock, read_json_file
+    from .castor_platform import POWERSHELL, POWERSHELL_UTF8, file_lock, read_json_file
 else:
-    from castor_platform import file_lock, read_json_file
+    from castor_platform import POWERSHELL, POWERSHELL_UTF8, file_lock, read_json_file
 
 BINDING = "__codexCastorHost"
 WORLD = "codex-castor-composer"
@@ -66,18 +67,105 @@ def extract_macos_app_bundle(command: str) -> str | None:
     return None
 
 
-def command_has_remote_debugging_port(command: str) -> bool:
+def _windows_command_args(command: str) -> list[str]:
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = ""
+    lexer.quotes = '"'
     try:
-        args = shlex.split(command)
+        return list(lexer)
     except ValueError:
-        # ps does not guarantee shell quoting for paths or arguments.
-        args = command.split()
+        return [arg.strip('"') for arg in command.split()]
+
+
+def _command_args_have_flag(args: list[str], flag: str) -> bool:
     for arg in args:
         if arg == "--":
             break
-        if arg == "--remote-debugging-port" or arg.startswith("--remote-debugging-port="):
+        if arg == flag or arg.startswith(flag + "="):
             return True
     return False
+
+
+def command_has_remote_debugging_port(command: str) -> bool:
+    if sys.platform == "win32" or re.search(r"[A-Za-z]:\\|\\\\", command):
+        args = _windows_command_args(command)
+    else:
+        try:
+            args = shlex.split(command)
+        except ValueError:
+            # ps does not guarantee shell quoting for paths or arguments.
+            args = [arg.strip('"') for arg in command.split()]
+    return _command_args_have_flag(args, "--remote-debugging-port")
+
+
+def _windows_command_has_type_flag(command: str) -> bool:
+    return _command_args_have_flag(_windows_command_args(command), "--type")
+
+
+def _parse_windows_host_record(record: object) -> dict | None:
+    if not isinstance(record, dict):
+        return None
+    pid, exe_path = record.get("pid"), record.get("exe_path")
+    if type(pid) is not int or pid <= 1:
+        return None
+    if not isinstance(exe_path, str) or not ntpath.isabs(exe_path) or ntpath.basename(exe_path).lower() != "antigravity.exe":
+        return None
+    command = record.get("command")
+    if command is None or command == "":
+        command = exe_path
+    if not isinstance(command, str) or _windows_command_has_type_flag(command):
+        return None
+
+    uptime_seconds = record.get("uptime_seconds")
+    try:
+        uptime_seconds = float(uptime_seconds) if type(uptime_seconds) in (int, float) and uptime_seconds >= 0 else None
+    except OverflowError:
+        uptime_seconds = None
+    return {
+        "platform": "win32", "pid": pid, "exe_path": exe_path, "command": command,
+        "uptime_seconds": uptime_seconds, "has_cdp_flag": command_has_remote_debugging_port(command),
+    }
+
+
+def _find_windows_ancestor_antigravity_host(start_pid: int, max_depth: int = 16) -> dict | None:
+    powershell = os.path.expandvars(POWERSHELL)
+    if not os.path.exists(powershell):
+        powershell = "powershell.exe"
+    script = POWERSHELL_UTF8 + rf"""
+$processId = {int(start_pid)}
+$seen = @{{}}
+for ($hop = 0; $hop -lt {int(max_depth)}; $hop++) {{
+    if ($processId -le 0 -or $seen.ContainsKey($processId)) {{ break }}
+    $seen[$processId] = $true
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$processId" -ErrorAction Stop
+    if (-not $proc) {{ break }}
+    $exePath = [string]$proc.ExecutablePath
+    if (-not $exePath) {{ $exePath = [string]$proc.Name }}
+    $command = [string]$proc.CommandLine
+    if ([IO.Path]::GetFileName($exePath) -ieq 'antigravity.exe' -and
+        $command -cnotmatch '--type=|(?:^|\s)"?--type"?(?=\s|$)') {{
+        $uptime = $null
+        if ($proc.CreationDate) {{
+            $uptime = ([DateTime]::UtcNow - $proc.CreationDate.ToUniversalTime()).TotalSeconds
+        }}
+        @{{ pid = $processId; exe_path = $exePath; command = $command; uptime_seconds = $uptime }} |
+            ConvertTo-Json -Compress
+        exit
+    }}
+    $processId = [int]$proc.ParentProcessId
+}}
+"""
+    try:
+        output = subprocess.check_output(
+            [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            text=True, encoding="utf-8", errors="replace", timeout=5.0, stderr=subprocess.DEVNULL,
+        )
+        return _parse_windows_host_record(json.loads(output))
+    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
+        return None
 
 
 def _linux_uptime_seconds(start_ticks: str) -> float | None:
@@ -90,9 +178,11 @@ def _linux_uptime_seconds(start_ticks: str) -> float | None:
 
 def find_ancestor_antigravity_host(start_pid: int | None = None, max_depth: int = 16) -> dict | None:
     platform = sys.platform
+    pid = start_pid if start_pid is not None else os.getpid()
+    if platform == "win32":
+        return _find_windows_ancestor_antigravity_host(pid, max_depth)
     if platform != "darwin" and not platform.startswith("linux"):
         return None
-    pid = start_pid or os.getpid()
     seen = set()
     for _ in range(max_depth):
         if pid <= 1 or pid in seen:
@@ -126,7 +216,7 @@ def find_ancestor_antigravity_host(start_pid: int | None = None, max_depth: int 
                     return {
                         "platform": "linux", "pid": pid, "exe_path": argv[0],
                         "command": " ".join(argv), "uptime_seconds": _linux_uptime_seconds(fields[19]),
-                        "has_cdp_flag": command_has_remote_debugging_port(shlex.join(argv[1:])),
+                        "has_cdp_flag": _command_args_have_flag(argv[1:], "--remote-debugging-port"),
                     }
         except (OSError, subprocess.SubprocessError, ValueError, IndexError):
             return None
@@ -158,6 +248,30 @@ def record_relaunch_attempt(state_path: Path, host_pid: int, now: float) -> None
         temp_path.unlink(missing_ok=True)
 
 
+def _is_process_alive(platform: str, pid: int) -> bool | None:
+    try:
+        if platform == "win32" and sys.platform == "win32":
+            if __package__:
+                from . import windows_process
+            else:
+                import windows_process
+
+            return bool(windows_process.process_alive(pid))
+        if platform in ("darwin", "linux"):
+            os.kill(pid, 0)
+            return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return None
+    return None
+
+
+def _windows_detached_process_flags() -> int:
+    return (getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+            | getattr(subprocess, "DETACHED_PROCESS", 0x00000008))
+
+
 def _relaunch_antigravity(platform: str, pid: int, path: str) -> None:
     """Run in the detached helper because quitting can stop the MCP server."""
     def is_original_host():
@@ -177,20 +291,25 @@ def _relaunch_antigravity(platform: str, pid: int, path: str) -> None:
             except (OSError, subprocess.SubprocessError):
                 if is_original_host():
                     os.kill(pid, signal.SIGTERM)
+        elif platform == "win32":
+            subprocess.run(
+                ["taskkill", "/PID", str(pid)], timeout=5.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
         else:
             os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
         pass  # The host exited before the signal was delivered.
-    except OSError:
+    except (OSError, subprocess.SubprocessError):
         return
 
     deadline = time.monotonic() + 10.0
     while True:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        alive = _is_process_alive(platform, pid)
+        if alive is False:
             break
-        except OSError:
+        if alive is None:
             return
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -202,9 +321,12 @@ def _relaunch_antigravity(platform: str, pid: int, path: str) -> None:
         if platform == "darwin":
             subprocess.run(["open", "-a", path, "--args", "--remote-debugging-port=0"], timeout=5.0)
         else:
+            detach = ({"creationflags": _windows_detached_process_flags()} if platform == "win32"
+                      else {"start_new_session": True})
             subprocess.Popen(
-                [path, "--remote-debugging-port=0"], start_new_session=True, close_fds=True,
+                [path, "--remote-debugging-port=0"], close_fds=True,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                **detach,
             )
     except (OSError, subprocess.SubprocessError):
         pass
@@ -220,17 +342,23 @@ _relaunch_antigravity(sys.argv[2], int(sys.argv[3]), sys.argv[4])
 
 def spawn_antigravity_relaunch(host: dict) -> bool:
     platform, pid = host.get("platform"), host.get("pid")
-    if platform not in ("darwin", "linux") or type(pid) is not int or pid <= 1:
+    if platform not in ("darwin", "linux", "win32") or type(pid) is not int or pid <= 1:
         return False
     path = host.get("app_path" if platform == "darwin" else "exe_path")
     if not isinstance(path, str) or not path:
         return False
     try:
-        subprocess.Popen(
-            [sys.executable, "-c", _RELAUNCH_HELPER, str(Path(__file__).resolve().parent), platform, str(pid), path],
-            start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, close_fds=True,
-        )
+        args = [sys.executable, "-c", _RELAUNCH_HELPER, str(Path(__file__).resolve().parent), platform, str(pid), path]
+        options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        if platform == "win32":
+            base_flags = _windows_detached_process_flags() | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+            breakaway_flag = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+            try:
+                subprocess.Popen(args, creationflags=base_flags | breakaway_flag, **options)
+            except OSError:
+                subprocess.Popen(args, creationflags=base_flags, **options)
+        else:
+            subprocess.Popen(args, start_new_session=True, **options)
     except (OSError, ValueError):
         return False
     return True
