@@ -76,10 +76,10 @@ class MonitorTests(unittest.TestCase):
             self.assertIn(f'id="{name}"', self.html)
         for token in ('--color-background-primary', '--fb-bg', 'data-theme="dark"', 'class="mark"',
                       'var(--dots)', 'backdrop-filter: blur', 'compositionstart', 'compositionend',
-                      'captureDisclosures', 'preventScroll', 'detailState.evalRoundId', 'expandedProjects'):
+                      'captureDisclosures', 'preventScroll', 'detailState.roundId', 'expandedProjects'):
             self.assertIn(token, self.html)
-        self.assertRegex(self.html, r"\.goal-card \{[^}]*height: 308px")
-        self.assertIn("grid-template-rows: 28px 26px", self.html)
+        self.assertIn('.round-choice[aria-pressed="true"]', self.html)
+        self.assertIn("Select a round in this goal", self.html)
         self.assertIn("excluded-card", self.html)
         self.assertNotIn("select", [tag for tag, _ in self.document.tags])
 
@@ -91,34 +91,35 @@ class MonitorTests(unittest.TestCase):
         self.assertNotRegex(script, r"""\.rating\b|["']rating["']|\brating\s*:""")
         for token in ('data?.schema_version !== 2', "data.goals", "data.selected_goal", "data.goal_detail",
                       'call("codex_monitor", args)', 'goal_id: selected', 'include_detail: true',
-                      'stream_scope: detailState.streamScope', 'call("codex_feedback", args)',
+                      'stream_scope: streamScope()', 'call("codex_feedback", args)',
                       'goal_id: goal.goal_id, batch_excluded: !goal.all_excluded', 'round_id: round.round_id',
                       'quality: change', 'fit: change', 'args.fail_cause', 'excluded: !round.excluded',
                       'note: input.value', 'call("codex_cancel", {round_id, exec_generation})',
                       'const {round_id, exec_generation} = goal.active_round'):
             self.assertIn(token, script)
-        footer = script.split("function feedbackFooter", 1)[1].split("function pill", 1)[0]
-        for forbidden in ("Save", "input", 'node("select"'):
+        footer = script.split("function goalFooter", 1)[1].split("function groupTitle", 1)[0]
+        for forbidden in ("axisGroup(", "head_deliverable", "effective_model", "noteEditor("):
             self.assertNotIn(forbidden, footer)
         self.assertIn("event.stopPropagation()", footer)
         self.assertIn('if (partial) switchView("detail", goal.goal_id)', footer)
 
     def test_conditional_details_and_analytics(self):
-        for token in ("detail.shared_session_goals.length", 'switchView("detail", peer.goal_id)',
-                      "detail.has_full_session_stream === true", "This goal", "Full session", "session_reset",
-                      "Other goal:", "Disagreement: You vs Gemini", "assessment_history", "quality_rework_count",
+        for token in ('historyButton("session"', 'switchView("detail", item.goal_id, {roundId: item.round_id',
+                      'historyButton("goal"', "Session round ", "Goal round ", "session_reset",
+                      "Disagreement: You vs Gemini", "assessment_history", "quality_rework_count",
                       "baseline_model", "by_bucket_route", "observations", "if (observations.length)",
                       "Judged / All", "Quality metrics omit open and abandoned goals.", "r.lesson",
                       "clean_first_pass_rate", "quality_rework_rate", "overkill_rate", "total_tokens_known",
                       "median_goal_tokens", "median_goal_duration_seconds", "/castor.db"):
             self.assertIn(token, self.html)
-        for token in ("policy_follow_rate", "calibration_signals", "overkill_downshift", "capability_shortfall_hint"):
+        for token in ("policy_follow_rate", "calibration_signals", "overkill_downshift", "capability_shortfall_hint",
+                      "evalRoundId", "appendRoundTabs", "Full session", "This goal"):
             self.assertNotIn(token, self.html)
 
     def test_excluded_filter_and_shared_session_badge(self):
         filters = self.html.split('id="filters"', 1)[1].split("</div>", 1)[0]
         self.assertIn('<button type="button" id="excluded" aria-pressed="false">Excluded</button>', filters)
-        self.assertIn('pill("Shared session", `Shared session · ${new Set(', self.html)
+        self.assertIn("new Set(goal.shared_session_goals.map(p => p.stream_key))", self.html)
         self.assertNotIn('"Warm"', self.html)
         self.assertIn('filter === "excluded" ? "No excluded goals."', self.html)
 
@@ -158,8 +159,8 @@ for (const [fields, expected] of [
   [{axis: "human_fit", fit: "right_sized"}, "You rated tier fit as Right-sized"],
   [{axis: "human_fit", fit: "overkill"}, "You rated tier fit as Overkill"],
   [{axis: "human_fit", fit: "clear"}, "You cleared tier fit rating"],
-  [{axis: "human_exclude", excluded: true}, "You excluded this attempt from stats and examples"],
-  [{axis: "human_exclude", excluded: false}, "You included this attempt in stats and examples"],
+  [{axis: "human_exclude", excluded: true}, "You excluded this round from stats and examples"],
+  [{axis: "human_exclude", excluded: false}, "You included this round in stats and examples"],
   [{axis: "human_note", note: ""}, "You cleared the note"],
   [{axis: "human_note", note: "First"}, 'You added a note: "First"'],
   [{axis: "human_note", revision: 2, note: "Edited"}, 'You updated a note: "Edited"'],
@@ -225,9 +226,10 @@ function byId(id) {
   if (!elements.has(id)) elements.set(id, node());
   return elements.get(id);
 }
-function button(label, click, cls) { return {...node("button", cls, label), click}; }
+function button(label, click, cls) {
+  return {...node("button", cls, label), click: () => click({stopPropagation() {}})};
+}
 function pressed() {}
-function axisGroup() { return node(); }
 function render() { activeButton?.update(); }
 function saveFeedback(goal, args) { saved.push(args); }
 function setTimeout(callback, delay) {
@@ -238,58 +240,59 @@ function setTimeout(callback, delay) {
 function clearTimeout(callback) { assert.equal(callback, currentTimeout); currentTimeout = undefined; }
 """
         checks = """
-const goal = {goal_id: "g1", active_round: {round_id: "r1", exec_generation: 1}};
+const goal = {goal_id: "g1", round_count: 2, session_count: 1, shared_session_goals: [],
+  active_round: {round_id: "r1", exec_generation: 1}};
 function show(goal) {
-  activeButton = feedbackFooter(goal).children[1].children.at(-1);
+  activeButton = goalFooter(goal).children.at(-1);
   render();
   return activeButton;
 }
 function escape() { events.keydown({key: "Escape", target: document.activeElement}); }
 const exclude = show(goal);
-assert.equal(exclude.textContent, "Exclude");
+assert.equal(exclude.textContent, "Exclude all rounds");
 exclude.click();
 assert.equal(saved.length, 0);
-assert.equal(exclude.textContent, "Confirm");
+assert.equal(exclude.textContent, "Confirm exclude all");
 assert(exclude.classList.contains("confirm"));
-assert.equal(exclude.attrs["aria-label"], "Confirm exclude");
+assert(!isConfirming("exclude", {...goal, round_count: 3}));
 assert.equal(document.activeElement, exclude);
 assert.equal(exclude.dataset.focus, "exclude");
 escape();
-assert.equal(exclude.textContent, "Exclude");
+assert.equal(exclude.textContent, "Exclude all rounds");
 assert(!exclude.classList.contains("confirm"));
 assert.equal(exclude.attrs["aria-label"], undefined);
 assert.equal(currentTimeout, undefined);
 exclude.click();
 switchView("analytics");
-assert.equal(exclude.textContent, "Exclude");
+assert.equal(exclude.textContent, "Exclude all rounds");
 exclude.click();
 byId("excluded").click();
 assert.equal(filter, "excluded");
-assert.equal(exclude.textContent, "Exclude");
+assert.equal(exclude.textContent, "Exclude all rounds");
 exclude.click();
 setSnapshot({schema_version: 2, goals: []}, {settingsCurrent: false});
-assert.equal(exclude.textContent, "Exclude");
+assert.equal(exclude.textContent, "Exclude all rounds");
 exclude.click();
 currentTimeout();
-assert.equal(exclude.textContent, "Exclude");
+assert.equal(exclude.textContent, "Exclude all rounds");
 exclude.click();
 cancel(goal);
-assert.equal(exclude.textContent, "Exclude");
+assert.equal(exclude.textContent, "Exclude all rounds");
 assert(isConfirming("cancel", goal));
 exclude.click();
 assert(!isConfirming("cancel", goal));
 exclude.click();
-assert.equal(exclude.textContent, "Exclude");
+assert.equal(exclude.textContent, "Exclude all rounds");
 assert.deepEqual(saved, [{goal_id: "g1", batch_excluded: true}]);
 const include = show({...goal, any_excluded: true, all_excluded: true});
-assert.equal(include.textContent, "Excluded");
+assert.equal(include.textContent, "Include all rounds");
 include.click();
-assert.equal(include.attrs["aria-label"], "Confirm include");
+assert.equal(include.textContent, "Confirm include all");
 include.click();
-assert.equal(include.textContent, "Excluded");
+assert.equal(include.textContent, "Include all rounds");
 assert.deepEqual(saved.at(-1), {goal_id: "g1", batch_excluded: false});
 const partial = show({...goal, any_excluded: true, excluded_count: 1, round_count: 2});
-assert.equal(partial.textContent, "1/2 excl");
+assert.equal(partial.textContent, "1/2 excluded");
 partial.click();
 assert.equal(view, "detail");
 assert.equal(selected, "g1");
@@ -327,6 +330,80 @@ assert.equal(saved.length, 2);
             self.assertIn(token, script)
 
     @unittest.skipUnless(shutil.which("node"), "Node is optional")
+    def test_round_and_session_navigation(self):
+        script, = self.document.scripts
+        functions = "".join(script[script.index(start):script.index(end)] for start, end in [
+            ("function setSnapshot(", "function schedule("),
+            ("function streamScope(", "async function refresh("),
+            ("function selectRound(", "function roundPanel("),
+            ("function currentRound(", "function historyButton("),
+            ("function streamItems(", "function streamPanel("),
+            ("function hostTarget(", 'window.addEventListener("message"'),
+            ("let sample;", "function demoAnalytics("),
+        ])
+        probe = """
+const assert = require("node:assert/strict");
+sample = demoGoals();
+const goals = sample.map(demoSummary);
+const goal = goals.find(g => g.goal_id === "search");
+const [first, last] = goal.rounds;
+const selected = goal.goal_id, detailState = {roundId: null, filter: "All"};
+const detailView = {querySelectorAll: () => []};
+let detail, subView = "", generation = 0, confirmation, count, total, analytics, telemetryDir, receivedResult;
+const live = g => g.alive;
+const refresh = () => {}, render = () => {}, clearConfirm = () => {};
+const snapshot = incoming => setSnapshot({schema_version: 2, goals: [], selected_goal: goal,
+  goal_detail: incoming}, {detailOnly: true, settingsCurrent: false});
+const ids = () => [...new Set(streamItems().map(item => item.round_id))];
+const latest = demoDetail(goal);
+snapshot(latest);
+assert.equal(currentRound(), last);
+assert.deepEqual(ids(), [last.round_id]);
+assert(currentPrompt().text.includes("Follow-up"));
+selectRound(first.round_id);
+assert.equal(currentRound(), first);
+assert.equal(currentPrompt(), undefined);
+assert.deepEqual(ids(), []);
+snapshot(latest);  // A stale poll cannot reselect the latest round.
+assert.equal(currentRound(), first);
+assert.deepEqual(ids(), []);
+assert.deepEqual(monitorRequest(), {limit: 0, goal_id: selected, include_detail: true,
+  stream_scope: "round", round_id: first.round_id});
+snapshot(demoDetail(goal));
+assert.equal(currentPrompt().round_id, first.round_id);
+assert(!currentPrompt().text.includes("Follow-up"));
+assert.deepEqual(ids(), [first.round_id]);
+detail.prompts = [{round_id: last.round_id, text: "Wrong prompt"}];
+assert.equal(currentPrompt(), undefined);
+subView = "session";
+assert.equal(monitorRequest().stream_scope, "session");
+assert.equal(monitorRequest().round_id, first.round_id);
+assert.deepEqual(streamItems(), []);
+const session = demoDetail(goal);
+snapshot(session);
+assert.deepEqual(ids(), [first.round_id, "shortcuts-1"]);
+detailState.filter = "Commands";
+assert.deepEqual(streamItems().map(m => m.kind), ["round_start", "command", "round_start", "command"]);
+assert.deepEqual(streamItems().filter(m => m.kind === "round_start").map(m => [m.task_seq, m.goal_seq]),
+  [[1, 1], [2, 1]]);
+const target = hostTarget({round_id: first.round_id, stream_scope: "session"},
+  {selected_goal: goal, goal_detail: session});
+assert.equal(target.goalId, selected);
+assert.equal(target.roundId, first.round_id);
+assert.equal(target.history, "session");
+assert.equal(target.initial, session);
+assert.equal(hostTarget({}, {selected_goal: goal, selected_round_id: first.round_id}).roundId, first.round_id);
+subView = "goal";
+snapshot(demoDetail(goal));
+assert.deepEqual(ids(), [first.round_id, last.round_id]);
+subView = "session";
+selectRound(last.round_id);
+snapshot(demoDetail(goal));
+assert.deepEqual(ids(), [last.round_id]);
+"""
+        subprocess.run(["node"], input=functions + probe, encoding="utf-8", check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is optional")
     def test_demo_projection_interactions(self):
         script, = self.document.scripts
         functions = script[script.index("function matches("):script.index("function setSnapshot(")]
@@ -341,9 +418,10 @@ assert.equal(all.filter(g => matches(g, "unrated")).length, 2);
 assert.equal(all.filter(g => matches(g, "excluded")).length, 1);
 assert(matches({all_excluded: true}, "excluded"));
 assert(!matches({all_excluded: false, any_excluded: false}, "excluded"));
-const detailState = {streamScope: "session"};
 const shared = all.find(g => g.round_count > 1 && g.shared_session_goals.length);
-assert(demoDetail(shared).messages.some(m => m.other_goal));
+assert.equal(shared.session_count, 2);
+assert.equal(shared.shared_session_goals.length, 1);
+assert.equal(shared.shared_session_goals[0].stream_key, shared.rounds[0].stream_key);
 assert(shared.head_deliverable.orchestrator_review.lesson.includes("filenames"));
 const summary = demoAnalytics(all, [
   {enabled: true, slug: "extra", tier: "everyday", allowed_efforts: ["medium", "high"]},
@@ -359,7 +437,7 @@ assert.equal(repair.round_count, 2);
 assert.equal(repair.fit_counts.underpowered, 1);
 assert.equal(repair.pass_rate, null);
 assert.equal(repair.rework_rate, null);
-assert.equal(summary.by_bucket_route.find(r => r.work_kind === "implement").judged_count, 2);
+assert.deepEqual(summary.by_bucket_route.filter(r => r.work_kind === "implement").map(r => r.judged_count), [1,1]);
 const pass = all.find(g => g.head_deliverable?.human_quality === "pass");
 const round_id = pass.head_deliverable.round_id;
 demoFeedback({round_id, quality: "fail", fail_cause: "spec"});

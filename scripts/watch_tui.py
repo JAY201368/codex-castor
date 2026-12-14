@@ -1104,7 +1104,7 @@ class MonitorApp:
             self.search_pending = "first"
 
     def _toggle_scope(self):
-        if (self.detail or {}).get("has_full_session_stream"):
+        if self.stream_scope == "session" or (self.detail or {}).get("has_full_session_stream"):
             self.stream_scope = "session" if self.stream_scope == "goal" else "goal"
             self.stream_scroll = 0
             self.stream_key = None
@@ -1568,7 +1568,7 @@ class MonitorApp:
 
     def _round_tabs(self, stream):
         if stream:
-            if not (self.detail or {}).get("has_full_session_stream"):
+            if self.stream_scope == "goal" and not (self.detail or {}).get("has_full_session_stream"):
                 return ""
             return "[t] " + ("This goal" if self.stream_scope == "goal" else "Full session")
         prompts = (self.detail or {}).get("prompts") or []

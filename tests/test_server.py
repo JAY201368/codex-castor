@@ -112,7 +112,8 @@ reconnect_messages = {
     "reconnect-then-exit-nonzero": "Reconnecting... 2/5 (temporary reset)",
     "reconnect-then-trailing-error": "Reconnecting... 2/5 (temporary reset)",
 }
-event("thread.started", thread_id=session)
+if prompt != "no-session-id":
+    event("thread.started", thread_id=session)
 if prompt.startswith("parallel-"):
     (sync / prompt).touch()
     wait_for(sync / "release")
@@ -423,6 +424,10 @@ class ServerTests(ServerHarness):
         for tool in tools.values():
             self.assertNotIn("background", tool)
         monitor_meta = tools["codex_monitor"]["_meta"]
+        monitor_args = tools["codex_monitor"]["inputSchema"]["properties"]
+        self.assertEqual(monitor_args["round_id"], {"type": "string"})
+        self.assertEqual(monitor_args["stream_scope"]["default"], "goal")
+        self.assertCountEqual(monitor_args["stream_scope"]["enum"], ("goal", "round", "session"))
         self.assertEqual(tools["codex_monitor"]["inputSchema"]["properties"]["refresh_quota"],
                          {"type": "boolean", "default": False})
         self.assertEqual(tools["codex_monitor"]["inputSchema"]["properties"]["include_archived"],
@@ -1057,6 +1062,77 @@ class ServerTests(ServerHarness):
         self.assertEqual(len({m["stream_id"] for m in detail["messages"] if "stream_id" in m}),
                          sum(r["stream_items"] for r in detail["rounds"]))
 
+    def test_monitor_round_selects_its_session_even_after_goal_moves(self):
+        first = self.dispatch("A phase one", task_id="shared", title="A")
+        gid, rid = first["goal_id"], first["round_id"]
+        self.call("codex_review", round_id=rid, action="accept_phase", verification_result="verified_pass")
+        reuse = self.route(kind="resume", task_id="shared", intent="new_goal")
+        peer = self.call("codex_resume", **self.keys(reuse), task_id="shared", feedback="B work", title="B")
+        move = self.route(intent="continue", goal_id=gid)
+        last = self.call("codex_dispatch", **self.keys(move), workdir=str(self.root), spec="A phase two")
+        self.call("codex_feedback", round_id=last["round_id"], fit="right_sized")
+        request = dict(include_detail=True, limit=0)
+        snapshot, _ = self.monitor(**request, round_id=rid, stream_scope="round")
+        goal, detail = snapshot["selected_goal"], snapshot["goal_detail"]
+        self.assertEqual(goal["goal_id"], gid)
+        self.assertEqual((goal["round_count"], goal["session_count"], goal["unrated_count"]), (2, 2, 1))
+        self.assertEqual(goal["latest_round"]["round_id"], last["round_id"])
+        self.assertEqual(detail["selected_round_id"], rid)
+        self.assertEqual(detail["config"]["session_id"], first["session_id"])
+        self.assertEqual(detail["config"]["stream_key"], detail["rounds"][0]["stream_key"])
+        self.assertEqual([r["round_id"] for r in detail["rounds"]], [rid, last["round_id"]])
+        self.assertTrue(detail["rounds"][0]["assessment_history"])
+        self.assertIsNone(detail["rounds"][1]["stream_items"])
+        self.assertEqual([p["text"] for p in detail["prompts"]], ["A phase one"])
+        self.assertEqual({m["round_id"] for m in detail["messages"]}, {rid})
+
+        session = dict(request, goal_id=gid, stream_scope="session")
+        shared = self.monitor(**session, round_id=rid)[0]["goal_detail"]
+        self.assertTrue(shared["has_full_session_stream"])
+        self.assertEqual([p["round_id"] for p in shared["prompts"]], [rid])
+        starts = [m for m in shared["messages"] if m["kind"] == "round_start"]
+        self.assertEqual([(m["round_id"], m["goal_seq"], m["task_seq"]) for m in starts],
+                         [(rid, 1, 1), (peer["round_id"], 1, 2)])
+        self.assertEqual(starts[1]["other_goal"], {"goal_id": peer["goal_id"], "title": "B"})
+        self.assertEqual({m["task_id"] for m in shared["messages"]}, {"shared"})
+        # A task selector is restricted to the requested goal even if B used that task last.
+        by_task = self.monitor(**session, task_id="shared")[0]["goal_detail"]
+        summary = self.monitor(goal_id=gid, task_id="shared")[0]
+        self.assertEqual(summary["selected_round_id"], rid)
+        self.assertNotIn("goal_detail", summary)
+        self.assertEqual(by_task["messages"], shared["messages"])
+        self.assertEqual(len(by_task["prompts"]), 2)
+        current = self.monitor(**session)[0]["goal_detail"]
+        self.assertFalse(current["has_full_session_stream"])
+        self.assertEqual(current["selected_round_id"], last["round_id"])
+        self.assertEqual({m["round_id"] for m in current["messages"]}, {last["round_id"]})
+        self.assertEqual(len(current["prompts"]), 2)
+        excluded = self.call("codex_feedback", round_id=rid, excluded=True)
+        self.assertEqual(excluded["goal_summary"]["unrated_count"], 0)
+
+        for invalid in (dict(round_id=peer["round_id"]), dict(round_id=rid, task_id=last["task_id"]),
+                        dict(task_id="missing"), dict(round_id="missing")):
+            self.call("codex_monitor", **session, **invalid, error=True)
+
+    def test_monitor_unrated_filter_omits_mixed_scope(self):
+        mixed = self.dispatch("combined work", mixed_scope=True)
+        summary = self.monitor(goal_id=mixed["goal_id"])[0]["selected_goal"]
+        self.assertEqual(summary["unrated_count"], 0)
+
+    def test_monitor_keeps_streams_separate_without_session_ids(self):
+        first = self.dispatch("no-session-id")
+        self.call("codex_review", round_id=first["round_id"], action="accept_phase", verification_result="review_only")
+        move = self.route(intent="continue", goal_id=first["goal_id"])
+        second = self.call("codex_dispatch", **self.keys(move), workdir=str(self.root), spec="no-session-id")
+        snapshot, _ = self.monitor(goal_id=first["goal_id"], include_detail=True, stream_scope="session")
+        self.assertEqual(snapshot["selected_goal"]["session_count"], 2)
+        self.assertTrue(snapshot["selected_goal"]["crosses_sessions"])
+        detail = snapshot["goal_detail"]
+        self.assertTrue(detail["crosses_sessions"])
+        self.assertEqual(detail["session_count"], 2)
+        self.assertEqual([r["session_id"] for r in detail["rounds"]], [None, None])
+        self.assertEqual({m["round_id"] for m in detail["messages"]}, {second["round_id"]})
+
     def test_runtime_failures_recovery_and_null_usage(self):
         for prompt, reason in (("fail-turn", "request rejected"), ("fail-stderr", "invalid session configuration"),
                                ("unrecovered-stream-error", "stream terminated unexpectedly"),
@@ -1087,6 +1163,7 @@ class ServerTests(ServerHarness):
         self.assertEqual(live["usage"]["total_tokens"], 30)
         snap = self.monitor(task_id="live", include_detail=True)[0]
         self.assertEqual(snap["selected_goal"]["active_round"]["current_activity"], "▶ printf hello")
+        self.assertEqual(snap["selected_goal"]["unrated_count"], 0)
         self.assertEqual(snap["goal_detail"]["messages"][-1]["kind"], "command")
         (self.sync / "show-file").touch()
         self.await_round("live", lambda r: "main.py" in r["current_activity"])

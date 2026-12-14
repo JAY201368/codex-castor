@@ -1804,6 +1804,9 @@ def goal_summary(goal, archived=False):
                       "has_conflict revision_heads") if head else None
     result = {k: v for k, v in goal.items() if k not in ("rounds", "latest_round", "head_deliverable")}
     result.update(alive=live, archived=archived, latest_round=last, head_deliverable=delivery,
+                  unrated_count=sum(r["exec_status"] in v2_store.TERMINAL_EXEC_STATUSES
+                                    and r["round_stats_eligible"] and r["effective_fit"] == "unknown"
+                                    for r in goal["rounds"]),
                   latest_activity=last["latest_activity"], prompt_preview=last["prompt_preview"],
                   active_round=last if live else None, elapsed_seconds=elapsed)
     return result
@@ -1860,43 +1863,46 @@ def artifact_path(row, key):
     return None
 
 
-def build_goal_detail(conn, goal, goals, scope):
-    latest = goal["latest_round"]
-    config = fields(latest, "task_id session_id requested_workdir effective_workdir base_commit base_root "
-                    "worktree_info selected_model selected_effort effective_model effective_effort model_source "
-                    "effort_source permission_mode effective_permission_mode permission_mode_source fast_mode "
-                    "service_tier effective_service_tier service_tier_source config_service_tier config_model config_effort")
-    detail = fields(goal, "goal_id title scope_summary goal_status status_reason stop_kind stop_reason shared_session_goals crosses_sessions")
+def monitor_selection(conn, args):
+    gid, rid, task = args.get("goal_id"), args.get("round_id"), args.get("task_id")
+    if rid:
+        row = find_round(conn, args)
+        if gid and row["goal_id"] != gid:
+            raise ValueError("goal_id and round_id disagree")
+        return row["goal_id"], rid
+    if task:
+        # A newer round on the task may belong to a different goal.
+        row = conn.execute("""SELECT goal_id, round_id FROM rounds
+            WHERE task_id=? AND (? IS NULL OR goal_id=?) ORDER BY task_seq DESC LIMIT 1""",
+                           (task, gid, gid)).fetchone()
+        if row:
+            return row["goal_id"], row["round_id"]
+        if gid:
+            raise ValueError("goal_id and task_id disagree")
+    return gid, None
+
+
+def build_goal_detail(conn, goal, goals, scope, selected_round_id=None, *, single_prompt=False):
+    selected = projected_round(goal, selected_round_id) if selected_round_id else goal["latest_round"]
+    config = fields(selected, "task_id stream_key session_id requested_workdir effective_workdir base_commit base_root "
+                              "worktree_info selected_model selected_effort effective_model effective_effort "
+                              "model_source effort_source permission_mode effective_permission_mode "
+                              "permission_mode_source fast_mode service_tier effective_service_tier "
+                              "service_tier_source config_service_tier config_model config_effort")
+    detail = fields(goal, "goal_id title scope_summary goal_status status_reason stop_kind stop_reason "
+                          "shared_session_goals session_count crosses_sessions")
     prompts, rounds, messages = [], [], []
-    detail.update(config=config, stream_scope=scope, has_full_session_stream=bool(goal["shared_session_goals"]),
+    shared = any(peer["stream_key"] == selected["stream_key"] for peer in goal["shared_session_goals"])
+    detail.update(config=config, selected_round_id=selected["round_id"], stream_scope=scope, has_full_session_stream=shared,
                   prompts=prompts, rounds=rounds, messages=messages, messages_truncated=False)
-    timeline = [(goal, r) for r in goal["rounds"]]
-    if scope == "session":
-        timeline = sorted(((g, r) for g in goals for r in g["rounds"] if r["stream_key"] == latest["stream_key"]),
+    if scope == "round":
+        timeline = [(goal, selected)]
+    elif scope == "session":
+        timeline = sorted(((g, r) for g in goals for r in g["rounds"] if r["stream_key"] == selected["stream_key"]),
                           key=lambda pair: pair[1]["task_seq"])
-    streams = {}
-    rows = [row for _, row in timeline] + goal["rounds"]
-    for row in rows:
-        rid = row["round_id"]
-        if rid in streams:
-            continue
-        entries = OrderedDict()
-        count = 0
-        if path := artifact_path(row, "events_file"):
-            count, _ = append_round_stream(entries, path, row["task_seq"], row["effective_workdir"])
-        streams[rid] = count, list(entries.values())
-    tags = "round_id goal_seq task_seq session_id intent kind"
-    for row in goal["rounds"]:
-        decision = fields(decision_snapshot(conn, row["decision_id"]),
-                          "baseline_model baseline_effort recommended_model recommended_effort history_level "
-                          "evidence_strength exploration_kind rationale catalog_version")
-        decision.update(fields(row, "override_reason selection_origin"))
-        count, entries = streams[row["round_id"]]
-        rounds.append(dict(row, decision=decision, stream_items=count, stream_truncated=count > len(entries)))
-        if path := artifact_path(row, "prompt_file"):
-            with path.open(encoding="utf-8", errors="replace") as stream:
-                text = stream.read(120001)
-            prompts.append(dict(fields(row, tags), filename=path.name, text=text[:120000], truncated=len(text) > 120000))
+    else:
+        timeline = [(goal, r) for r in goal["rounds"]]
+    stream_stats = {}
     previous = None
     for owner, row in timeline:
         info = fields(row, "round_id task_id task_seq goal_seq session_id goal_id")
@@ -1908,11 +1914,29 @@ def build_goal_detail(conn, goal, goals, scope):
         previous = row["stream_key"]
         messages.append(dict(info, kind="round_start", status="info", title=f"Attempt {row['goal_seq']} · {row['intent']}",
                              body="", meta={}, round=row["task_seq"]))
-        count, entries = streams[row["round_id"]]
+        entries = OrderedDict()
+        count = 0
+        if path := artifact_path(row, "events_file"):
+            count, _ = append_round_stream(entries, path, row["task_seq"], row["effective_workdir"])
+        stream_stats[row["round_id"]] = count, count > len(entries)
         detail["messages_truncated"] |= count > len(entries)
-        for item in entries:
+        for item in entries.values():
             item.update(info, stream_id=f"{row['round_id']}-{item['stream_id']}")
             messages.append(item)
+    tags = "round_id goal_seq task_seq session_id intent kind"
+    for row in goal["rounds"]:
+        decision = fields(decision_snapshot(conn, row["decision_id"]),
+                          "baseline_model baseline_effort recommended_model recommended_effort history_level "
+                          "evidence_strength exploration_kind rationale catalog_version")
+        decision.update(fields(row, "override_reason selection_origin"))
+        count, truncated = stream_stats.get(row["round_id"], (None, None))
+        rounds.append(dict(row, decision=decision, stream_items=count, stream_truncated=truncated))
+        if (scope == "round" or single_prompt) and row["round_id"] != selected["round_id"]:
+            continue
+        if path := artifact_path(row, "prompt_file"):
+            with path.open(encoding="utf-8", errors="replace") as stream:
+                text = stream.read(120001)
+            prompts.append(dict(fields(row, tags), filename=path.name, text=text[:120000], truncated=len(text) > 120000))
     return detail
 
 
@@ -1933,7 +1957,7 @@ def monitor_quota(refresh):
 def handle_codex_monitor(args):
     limit = task_limit(args)
     scope = args.get("stream_scope", "goal")
-    if scope not in ("goal", "session"):
+    if scope not in ("goal", "round", "session"):
         raise ValueError("Invalid stream_scope")
     directories = agy_conversations.discover_agy_data_dirs(STATE_ROOT)
     detail = None
@@ -1943,11 +1967,7 @@ def handle_codex_monitor(args):
         link_conversations(conn, directories)
         with v2_store.transaction(conn, read_only=True):
             goals = sort_goals(v2_projection.list_projected_goals(conn))
-            gid = args.get("goal_id")
-            if not gid and args.get("task_id"):
-                row = conn.execute("SELECT goal_id FROM rounds WHERE task_id=? ORDER BY task_seq DESC LIMIT 1",
-                                   (args["task_id"],)).fetchone()
-                gid = row[0] if row else None
+            gid, rid = monitor_selection(conn, args)
             visible, selected, archived_count = [], None, 0
             for goal in goals:
                 archived = any(r["conversation_id"] and CONVERSATION_RESOLVER.is_archived(r["conversation_id"], directories)
@@ -1961,13 +1981,17 @@ def handle_codex_monitor(args):
                 if gid == goal["goal_id"]:
                     selected = summary
                     if args.get("include_detail"):
-                        detail = build_goal_detail(conn, goal, goals, scope)
+                        # Legacy session readers also switch between all of the goal's prompts locally.
+                        detail = build_goal_detail(conn, goal, goals, scope, rid,
+                                                   single_prompt=scope == "session" and "round_id" in args)
             stats = v2_projection.compute_v2_analytics(conn, catalog=catalog)
     active = sum(g["alive"] for g in visible)
     result = dict(schema_version=2, server_time=utc_now_iso(), active_count=active, total=len(visible),
                   archived_count=archived_count, goals=visible[:limit], selected_goal=selected, analytics=stats,
                   quota=monitor_quota(args.get("refresh_quota")), **preferences,
                   telemetry_dir=str(v2_store.v2_root(STATE_ROOT)))
+    if selected:
+        result["selected_round_id"] = rid or selected["latest_round"]["round_id"]
     lines = [f"Codex Monitor: {active} active, {len(visible)} total"]
     for item in result["goals"]:
         lines.append(f"[{item['goal_status']}] {item['title'] or item['goal_id']} · {item['latest_activity']}")
@@ -2075,9 +2099,10 @@ TOOL_DEFINITIONS = [
          strings("round_id task_id exec_generation"), visibility=SHARED, alternatives=("round_id", "task_id")),
     tool("codex_status", "List goals or inspect one goal and its rounds.",
          dict(strings("goal_id task_id round_id"), limit=LIMIT_INPUT), visibility=SHARED),
-    tool("codex_monitor", "Open the Codex Monitor with goal or shared-session detail.",
-         dict(strings("goal_id task_id"), limit=LIMIT_INPUT, include_detail=FALSE_INPUT, include_archived=FALSE_INPUT,
-              refresh_quota=FALSE_INPUT, stream_scope=choice(("goal", "session"), "goal")), visibility=SHARED),
+    tool("codex_monitor", "Open the Codex Monitor. Select a round by round_id (default latest) to inspect "
+         "its goal, its own activity or its session across goals.",
+         dict(strings("goal_id task_id round_id"), limit=LIMIT_INPUT, include_detail=FALSE_INPUT, include_archived=FALSE_INPUT,
+              refresh_quota=FALSE_INPUT, stream_scope=choice(("goal", "round", "session"), "goal")), visibility=SHARED),
     tool("codex_cleanup_worktree", "Remove a settled managed worktree and optionally its branch.",
          dict(strings("round_id task_id"), delete_branch=FALSE_INPUT, force=FALSE_INPUT),
          alternatives=("round_id", "task_id")),

@@ -135,7 +135,7 @@ Codex Castor gives you full visibility at **zero LLM tokens**:
 
 - **Antigravity Composer Widget** (`mcp/composer_widget.js`, `mcp/composer_bridge.py`): Adds a native status entry beside the Antigravity model selector to check live **5h / 7d Codex quota**, toggle **Fast mode**, and switch the default **permission policy** (`full_access`, `approve_for_me`, `workspace_write`, `read_only`) in one click.
 - **Codex Monitor MCP App** (`ui://codex-castor/monitor.html`): Open in the Antigravity side panel or full-page view via `codex_monitor`. Refreshes every 1 second while active and every 8 seconds when idle via `tools/call`.
-  - **Goals** groups runs by scope, including work that spans multiple sessions. Browse project history, filter by status or feedback, inspect prompts, reviews and activity by Goal or full session, and cancel a specific running round. Give optional **Pass/Fail** feedback with a cause, **Under/Right/Overkill** feedback on model fit, or use **Exclude** to omit a round from history retrieval and statistics.
+  - **Goals** shows each Goal’s token use, duration, round count and session count. Select a **Round** to inspect its configuration, prompt, activity and review, cancel a live run or rate quality (**Pass/Fail**) and fit (**Under/Right/Overkill**). Exclude one round or all rounds of a Goal from statistics and history retrieval. Open any round’s **Session** to read messages in order across Goals, even after a Goal moves to another session.
   - **Analytics** shows deliveries, clean first passes, repairs, overkill ratings, known token use and median Goal cost. The matrix groups rounds by task profile, model and effort. Observations highlight specification gaps, rework and untried models. These figures help you investigate outcomes and have no effect on execution.
 - **Zero-token Wakeup Hook** (`scripts/hook.py`) links conversations to rounds and displays the attempt, model, effort, intent, repair count, duration and tokens via `metadata.user_markdown`. It does not record user replies.
 - **Terminal Monitor**. Run `python3 scripts/watch.py` in a terminal, or `python3 ~/.gemini/config/codex-castor/watch.py` from any directory after installation. Add `--demo` to explore sample v2 goals. Use `1`/`2` for Goals and Analytics, arrows to navigate and filter (`All`, `Active`, `Needs review`, `Unrated`), and Enter to expand a project or open a goal. Use `p` and `l` for full prompts and message streams, `/` to search, `e` to record orthogonal feedback (`Pass/Fail`, cause, `Under/Right/Overkill`, exclude, note), `x` twice to cancel, `s` for execution defaults and routing policy, `r` to refresh quota, and `?` for all shortcuts. `--plain` selects the classic dashboard, `--once --json` emits a snapshot, and `--follow [TASK_ID]` tails events.
@@ -148,7 +148,7 @@ Codex Castor gives you full visibility at **zero LLM tokens**:
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/monitor-tasks-light.png">
     <img alt="Codex Monitor live tasks view in Antigravity" src="docs/assets/monitor-tasks-light.png" width="100%">
   </picture>
-  <sub><strong>Goals view</strong> — live progress, 5h/7d Codex quota, Goal cards, model &amp; effort badges, shared-session streams, and orthogonal Pass/Fail + Under/Right/Overkill + Exclude feedback.</sub>
+  <sub><strong>Goals view</strong> — track progress and 5h/7d quota, review individual rounds and follow their sessions.</sub>
 </div>
 
 <br>
@@ -298,7 +298,7 @@ All ten tools use `eager: true` in Antigravity (`timeoutSeconds: -1`). The stdio
 | `codex_status` | `off` | `model`, `app` | Optional `goal_id`, `task_id`, `round_id`, or `limit` (`20`). | One-off v2 Goal/Round inspection on explicit request or debugging. |
 | `codex_cancel` | `off` | `model`, `app` | `round_id` (preferred) or `task_id`, optional `exec_generation`. | Terminate an active Codex process safely by round and generation without altering reviews or Goal state. |
 | `codex_cleanup_worktree` | `off` | `model` | `round_id` or `task_id`. Optional `delete_branch` (`false`), `force` (`false`). | Remove a settled managed Git worktree after merge or discard. |
-| `codex_monitor` | `off` | `model`, `app` | Optional `goal_id`, `task_id`, `limit` (`20`), `include_detail`, `include_archived`, `refresh_quota`, `stream_scope` (`goal`/`session`). | Open the **Codex Monitor** MCP App or fetch Goal snapshots, shared-session streams, quota, analytics, settings, and the live routing catalog. |
+| `codex_monitor` | `off` | `model`, `app` | Optional `goal_id`, `task_id`, `round_id`, `limit` (`20`), `include_detail`, `include_archived`, `refresh_quota`, `stream_scope` (`goal` by default, `round` or `session`). | Open **Codex Monitor** or fetch a snapshot. With `include_detail`, select a round or its session by `round_id`. Defaults to the latest matching round. |
 
 ## What's included
 
@@ -308,7 +308,7 @@ All ten tools use `eager: true` in Antigravity (`timeoutSeconds: -1`). The stdio
 | [`mcp/v2_projection.py`](mcp/v2_projection.py) | Pure single-snapshot projection engine for Rounds, 8-branch Goal status, shared-session continuity, stratified analytics, and rebuildable exports. |
 | [`mcp/v2_routing.py`](mcp/v2_routing.py) | Live model catalog, task baselines, local history retrieval, policy checks and admission safeguards. |
 | [`mcp/server.py`](mcp/server.py) | Zero-dependency stdio MCP server exposing the 10 v2 tools, subprocess/worktree management, rollout runtime tracking, quota refresh, and Monitor snapshots. |
-| [`mcp/monitor.html`](mcp/monitor.html) | Self-contained MCP App (`ui://codex-castor/monitor.html`) with fixed-height Goal cards, orthogonal feedback controls, shared-session navigation, and stratified Analytics. |
+| [`mcp/monitor.html`](mcp/monitor.html) | Self-contained MCP App (`ui://codex-castor/monitor.html`) with Goal summaries, per-round feedback, session timelines and stratified Analytics. |
 | [`mcp/composer_widget.js`](mcp/composer_widget.js) · [`mcp/composer_bridge.py`](mcp/composer_bridge.py) | Antigravity chat composer widget and local bridge for live 5h/7d Codex quota, Fast mode toggle, and permission policy selector. |
 | [`mcp/telemetry.py`](mcp/telemetry.py) · [`mcp/agy_conversations.py`](mcp/agy_conversations.py) | Shared prompt/event/atomic-file utilities and Antigravity conversation archive link resolver. |
 | [`mcp/report.schema.json`](mcp/report.schema.json) | Six-field JSON Schema enforced on Codex's final handoff report. |

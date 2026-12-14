@@ -104,6 +104,15 @@ class MonitorAppTests(unittest.TestCase):
         self.assertNotIn("This goal", self.frame())
         self.assertEqual(self.app.stream_scope, "goal")
 
+    def test_can_leave_session_after_latest_round_moves_to_private_stream(self):
+        self.open_detail("Add keyboard")
+        self.key("l", "t")
+        self.app.refresh_sync()
+        self.app.detail["has_full_session_stream"] = False
+        self.assertIn("Full session", self.frame())
+        self.key("t")
+        self.assertEqual(self.app.stream_scope, "goal")
+
     def test_prompt_and_evaluation_attempt_selection(self):
         self.open_detail("Add keyboard")
         self.key("p", "[", "m", "y")

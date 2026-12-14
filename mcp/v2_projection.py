@@ -115,6 +115,8 @@ def project_goal(goal_row: dict, projected_rounds: list[dict], stop_events: list
         total[field], known[field] = _sums([(r.get("usage") or {}).get(field) for r in rounds])
     excluded = sum(bool(r["excluded"]) for r in rounds)
     sessions = list(dict.fromkeys(r["session_id"] for r in rounds if r.get("session_id")))
+    # A stream is stable even before Codex reports its session ID.
+    session_count = len({r["stream_key"] for r in rounds if r.get("stream_key")})
     trajectory = []
     for r in rounds:
         step = (r.get("effective_model"), r.get("effective_effort"))
@@ -131,7 +133,7 @@ def project_goal(goal_row: dict, projected_rounds: list[dict], stop_events: list
         excluded_count=excluded, any_excluded=bool(excluded), all_excluded=bool(rounds) and excluded == len(rounds),
         goal_stats_eligible=bool(rounds) and all(r["quality_stats_eligible"] for r in rounds),
         cost_stats_eligible=bool(rounds) and status != "open" and all(r["round_stats_eligible"] for r in rounds),
-        session_ids=sessions, crosses_sessions=len(sessions) > 1, model_trajectory=trajectory,
+        session_ids=sessions, session_count=session_count, crosses_sessions=session_count > 1, model_trajectory=trajectory,
         shared_session_goals=list(shared_session_goals),
         needs_attention=(status == "open" and reason in ("pending_review", "needs_repair", "blocked")
                          or (status != "stopped" and any(r["has_conflict"] for r in rounds))),

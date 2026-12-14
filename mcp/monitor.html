@@ -69,7 +69,7 @@ input::placeholder { color: var(--muted); }
 svg { flex: none; vertical-align: middle; }
 .mono, code, pre, time, .metric-value, td.numeric { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .masthead, .toolbar, .section-head, .row, .brand, .group, .status, .activity,
-.detail-bar, .title-row, .feedback-row, .chips, .stream-heading, .icon-button { display: flex; align-items: center; gap: 8px; }
+.detail-bar, .title-row, .goal-footer, .chips, .stream-heading, .icon-button { display: flex; align-items: center; gap: 8px; }
 .masthead, .toolbar, .section-head { justify-content: space-between; }
 .masthead { min-height: 58px; padding-block: 6px; flex-wrap: wrap; align-content: center; row-gap: 6px;
   border-bottom: 1px solid var(--line); background-image: var(--dots); background-size: 8px 8px; }
@@ -120,8 +120,8 @@ svg { flex: none; vertical-align: middle; }
 .section-head .row { gap: 7px; }
 .card-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .goal-card, .panel, .kpis > div, .empty { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; }
-.goal-card { min-width: 0; height: 308px; padding: 14px 15px; display: grid;
-  grid-template-rows: 38px 22px 22px 38px 34px 74px; gap: 10px; cursor: pointer;
+.goal-card { min-width: 0; min-height: 218px; padding: 14px 15px; display: grid;
+  grid-template-rows: minmax(37px,auto) minmax(37px,auto) auto minmax(32px,auto) 1fr; gap: 9px; cursor: pointer;
   transition: border-color .16s, box-shadow .16s; }
 .goal-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 4px 12px #0000000d; }
 .title-row { align-items: start; min-width: 0; gap: 7px; }
@@ -131,8 +131,10 @@ svg { flex: none; vertical-align: middle; }
 .card-meta, .card-meta > span { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .card-meta { gap: 10px; white-space: nowrap; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .card-meta .project-meta { flex: 1; }
-.card-model { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.card-model .model-pill { display: block; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.goal-footer { min-width: 0; gap: 4px 8px;
+  border-top: 1px solid var(--line); padding-top: 8px; font-size: 11.5px; color: var(--secondary); }
+.goal-footer button { font-size: 11.5px; min-height: 24px; padding: 2px 6px; }
+.goal-footer .muted { display: block; font-size: inherit; overflow-wrap: anywhere; }
 .project-meta span, .project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-group + .project-group { margin-top: 8px; }
 .project-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 11px 12px;
@@ -148,21 +150,12 @@ svg { flex: none; vertical-align: middle; }
 .preview-text { align-self: start; font-size: 12.5px; line-height: 1.48; color: var(--secondary); }
 .activity { min-width: 0; background: var(--subtle); border: 1px solid var(--line); border-radius: 7px; padding: 0 9px; color: var(--secondary); gap: 7px; }
 .activity-text { font-size: 12px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.activity .pill { font-size: 10px; padding: 1px 5px; }
+.activity strong { flex: none; font-size: 11.5px; }
 .excluded-card { opacity: .78; border-style: dashed; }
 .excluded-card:hover, .excluded-card:focus-within { opacity: 1; }
 .dot.delivered { background: var(--success); }
 .dot.needs_repair, .dot.blocked { background: var(--warning); }
 #filters button { font-size: 11px; font-weight: 500; padding-inline: 6px; }
-.feedback-footer { border-top: 1px solid var(--line); padding-top: 10px; display: grid;
-  grid-template-rows: 28px 26px; gap: 7px; cursor: default; min-width: 0; }
-.feedback-row { justify-content: space-between; min-width: 0; gap: 4px; white-space: nowrap; }
-.feedback-row:first-child { height: 28px; }
-.feedback-row:last-child { height: 26px; }
-.feedback-row button { font-size: 11px; padding: 0 5px; height: 23px; min-height: 0; white-space: nowrap; }
-.feedback-row .group { padding: 2px; gap: 0; }
-.feedback-row .muted { font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
-.feedback-row .cause { gap: 3px; font-size: 11px; color: var(--secondary); }
 button[data-source="orchestrator"] { border: 1px dashed var(--muted); color: var(--muted); }
 .group button[data-source="human"][data-value="pass"] { background: var(--success); color: var(--surface); border-color: transparent; }
 .group button[data-source="human"][data-value="fail"] { background: var(--danger); color: var(--danger-ink); border-color: transparent; }
@@ -170,21 +163,16 @@ button[data-source="orchestrator"] { border: 1px dashed var(--muted); color: var
 .exclude { color: var(--muted); margin-left: auto; background: transparent; border-color: transparent; flex: none; }
 .exclude[aria-pressed="true"], .exclude.partial { background: var(--subtle); border-color: var(--border); }
 .exclude:hover:not(.confirm) { background: var(--warm); border-color: var(--border); color: var(--warning); }
-.feedback-footer .group button:focus-visible { z-index: 1; }
-.shared-session, .evaluation-row, .note-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.shared-session button, .shared-session .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.shared-session { padding: 10px 0 0; }
+.evaluation-row, .note-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .evaluation-row > strong { min-width: 76px; font-weight: 550; }
 .evaluation-row > span { overflow-wrap: anywhere; }
-.note-row input { flex: 1; min-width: 0; }
+.note-row input { flex: 1 1 120px; min-width: 0; }
 .review, .audit { overflow-wrap: anywhere; padding: 12px 0; }
 .review { margin-bottom: 10px; border-bottom: 1px solid var(--line); }
 .audit summary { cursor: pointer; font-weight: 550; }
 .audit li { padding-block: 4px; }
 .panel .group, .reading-controls .group, .cause { flex-wrap: wrap; max-width: 100%; }
-.feedback-row .cause { flex-wrap: nowrap; }
 .evaluation-row button[aria-pressed="true"]:not(.group button) { background: var(--subtle); border-color: var(--muted); }
-.milestone.other { color: var(--muted); }
 .metric-value { overflow-wrap: anywhere; }
 .cancel { height: 26px; min-height: 26px; font-size: 11.5px; color: var(--warning);
   border-color: color-mix(in srgb, var(--warning) 48%, var(--border)); background: var(--surface); }
@@ -195,8 +183,7 @@ button[data-source="orchestrator"] { border: 1px dashed var(--muted); color: var
 .cancel.confirm:hover:not(:disabled), .exclude.confirm:hover:not(:disabled) {
   background: color-mix(in srgb, var(--warning) 88%, var(--text));
   border-color: color-mix(in srgb, var(--warning) 88%, var(--text)); }
-.card-model .cancel { margin-left: auto; flex: none; height: 22px; min-height: 22px; padding: 0 8px;
-  font-size: 11px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+.activity .cancel { flex: none; }
 .empty { padding: 28px; color: var(--secondary); background-image: var(--dots); background-size: 8px 8px; }
 .notice { padding: 8px 12px; color: var(--danger); background: var(--bad); border-radius: 6px; }
 body.overlay-open { overflow: hidden; min-height: 100dvh; }
@@ -213,7 +200,7 @@ body.overlay-open { overflow: hidden; min-height: 100dvh; }
   -webkit-backdrop-filter: blur(12px) saturate(1.1); backdrop-filter: blur(12px) saturate(1.1); }
 :root[data-theme="dark"] .sheet-panel { box-shadow: 0 22px 56px rgba(0,0,0,.55); }
 @keyframes sheet-in { from { opacity: .3; transform: translateY(5px); } }
-.sheet-header { flex: none; padding: 12px clamp(10px, 2vw, 24px); background: var(--surface); border-bottom: 1px solid var(--line); }
+.sheet-header { flex: none; max-height: 44%; overflow: auto; padding: 12px clamp(10px, 2vw, 24px); background: var(--surface); border-bottom: 1px solid var(--line); }
 .sheet-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 clamp(10px, 2vw, 24px) 16px; }
 #settings-layer .sheet-panel { max-width: 810px; }
 #settings-layer .sheet-header { position: sticky; top: 0; }
@@ -251,15 +238,15 @@ body.overlay-open { overflow: hidden; min-height: 100dvh; }
 .detail-bar { align-items: start; flex-wrap: wrap; }
 .reading-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .detail-name { flex: 1; min-width: 120px; overflow-wrap: anywhere; }
-.detail-name h2 { font-size: 18px; } .detail-name .row { flex-wrap: wrap; }
+.detail-name h2 { font-size: 18px; } .detail-name .chips { margin-top: 4px; } .detail-name .row { flex-wrap: wrap; }
 .secondary { color: var(--secondary); } .muted { color: var(--muted); font-size: 12px; }
 .panel { padding: 16px; margin-top: 12px; min-width: 0; }
-.config { display: grid; grid-template-columns: auto minmax(0,1fr); font-size: 12px; }
+.config { display: grid; grid-template-columns: fit-content(40%) minmax(0,1fr); font-size: 12px; }
 .config dt, .config dd { border-top: 1px solid var(--line); padding: 8px; overflow-wrap: anywhere; }
 .config dt { color: var(--secondary); padding-left: 0; }
 .chips { flex-wrap: wrap; gap: 5px; min-width: 0; } .chips > * { overflow-wrap: anywhere; }
 .chips > .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.metrics, .kpis { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.kpis { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .metric, .kpis > div { padding: 11px; min-width: 0; background: var(--subtle); border-radius: 7px; }
 .metric dt, .kpis dt, .breakdown dt { color: var(--secondary); font-size: 11.5px; }
 .metric-value { display: block; font-size: 17px; letter-spacing: -.035em; margin: 3px 0; }
@@ -273,9 +260,35 @@ th, td { padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap
 .stream-viewport { height: 360px; overflow: auto; padding-right: 4px; }
 .full-prompt { font-size: 14px; }
 .full-prompt .prose > pre { max-height: none; }
-.sheet-header .prompt-tabs { margin: 10px 0 0; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
-.sheet-header .prompt-tabs button { flex: none; }
-.prompt-tabs { margin-bottom: 8px; flex-wrap: wrap; }
+.goal-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; color: var(--secondary);
+  margin-top: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.goal-scope { margin: 12px 0 0; color: var(--secondary); overflow-wrap: anywhere; }
+.inspector { margin-top: 10px; overflow-wrap: anywhere; }
+.inspector summary { width: fit-content; color: var(--secondary); cursor: pointer; font-size: 12px; font-weight: 550; }
+.inspector[open] summary { margin-bottom: 8px; }
+.round-list { display: grid; gap: 4px; max-height: 255px; overflow: auto; padding: 3px; margin: -3px; }
+.round-choice { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); text-align: start;
+  padding: 8px 10px; gap: 6px 12px; font-size: 12px; border-color: transparent; background: var(--subtle);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.round-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--wash); }
+.round-choice[aria-pressed="true"] strong { color: var(--accent); }
+.round-choice > span { display: grid; align-content: start; gap: 1px; }
+.round-choice .muted { font-weight: 400; font-size: 11.5px; }
+.round-choice .warning { color: var(--warning); }
+.round-context { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; }
+.round-context button { overflow-wrap: anywhere; }
+.inspector h3 { margin: 12px 0 6px; }
+.round-heading strong { overflow-wrap: anywhere; }
+.round-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.history-round { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap;
+  padding: 10px 0 6px; border-bottom: 1px solid var(--line); }
+.history-round button { color: var(--accent); background: transparent; text-align: left;
+  border: none; padding: 0; overflow-wrap: anywhere; }
+.history-round button:hover { text-decoration: underline; }
+.history-round .muted { margin-left: auto; }
+@media (min-width: 840px) {
+  .round-choice { grid-template-columns: 1fr 1.55fr 1.25fr 1.25fr; }
+}
 .prose { line-height: 1.6; overflow-wrap: anywhere; }
 .prose > * { max-width: 78ch; } .prose > * + * { margin-top: .65em; }
 .prose h3 { font-size: 16px; } .prose h4, .prose h5 { margin-bottom: 0; font-size: 14px; }
@@ -288,10 +301,10 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
 .prompt-surface .prose code, .prompt-surface .output { background: var(--surface); border: 1px solid var(--line); }
 .prompt-surface .output code { background: transparent; border: 0; padding: 0; }
 .skeleton { height: 42px; background: var(--subtle); border-radius: 6px; }
-.stream { display: grid; gap: 7px; }
+.stream { display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; }
 .event { min-width: 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; }
-.stream-heading { min-width: 0; overflow-wrap: break-word; }
-.stream-heading > strong { flex: 1; min-width: 0; }
+.stream-heading { min-width: 0; overflow-wrap: anywhere; flex-wrap: wrap; }
+.stream-heading > strong { flex: 1 1 80px; min-width: 0; }
 .stream-heading time { font-size: 11px; color: var(--muted); }
 .event summary { cursor: pointer; }
 .event summary .stream-heading { display: inline-flex; flex: 1; width: calc(100% - 20px); max-width: calc(100% - 20px); vertical-align: middle; }
@@ -314,7 +327,6 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
 }
 @media (min-width: 720px) {
   .config { grid-template-columns: auto minmax(0,1fr) auto minmax(0,1fr); }
-  .metrics { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
 @media (min-width: 1040px) {
   .card-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
@@ -324,7 +336,6 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
   .masthead .brand { gap: 4px; }
   .project-toggle { gap: 5px; padding-inline: 8px; }
   .project-info { font-size: 10px; }
-  .feedback-row button { padding-inline: 4px; }
   #filters { gap: 0; }
   #filters button { padding-inline: 4px; }
   .goal-card { padding-inline: 10px; } .cancel { padding-inline: 5px; }
@@ -365,7 +376,7 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
       <button type="button" id="all" aria-pressed="true">All</button>
       <button type="button" id="active" aria-pressed="false"><span>Active</span></button>
       <button type="button" id="needs-review" aria-pressed="false">Needs review</button>
-      <button type="button" id="unrated" aria-pressed="false">Unrated</button>
+      <button type="button" id="unrated" aria-pressed="false">Unrated fit</button>
       <button type="button" id="excluded" aria-pressed="false">Excluded</button>
     </div>
   </div>
@@ -497,6 +508,7 @@ let refreshInFlight = false;
 let refreshQueued = false;
 let generation = 0;
 let receivedResult = false;
+let hostInput = null;
 
 function post(message) {
   parentWindow.postMessage({jsonrpc: "2.0", ...message}, parentOrigin);
@@ -565,9 +577,7 @@ function matches(goal, name) {
   if (name === "needs-review") return goal.needs_attention === true;
   if (name === "excluded") return !!(goal.all_excluded || goal.any_excluded);
   if (name !== "unrated") return true;
-  const target = goal.head_deliverable || goal.latest_round;
-  return !goal.alive && !goal.all_excluded && ["completed", "failed", "cancelled", "interrupted"].includes(target?.exec_status)
-    && target.effective_fit === "unknown";
+  return goal.unrated_count > 0;
 }
 
 function setSnapshot(data, {detailOnly = false, settingsCurrent = true} = {}) {
@@ -592,8 +602,12 @@ function setSnapshot(data, {detailOnly = false, settingsCurrent = true} = {}) {
     adoptSettings(data);
   }
   telemetryDir = data.telemetry_dir || telemetryDir;
-  if (selected && data.goal_detail?.goal_id === selected && data.goal_detail.stream_scope === detailState.streamScope) {
-    detail = data.goal_detail;
+  const incoming = data.goal_detail;
+  if (selected && incoming?.goal_id === selected && incoming.stream_scope === streamScope() &&
+      (!detailState.roundId || incoming.selected_round_id === detailState.roundId)) {
+    detail = incoming;
+    // Keep the inspected round stable when a new dispatch arrives during polling.
+    detailState.roundId = incoming.selected_round_id;
   }
   receivedResult = true;
   if (confirmation && !goals.some(g => isConfirming(confirmation.action, g))) clearConfirm();
@@ -607,6 +621,16 @@ function schedule() {
   }
 }
 
+function streamScope() {
+  return subView === "session" || subView === "goal" ? subView : "round";
+}
+function monitorRequest() {
+  if (!selected) return {limit: 200};
+  const args = {limit: 0, goal_id: selected, include_detail: true, stream_scope: streamScope()};
+  if (detailState.roundId) args.round_id = detailState.roundId;
+  if (detailState.includeArchived) args.include_archived = true;
+  return args;
+}
 async function refresh() {
   if (preview) { demoRefresh(); return; }
   if (!ready || disposed) return;
@@ -616,7 +640,7 @@ async function refresh() {
   const requestGeneration = generation;
   const requestSettingsRevision = settingsRevision;
   try {
-    const args = selected ? {limit: 0, goal_id: selected, include_detail: true, stream_scope: detailState.streamScope} : {limit: 200};
+    const args = monitorRequest();
     const result = await call("codex_monitor", args);
     if (disposed || requestGeneration !== generation) return;
     const data = toolPayload(result);
@@ -1020,9 +1044,18 @@ function statusBadge(status) {
   pill.append(node("i", "dot " + status), cap(status));
   return pill;
 }
-function clockFor(goal) {
+function goalDuration(goal) {
+  if (goal.alive) return clockFor(goal, true);
+  const partial = goal.total_duration_seconds == null && goal.known_duration_seconds != null;
+  return (partial ? "≥ " : "") + readableDuration(goal.known_duration_seconds);
+}
+function clockOffset(goal, cumulative) {
+  const previous = cumulative ? goal.known_duration_seconds || 0 : 0;
+  return previous + (goal.elapsed ?? 0) - (goal.receivedAt ?? performance.now()) / 1000;
+}
+function clockFor(goal, cumulative = false) {
   const el = node("time", "mono");
-  el.dataset.clock = (goal.elapsed ?? 0) - (goal.receivedAt ?? performance.now()) / 1000;
+  el.dataset.clock = clockOffset(goal, cumulative);
   return el;
 }
 function tick() {
@@ -1033,15 +1066,15 @@ function tick() {
     el.textContent = digits.map(n => String(n).padStart(2, "0")).join(":");
   }
 }
-function switchView(next, id = "") {
+function switchView(next, id = "", {roundId = null, includeArchived = false, history = "", initial = null} = {}) {
   const previous = selected;
   if (view === "goals" && next === "detail") listScroll = window.scrollY;
   view = next;
   selected = id;
-  subView = "";
+  subView = history;
   generation++;
   clearConfirm();
-  detail = null;
+  detail = initial;
   missingSelected = false;
   sectionKeys.clear();
   detailView.replaceChildren();
@@ -1049,10 +1082,10 @@ function switchView(next, id = "") {
   byId("sub-heading").replaceChildren();
   byId("sub-body").replaceChildren();
   detailView.scrollTop = 0;
-  detailState = {round: null, evalRoundId: null, streamScope: "goal", raw: false, filter: "All", opened: new Set()};
+  detailState = {roundId, includeArchived, raw: false, filter: "All", opened: new Set()};
   render();
   if (next === "detail") {
-    byId("back")?.focus({preventScroll: true});
+    byId(subView ? "back-sub" : "back")?.focus({preventScroll: true});
   } else if (previous) {
     window.scrollTo(0, listScroll);
     const card = [...goalsView.querySelectorAll(".goal-card")].find(el => el.dataset.goal === previous && el.offsetWidth);
@@ -1060,7 +1093,8 @@ function switchView(next, id = "") {
       el.dataset.project === projectName(goals.find(t => t.goal_id === previous) || {}));
     (card || group?.firstChild || byId("show-goals")).focus({preventScroll: true});
   }
-  refresh();
+  if (initial) schedule();
+  else refresh();
 }
 function cancelButton(goal, compact) {
   const b = button("", event => {
@@ -1074,10 +1108,10 @@ function cancelButton(goal, compact) {
   b.update = current => {
     goal = current;
     const confirm = isConfirming("cancel", goal);
-    const label = confirm ? "Confirm" : compact ? "Cancel" : "Cancel task";
+    const label = confirm ? "Confirm cancel" : "Cancel round " + goal.active_round.goal_seq;
     if (b.textContent !== label) {
       b.textContent = label;
-      b.setAttribute("aria-label", confirm ? "Confirm cancel" : "Cancel task");
+      b.setAttribute("aria-label", label);
     }
     b.classList.toggle("confirm", confirm);
     b.disabled = cancelling === goal.goal_id;
@@ -1094,7 +1128,8 @@ function syncCancel(container, goal, compact) {
 function isConfirming(action, goal) {
   if (confirmation?.action !== action || confirmation.goal.goal_id !== goal.goal_id) return false;
   if (action === "cancel") return sameRound(goal, confirmation.goal);
-  return !partiallyExcluded(goal) && !!goal.all_excluded === !!confirmation.goal.all_excluded;
+  return !partiallyExcluded(goal) && goal.round_count === confirmation.goal.round_count &&
+    !!goal.all_excluded === !!confirmation.goal.all_excluded;
 }
 function startConfirm(action, goal) {
   clearConfirm();
@@ -1133,6 +1168,7 @@ async function cancel(goal) {
 
 function saveFeedback(goal, args) {
   const id = goal.goal_id;
+  const target = args.round_id || id;
   feedbackQueue = feedbackQueue.then(async () => {
     try {
       if (preview) demoFeedback(args);
@@ -1151,12 +1187,12 @@ function saveFeedback(goal, args) {
         analytics = data.analytics;
       }
       if ("note" in args && feedbackDrafts.get(args.round_id) === args.note) feedbackDrafts.delete(args.round_id);
-      feedbackMessage(id, "Saved ✓");
+      feedbackMessage(target, "Saved");
       generation++;
       refresh();
     } catch (error) {
-      feedbackMessage(id, error.message);
-      if (selected === id || goal.all_excluded || goal.head_deliverable?.human_quality === "fail") showNotice(error.message);
+      feedbackMessage(target, error.message);
+      showNotice(error.message);
     }
   });
 }
@@ -1168,10 +1204,10 @@ function feedbackMessage(id, message) {
     if (feedbackMessages.get(id) === entry) { feedbackMessages.delete(id); render(); }
   }, 1800);
 }
-function axisGroup(goal, round, axis, compact, disabled) {
+function axisGroup(goal, round, axis, disabled) {
   const quality = axis === "quality";
-  const values = quality ? [["pass", compact ? "✓ Pass" : "Pass"], ["fail", compact ? "✗ Fail" : "Fail"]] :
-    [["underpowered", compact ? "Under" : "Underpowered"], ["right_sized", compact ? "Right" : "Right-sized"], ["overkill", "Overkill"]];
+  const values = quality ? [["pass", "Pass"], ["fail", "Fail"]] :
+    [["underpowered", "Underpowered"], ["right_sized", "Right-sized"], ["overkill", "Overkill"]];
   const active = quality ? round?.human_quality : round?.effective_fit;
   const hint = quality && !["pass", "fail"].includes(active) &&
     ({passed: "pass", rejected: "fail"})[round?.effective_acceptance];
@@ -1202,32 +1238,24 @@ function causeSelector(goal, delivery) {
   return el;
 }
 const partiallyExcluded = goal => goal.any_excluded && !goal.all_excluded;
-function feedbackFooter(goal) {
-  const footer = node("div", "feedback-footer");
-  footer.addEventListener("click", event => event.stopPropagation());
-  const delivery = goal.head_deliverable;
-  const fitTarget = delivery || goal.latest_round;
-  const first = node("div", "feedback-row"), second = node("div", "feedback-row");
-  first.append(axisGroup(goal, delivery, "quality", true, !delivery || goal.alive),
-    axisGroup(goal, fitTarget, "fit", true, !fitTarget || goal.alive));
-  if (delivery?.human_quality === "fail") {
-    const causes = causeSelector(goal, delivery);
-    if (goal.alive) causes.querySelectorAll("button").forEach(b => b.disabled = true);
-    second.append(causes);
-  } else {
-    const text = goal.all_excluded ? "Excluded from stats and examples" : feedbackMessages.get(goal.goal_id)?.message ||
-      (delivery?.has_conflict ? "Conflict · You vs Gemini" : delivery?.human_note ||
-       (!delivery ? "No deliverable" : (delivery.orchestrator_review ? "Reviewed by Gemini" :
-         delivery.review_status === "waived" ? "Review waived" :
-         delivery.review_status === "pending" ? "No review recorded" : "Reviewed by you") +
-         (delivery.effective_fit === "unknown" ? " · Fit unrated" : "")));
-    const summary = node("span", "muted", text);
-    summary.title = text;
-    second.append(summary);
-  }
+function goalFooter(goal) {
+  const footer = node("div", "goal-footer");
+  const count = (n, name) => n + " " + name + (n === 1 ? "" : "s");
+  const shared = new Set(goal.shared_session_goals.map(p => p.stream_key)).size;
+  const sessions = shared === goal.session_count ? count(shared, "shared session") :
+    count(goal.session_count, "session") + (shared ? " (" + shared + " shared)" : "");
+  const summary = node("span", "", count(goal.round_count, "round") + " · " + sessions);
+  const notes = [];
+  if (goal.risk_level === "high") notes.push("High risk");
+  if (goal.unrated_count) notes.push(goal.unrated_count + " unrated for fit");
+  const message = feedbackMessages.get(goal.goal_id)?.message || notes.join(" · ");
+  if (message) summary.append(node("span", "muted", message));
+  footer.append(summary);
   const partial = partiallyExcluded(goal);
-  const label = partial ? `${goal.excluded_count}/${goal.round_count} excl` : goal.all_excluded ? "Excluded" : "Exclude";
-  const exclude = button(label, () => {
+  const label = partial ? `${goal.excluded_count}/${goal.round_count} excluded` :
+    goal.all_excluded ? "Include all rounds" : "Exclude all rounds";
+  const exclude = button(label, event => {
+    event.stopPropagation();
     if (partial) switchView("detail", goal.goal_id);
     else if (!isConfirming("exclude", goal)) {
       exclude.focus({preventScroll: true});
@@ -1241,18 +1269,15 @@ function feedbackFooter(goal) {
   exclude.dataset.focus = "exclude";
   exclude.update = () => {
     const confirm = isConfirming("exclude", goal);
-    const text = confirm ? "Confirm" : label;
+    const text = confirm ? (goal.all_excluded ? "Confirm include all" : "Confirm exclude all") : label;
     if (exclude.textContent === text) return;
     exclude.textContent = text;
     exclude.classList.toggle("confirm", confirm);
-    if (confirm) exclude.setAttribute("aria-label", goal.all_excluded ? "Confirm include" : "Confirm exclude");
-    else exclude.removeAttribute("aria-label");
   };
-  exclude.title = partial ? "Manage exclusions by attempt" :
-    goal.all_excluded ? "Include in statistics and future examples" : "Exclude from statistics and future examples";
-  pressed(exclude, goal.all_excluded);
-  second.append(exclude);
-  footer.append(first, second);
+  exclude.title = partial ? "Manage exclusions by round" :
+    goal.all_excluded ? "Include every round of this goal in statistics and future examples" :
+    "Exclude every round of this goal from statistics and future examples";
+  footer.append(exclude);
   return footer;
 }
 function pill(label, title, cls = "") {
@@ -1274,7 +1299,7 @@ function goalCard(goal) {
   const name = node("h3", "", goal.title || goal.goal_id);
   name.title = name.textContent;
   title.append(node("i", "dot " + status), name);
-  if (goal.round_count > 1) title.append(pill(goal.round_count + "r"));
+  title.append(pill(statusNames[status], enumLabel(goal.status_reason)));
   const arrow = icon("chevron-right"); arrow.classList.add("chevron");
   title.append(arrow);
   const meta = node("div", "card-meta");
@@ -1284,21 +1309,16 @@ function goalCard(goal) {
     meta.append(el);
   };
   metric("folder", node("span", "", projectName(goal)), "project-meta");
-  metric("layers", goalTokens(goal) == null ? "—" : compactNumber.format(goalTokens(goal)));
-  metric("clock", goal.alive ? clockFor(goal) : readableDuration(goal.known_duration_seconds));
-  if (goal.shared_session_goals.length) meta.append(pill("Shared session", `Shared session · ${new Set(goal.shared_session_goals.map(p => p.goal_id)).size + 1} goals`));
-  if (goal.crosses_sessions) meta.append(pill(goal.session_ids.length + "s", `Spans ${goal.session_ids.length} sessions`));
-  const model = node("div", "card-model");
-  const route = [latest.effective_model || "—", latest.effective_effort || "—"].join(" · ");
-  model.append(pill(route, goal.model_trajectory.length > 1 ? goal.model_trajectory.map(step => step.join(" · ")).join(" → ") : route, "model-pill"));
-  if (latest.fast_mode) model.append(pill("Fast", "", "fast-pill"));
-  if (goal.risk_level === "high") model.append(pill("High risk"));
+  const partial = goal.total_usage?.total_tokens == null && goalTokens(goal) != null;
+  metric("layers", goalTokens(goal) == null ? "— tokens" :
+    (partial ? "≥ " : "") + compactNumber.format(goalTokens(goal)) + " tokens");
+  metric("clock", goalDuration(goal));
   const activity = node("div", "activity");
-  activity.append(icon(goal.alive ? "terminal" : "message", 14), node("span", "activity-text", goal.latest_activity || "—"),
-    pill(statusNames[status], enumLabel(goal.status_reason)));
+  activity.append(node("strong", "muted", "Round " + latest.goal_seq),
+    node("span", "activity-text", goal.latest_activity || enumLabel(latest.exec_status)));
   activity.title = goal.latest_activity || "";
-  card.append(title, meta, model, node("p", "preview-text", goal.scope_summary || goal.prompt_preview || "No scope recorded."),
-    activity, feedbackFooter(goal));
+  card.append(title, node("p", "preview-text", goal.scope_summary || "No scope recorded."), meta,
+    activity, goalFooter(goal));
   return card;
 }
 function groupTitle(name, count) {
@@ -1321,10 +1341,10 @@ function renderCards(grid, members) {
       card?.replaceWith(updated);
       card = updated;
     }
-    syncCancel(card.querySelector(".card-model"), goal, true);
+    syncCancel(card.querySelector(".activity"), goal, true);
     card.querySelector('[data-focus="exclude"]').update();
     const clock = card.querySelector("[data-clock]");
-    if (clock) clock.dataset.clock = goal.elapsed - goal.receivedAt / 1000;
+    if (clock) clock.dataset.clock = clockOffset(goal, true);
     if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
     if (focused && focused !== document.activeElement) {
       ([...card.querySelectorAll("[data-focus]")].find(b => b.dataset.focus === focused.dataset.focus) || card).focus({preventScroll: true});
@@ -1508,53 +1528,132 @@ function detailHeader(goal) {
     chips.append(pill(enumLabel(goal.goal_status) + " · " + enumLabel(goal.status_reason)),
       pill(enumLabel(goal.work_kind)), pill(enumLabel(goal.complexity)));
     if (goal.risk_level === "high") chips.append(pill("High risk"));
-    name.append(chips);
+    const totals = node("div", "goal-summary");
+    const duration = node("span");
+    duration.append(goalDuration(goal), " total");
+    const known = goal.total_usage?.total_tokens == null && goalTokens(goal) != null;
+    totals.append(node("span", "", projectName(goal)), node("span", "",
+      number(goalTokens(goal)) + (known ? " known tokens" : " tokens")), duration,
+      node("span", "", goal.session_count + (goal.session_count === 1 ? " session" : " sessions")));
+    name.append(chips, totals);
   }
   bar.append(back, name);
   return bar;
 }
-function ranges(numbers) {
-  const runs = [];
-  for (const n of numbers) {
-    const last = runs.at(-1);
-    if (last && last[1] + 1 === n) last[1] = n;
-    else runs.push([n, n]);
-  }
-  return runs.map(([a,b]) => a === b ? "r" + a : `r${a}–r${b}`).join(", ");
+function inspector(label, key) {
+  const box = node("details", "inspector");
+  box.append(node("summary", "", label));
+  rememberOpen(box, key);
+  return box;
 }
-function sharedSessions(goal) {
-  const container = node("div");
-  const peers = detail.shared_session_goals;
-  for (const stream of new Set(peers.map(peer => peer.stream_key))) {
-    const shared = peers.filter(peer => peer.stream_key === stream);
-    const own = detail.rounds.filter(r => r.stream_key === stream);
-    const bar = node("div", "shared-session");
-    bar.append(node("strong", "", "Shared session " + (shared[0].session_id || stream).slice(0, 10)),
-      pill(`● ${goal.title || goal.goal_id} (${ranges(own.map(r => r.task_seq))})`));
-    for (const peer of shared) {
-      const chip = button(`${peer.title || peer.goal_id} (${ranges(peer.task_seqs)})`, () => switchView("detail", peer.goal_id));
-      chip.dataset.focus = peer.goal_id;
-      bar.append(chip);
-    }
-    container.append(bar);
-  }
-  return container;
+function fieldList(pairs) {
+  const list = node("dl", "config");
+  for (const [name, value] of pairs) list.append(node("dt", "", name), node("dd", "", value ?? "—"));
+  return list;
 }
-function configuration(goal, round) {
-  const section = panel("Configuration");
-  const config = detail.config;
-  const fields = node("dl", "config");
-  const pair = (label, value) => fields.append(node("dt", "", label), node("dd", "", value || "—"));
-  pair("Goal ID", goal.goal_id);
-  pair("Project / Repo", goal.project + " · " + goal.repo_key);
-  pair("Profile", [enumLabel(goal.work_kind), enumLabel(goal.complexity),
-    enumLabel(goal.risk_level) + " risk", ...goal.specialty.map(enumLabel)].join(" · "));
-  pair("Session ID", config.session_id);
-  pair("Workspace", config.effective_workdir || config.requested_workdir);
-  pair("Worktree", config.worktree_info?.branch || (config.worktree_info?.enabled ? config.base_commit : "Direct workspace"));
-  pair("Schedule", [localTime(goal.created_at), goal.alive ? "Live" : localTime(goal.latest_round.finished_at)].join(" → "));
-  pair("Permissions", enumLabel(config.effective_permission_mode || config.permission_mode));
-  section.append(fields, node("h3", "", "Routing Decision · Attempt " + round.goal_seq));
+function tokenBreakdown(usage) {
+  const breakdown = node("dl", "breakdown");
+  for (const [name, key] of [["Input", "input_tokens"], ["Cached input", "cached_input_tokens"],
+      ["Output", "output_tokens"], ["Reasoning output", "reasoning_output_tokens"]]) {
+    const item = node("div");
+    item.append(node("dt", "", name), node("dd", "", number(usage?.[key])));
+    breakdown.append(item);
+  }
+  return breakdown;
+}
+function goalOverview(goal) {
+  const section = node("div");
+  if (goal.scope_summary) section.append(node("p", "goal-scope", goal.scope_summary));
+  if (goal.stop_reason) section.append(node("p", "banner", enumLabel(goal.stop_kind) + " · " + goal.stop_reason));
+  const info = inspector("Goal details and total usage", "goal-info");
+  info.append(fieldList([
+    ["Goal ID", goal.goal_id], ["Repository", goal.repo_key], ["Created", localTime(goal.created_at)],
+    ["Profile", [enumLabel(goal.work_kind), enumLabel(goal.complexity), enumLabel(goal.risk_level) + " risk",
+      ...goal.specialty.map(enumLabel)].join(" · ")],
+    ["Quality reworks", goal.quality_rework_count], ["Excluded rounds", goal.excluded_count]
+  ]), tokenBreakdown(goal.known_usage));
+  if (!goal.cost_complete) info.append(node("p", "muted", "Totals include only recorded usage and time."));
+  section.append(info);
+  return section;
+}
+function sessionId(round) {
+  return round.session_id || detail.rounds.find(r => r.stream_key === round.stream_key && r.session_id)?.session_id ||
+    detail.shared_session_goals.find(p => p.stream_key === round.stream_key && p.session_id)?.session_id;
+}
+function sessionName(round) {
+  const id = sessionId(round);
+  if (id) return "Session " + id.slice(0, 10);
+  const streams = [...new Set(detail.rounds.map(r => r.stream_key))];
+  return "Session " + (streams.indexOf(round.stream_key) + 1) + " (ID unavailable)";
+}
+const roundLabel = round => "Round " + round.goal_seq;
+const roundIntent = round => (round.retry_of_round_id ? "Retry · " : "") + enumLabel(round.intent);
+const routeLabel = round => [round.effective_model || "—", round.effective_effort || "—"].join(" · ");
+function roundList() {
+  if (detail.rounds.length === 1) return node("div");
+  const section = panel("Rounds");
+  section.firstChild.append(historyButton("goal", "View goal history"));
+  const list = node("div", "round-list");
+  list.setAttribute("role", "group");
+  list.setAttribute("aria-label", "Select a round in this goal");
+  for (const r of detail.rounds) {
+    const choice = button("", () => selectRound(r.round_id), "round-choice");
+    choice.dataset.focus = "round-" + r.round_id;
+    pressed(choice, r.round_id === detailState.roundId);
+    const pair = (label, value, highlight = false) => {
+      const cell = node("span");
+      cell.append(node("strong", "", label), node("span", highlight ? "muted warning" : "muted", value));
+      choice.append(cell);
+    };
+    const live = ["reserved", "running"].includes(r.exec_status);
+    const review = r.has_conflict ? "Review conflict" : !r.has_deliverable ? enumLabel(r.exec_status) :
+      enumLabel(r.effective_acceptance === "unknown" ? r.review_status : r.effective_acceptance);
+    pair(roundLabel(r), roundIntent(r));
+    pair(routeLabel(r), live ? "Live" : number(r.usage?.total_tokens) + " tokens · " + readableDuration(r.duration_seconds));
+    pair(sessionName(r), "Session round " + r.task_seq);
+    pair(review, r.excluded ? "Excluded" : r.mixed_scope ? "Mixed scope" : live ? "In progress" :
+      "Fit · " + fitLabel(r.effective_fit), r.has_conflict || r.excluded);
+    list.append(choice);
+  }
+  section.append(list);
+  return section;
+}
+function selectRound(id) {
+  if (detailState.roundId === id) return;
+  clearConfirm();
+  detailState.roundId = id;
+  generation++;
+  for (const viewport of detailView.querySelectorAll(".prompt-surface, .stream-viewport")) viewport.scrollTop = 0;
+  render();
+  refresh();
+}
+function roundPanel(goal, round) {
+  const section = panel("Goal round " + round.goal_seq + " · " + roundIntent(round));
+  const context = node("div", "round-context");
+  const shared = detail.shared_session_goals.some(p => p.stream_key === round.stream_key);
+  const open = historyButton("session", "View " + sessionName(round).replace(/^Session/, "session"));
+  open.title = sessionId(round) || "View activity in this session";
+  context.append(node("span", "secondary", (shared ? "Shared session" : "Session") + " round " + round.task_seq), open);
+  section.firstChild.append(context);
+  const active = goal.active_round?.round_id === round.round_id;
+  const usage = round.usage;
+  const stats = round.excluded || round.mixed_scope ? "Excluded" : active ? "In progress" :
+    goal.goal_status === "open" || goal.stop_kind === "abandoned" ? "Usage & fit" : "Included";
+  const facts = node("div", "round-heading");
+  facts.append(statusBadge(round.exec_status), node("strong", "", routeLabel(round)));
+  if (round.fast_mode) facts.append(pill("Fast", "", "fast-pill"));
+  facts.append(node("span", "secondary", number(usage?.total_tokens) + " tokens"),
+    active ? clockFor(goal) : node("span", "secondary", readableDuration(round.duration_seconds)));
+  section.append(facts);
+  if (round.error_message) section.append(node("p", "banner", round.error_message));
+  const info = inspector("Execution details and routing", "execution-" + round.round_id);
+  info.append(fieldList([
+    ["Round ID", round.round_id], ["Session ID", sessionId(round)],
+    ["Started", localTime(round.started_at)], ["Finished", active ? "Live" : localTime(round.finished_at)],
+    ["Workspace", round.effective_workdir || round.requested_workdir],
+    ["Worktree", round.worktree_info?.branch || (round.worktree_info?.enabled ? round.base_commit : "Direct workspace")],
+    ["Permissions", enumLabel(round.effective_permission_mode || round.permission_mode)], ["Statistics", stats]
+  ]), tokenBreakdown(usage));
   const d = round.decision;
   const routes = node("dl", "config");
   for (const [label, source, badges] of [["Baseline", d, []], ["Recommended", d, [d.history_level, d.exploration_kind]],
@@ -1565,7 +1664,8 @@ function configuration(goal, round) {
     if (label === "Selected" && round.override_reason) value.append(node("span", "secondary", round.override_reason));
     routes.append(node("dt", "", label), value);
   }
-  section.append(routes);
+  info.append(node("h3", "", "Routing decision"), routes);
+  section.append(info);
   return section;
 }
 function metricGrid(cls, tiles) {
@@ -1578,40 +1678,6 @@ function metricGrid(cls, tiles) {
     grid.append(tile);
   }
   return grid;
-}
-function attemptLabel(r) {
-  return "Attempt " + r.goal_seq + (detail.shared_session_goals.length ? ` (Session r${r.task_seq})` : "");
-}
-function runtimePanel(goal) {
-  const section = panel("Runtime & Attempts");
-  const u = goal.known_usage;
-  const cached = u.input_tokens && u.cached_input_tokens != null ? percent(u.cached_input_tokens / u.input_tokens) + " cached" : "";
-  section.append(metricGrid("metrics", [
-    ["Goal Status", enumLabel(goal.goal_status), enumLabel(goal.stop_kind || goal.status_reason)],
-    ["Duration", goal.alive ? clockFor(goal) : readableDuration(goal.known_duration_seconds), goal.cost_complete ? "" : "Partial"],
-    ["Total Tokens", number(u.total_tokens), cached],
-    ["Attempts", goal.round_count + (goal.round_count === 1 ? " attempt" : " attempts"), goal.quality_rework_count + " quality reworks"]
-  ]));
-  const breakdown = node("dl", "breakdown");
-  for (const [name, key] of [["Input", "input_tokens"], ["Cached input", "cached_input_tokens"],
-      ["Output", "output_tokens"], ["Reasoning output", "reasoning_output_tokens"]]) {
-    const item = node("div");
-    item.append(node("dt", "", name), node("dd", "", number(u[key])));
-    breakdown.append(item);
-  }
-  const session = value => goal.crosses_sessions ? [value] : [];
-  const rows = detail.rounds.map(r => {
-    const intent = node("span", "", enumLabel(r.intent));
-    if (r.retry_of_round_id) intent.append(" ", pill("Retry"));
-    return [attemptLabel(r), ...session(r.session_id), intent, r.effective_model + " · " + r.effective_effort,
-      readableDuration(r.duration_seconds), number(r.usage?.total_tokens), enumLabel(r.exec_status),
-      enumLabel(r.effective_acceptance === "unknown" ? r.review_status : r.effective_acceptance), fitLabel(r.effective_fit),
-      r.excluded || r.mixed_scope ? pill("Excluded") : ["reserved", "running"].includes(r.exec_status) ? "Live" :
-      goal.goal_status === "open" || goal.stop_kind === "abandoned" ? "Usage & fit" : "Included"];
-  });
-  section.append(breakdown, dataTable(["Attempt", ...session("Session"), "Intent", "Model · Effort",
-    "Duration", "Tokens", "Exec", "Review", "Fit", "Stats"], rows));
-  return section;
 }
 const reviewActions = {
   accept_final: ["Accepted final", "accepted final delivery"],
@@ -1652,7 +1718,7 @@ function formatAuditEvent(e) {
       text = e.fit === "clear" ? "You cleared tier fit rating" : `You rated tier fit as ${fitLabel(e.fit)}`;
       break;
     case "human_exclude":
-      text = e.excluded ? "You excluded this attempt from stats and examples" : "You included this attempt in stats and examples";
+      text = e.excluded ? "You excluded this round from stats and examples" : "You included this round in stats and examples";
       break;
     case "human_note":
       text = e.note === "" ? "You cleared the note" : `You ${e.revision > 1 ? "updated" : "added"} a note: "${e.note}"`;
@@ -1680,8 +1746,6 @@ function auditHistory(round) {
 }
 function evaluationControls(goal, round) {
   const box = node("div");
-  if (detail.rounds.length > 1) box.append(choiceGroup("Evaluation attempt",
-    detail.rounds.map(r => [r.round_id, "Attempt " + r.goal_seq]), round.round_id, id => setOption("evalRoundId", id)));
   const review = node("div", "review");
   review.append(node("h3", "", "Gemini Independent Review"));
   const r = round.orchestrator_review;
@@ -1699,15 +1763,15 @@ function evaluationControls(goal, round) {
     box.append(row);
   };
   const active = ["reserved", "running"].includes(round.exec_status);
-  line("Quality", axisGroup(goal, round, "quality", false, active || !round.has_deliverable),
+  line("Quality", axisGroup(goal, round, "quality", active || !round.has_deliverable),
     ...(round.human_quality === "fail" ? [causeSelector(goal, round)] : []));
-  line("Tier Fit", axisGroup(goal, round, "fit", false, active),
+  line("Tier Fit", axisGroup(goal, round, "fit", active),
     node("span", "muted", "Gemini can consider this feedback on similar tasks."));
-  const toggle = button((round.excluded ? "✓ " : "") + "Exclude this round", () =>
+  const toggle = button(round.excluded ? "Include this round" : "Exclude this round", () =>
     saveFeedback(goal, {round_id: round.round_id, excluded: !round.excluded}));
   toggle.dataset.focus = "exclude-round";
-  pressed(toggle, round.excluded);
-  line("Statistics", toggle, node("span", "muted", "Omit this round from statistics and future examples."));
+  line("Statistics", toggle, node("span", "muted", round.excluded ?
+    "Excluded from statistics and future examples." : "Exclusion also removes this round from future examples."));
   return box;
 }
 function noteEditor(goal, round) {
@@ -1730,7 +1794,9 @@ function noteEditor(goal, round) {
     event.preventDefault();
     if (!input.dataset.composing) saveFeedback(goal, {round_id: id, note: input.value});
   });
-  row.append(label, input, save, node("span", "muted"));
+  const receipt = node("span", "muted");
+  receipt.setAttribute("role", "status");
+  row.append(label, input, save, receipt);
   return row;
 }
 function loading(section, label) {
@@ -1752,13 +1818,10 @@ function choiceGroup(label, values, current, choose) {
 
 function setOption(key, value) {
   detailState[key] = value;
-  if (key === "round" || key === "filter" || key === "streamScope") {
-    const prompt = key === "round";
-    const viewport = document.querySelector(prompt ? ".prompt-surface" : ".stream-viewport");
+  if (key === "filter") {
+    const viewport = subView ? byId("sub-body") : detailView.querySelector(".stream-viewport");
     if (viewport) viewport.scrollTop = 0;
-    if (subView) byId("sub-body").scrollTop = 0;
   }
-  if (key === "streamScope") { generation++; refresh(); }
   render();
 }
 async function copyText(text) {
@@ -1772,9 +1835,21 @@ async function copyText(text) {
     if (!ok) throw new Error("Copy unavailable in this host.");
   }
 }
+function currentRound() {
+  return detail?.rounds.find(r => r.round_id === detailState.roundId);
+}
+function scopeReady() {
+  return detail?.stream_scope === streamScope() && detail.selected_round_id === detailState.roundId;
+}
 function currentPrompt() {
-  const prompts = detail?.prompts || [];
-  return prompts.find(p => p.round_id === detailState.round) || prompts[0];
+  return detail?.prompts.find(p => p.round_id === detailState.roundId);
+}
+function historyButton(kind, label) {
+  const b = button(label, () => setSubView(kind), "icon-button");
+  b.append(icon("chevron-right", 13));
+  b.id = b.dataset.focus = "expand-" + kind;
+  b.setAttribute("aria-haspopup", "dialog");
+  return b;
 }
 function fullViewButton(kind) {
   const label = kind === "prompt" ? "prompt" : "message stream";
@@ -1802,23 +1877,10 @@ function promptControls() {
   return controls;
 }
 
-function appendRoundTabs(parent) {
-  const prompts = detail.prompts;
-  if (prompts.length > 1 || (prompts.length && detail.shared_session_goals.length)) {
-    const tabs = choiceGroup("Prompt attempt", prompts.map(p => [p.round_id, attemptLabel(p)]),
-      currentPrompt().round_id, v => setOption("round", v));
-    if (detail.crosses_sessions) prompts.forEach((p, i) => {
-      const index = detail.rounds.findIndex(r => r.round_id === p.round_id);
-      if (index > 0 && detail.rounds[index - 1].stream_key !== detail.rounds[index].stream_key)
-        tabs.children[i].append(" ", pill("New session"));
-    });
-    tabs.classList.add("prompt-tabs"); parent.append(tabs);
-  }
-}
 function promptContent(full = false) {
   const surface = node("div", full ? "full-prompt" : "prompt-surface");
   if (!full) surface.tabIndex = 0;
-  if (!detail) return loading(surface, "prompt");
+  if (!scopeReady()) return loading(surface, "prompt");
   const current = currentPrompt();
   if (!current) { surface.append(node("p", "muted", "No prompt recorded.")); return surface; }
   surface.append(detailState.raw ? node("pre", "", current.text) : markdown(current.text));
@@ -1826,20 +1888,40 @@ function promptContent(full = false) {
   return surface;
 }
 function promptPanel() {
-  const section = panel("Prompt");
+  const section = panel("Prompt · " + roundLabel(currentRound()));
   const controls = promptControls();
   controls.append(fullViewButton("prompt"));
   section.firstChild.append(controls);
-  appendRoundTabs(section);
   section.append(promptContent());
   return section;
 }
+function historyMarker(item) {
+  const row = node("div", "history-round");
+  const current = item.round_id === detailState.roundId;
+  const peer = item.other_goal;
+  if (subView === "session") {
+    row.append(node("strong", "", "Session round " + item.task_seq));
+  }
+  const source = peer ? peer.title || peer.goal_id : detail.title || detail.goal_id;
+  const label = subView === "session" ? source + " · Goal round " + item.goal_seq : roundLabel(item);
+  const link = button(label, () => {
+    if (current) setSubView("");
+    else switchView("detail", item.goal_id, {roundId: item.round_id, includeArchived: !!peer || detailState.includeArchived});
+  });
+  link.dataset.focus = "open-" + item.round_id;
+  link.title = "Open " + label;
+  row.append(link);
+  if (subView === "goal") {
+    const round = detail.rounds.find(r => r.round_id === item.round_id);
+    row.append(node("span", "secondary", sessionName(round) + " · Session round " + item.task_seq));
+  }
+  if (current) row.append(node("span", "muted", "Selected round"));
+  return row;
+}
 function streamRow(item, key) {
   const meta = item.meta || {};
-  if (item.kind === "session_reset") return node("div", "milestone", "New Codex session");
-  if (item.kind === "round_start" && item.other_goal) return node("div", "milestone other",
-    `Session r${item.task_seq} · Other goal: ${item.other_goal.title || item.other_goal.goal_id}`);
-  if (["round_start", "turn_status"].includes(item.kind)) {
+  if (item.kind === "round_start") return historyMarker(item);
+  if (item.kind === "turn_status") {
     const text = item.title + (meta.usage ? " · " + number(meta.usage.total_tokens) + " tokens" : "");
     return node("div", "milestone", text);
   }
@@ -1912,37 +1994,43 @@ function streamControls() {
   const controls = node("div", "reading-controls");
   controls.append(choiceGroup("Stream filter", ["All", "Messages", "Commands", "Files"].map(k => [k,k]),
     detailState.filter, k => setOption("filter", k)));
-  if (detail.has_full_session_stream === true) controls.append(choiceGroup("Stream scope",
-    [["goal", "This goal"], ["session", "Full session"]], detailState.streamScope, k => setOption("streamScope", k)));
   return controls;
 }
-const streamItemCount = () => detail.messages.filter(m => !["session_reset", "round_start"].includes(m.kind)).length;
-function streamPanel() {
-  const section = panel("Message Stream");
-  const controls = node("div", "reading-controls");
-  controls.append(streamControls(), fullViewButton("stream"));
-  if (detail) section.firstChild.replaceChildren(groupTitle("Message Stream", streamItemCount()));
+function streamItems() {
+  if (!scopeReady()) return [];
+  const kinds = {Messages: ["message", "report", "error"], Commands: ["command"], Files: ["file_change"]};
+  return detail.messages.filter(item => {
+    if (item.kind === "session_reset") return false;
+    if (item.kind === "round_start") return streamScope() !== "round";
+    return detailState.filter === "All" || kinds[detailState.filter].includes(item.kind);
+  });
+}
+function streamPanel(items) {
+  const section = panel("Message stream · " + roundLabel(currentRound()));
+  const controls = streamControls();
+  controls.append(fullViewButton("stream"));
   section.firstChild.append(controls);
-  section.append(streamContent());
+  section.append(streamContent(items));
   return section;
 }
-function streamContent(full = false) {
-  const data = detail;
+function streamContent(items, full = false) {
   const section = node("div", full ? "full-stream" : "stream-viewport");
   if (!full) section.tabIndex = 0;
-  if (!data) return loading(section, "messages");
-
-  if (data.messages_truncated) section.append(node("p", "muted", "Showing recent stream items"));
+  if (!scopeReady()) return loading(section, "messages");
+  if (detail.messages_truncated) section.append(node("p", "muted", "Showing recent items from each round."));
   const stream = node("div", "stream");
-  const kinds = {Messages: ["message", "report", "error"], Commands: ["command"], Files: ["file_change"]};
-  for (const item of data.messages) {
-    if (detailState.filter !== "All" && !["round_start", "session_reset", ...kinds[detailState.filter]].includes(item.kind)) continue;
+  let empty = true;
+  const appendEmpty = () => stream.append(node("p", "muted", detailState.filter === "All" ?
+    "No activity recorded." : "No matching stream items."));
+  for (const item of items) {
+    if (item.kind === "round_start" && empty && stream.childElementCount) appendEmpty();
+    empty = item.kind === "round_start";
     const key = item.stream_id || item.round_id + "-" + item.kind;
     const row = streamRow(item, key);
     row.dataset.streamKey = key;
     stream.append(row);
   }
-  if (!stream.childElementCount) stream.append(node("p", "muted", "No matching stream items."));
+  if (empty) appendEmpty();
   section.append(stream);
   return section;
 }
@@ -1967,12 +2055,12 @@ function detailSection(id, dependencies, build, parent = detailView) {
   const anchor = scrollTop && Array.from(old?.querySelectorAll("[data-stream-key]") || [])
     .find(row => row.getBoundingClientRect().bottom > top);
   const anchorTop = anchor ? anchor.getBoundingClientRect().top - top : 0;
-  const positions = [...(old?.querySelectorAll(".table-scroll, .output, .prompt-tabs") || [])]
+  const positions = [...(old?.querySelectorAll(".table-scroll, .output, .round-list") || [])]
     .map(n => [n.scrollLeft, n.scrollTop]);
   const el = build(); el.id = id;
   if (old) old.replaceWith(el); else parent.append(el);
   sectionKeys.set(id, key);
-  el.querySelectorAll(".table-scroll, .output, .prompt-tabs").forEach((n, i) => {
+  el.querySelectorAll(".table-scroll, .output, .round-list").forEach((n, i) => {
     if (positions[i]) [n.scrollLeft, n.scrollTop] = positions[i];
   });
   if (scrollTop) {
@@ -1990,26 +2078,25 @@ function detailSection(id, dependencies, build, parent = detailView) {
   if (focusKey) [...el.querySelectorAll("[data-focus]")].find(n => n.dataset.focus === focusKey)?.focus({preventScroll: true});
   return el;
 }
-function subHeader(goal) {
-  const header = node("header");
+function subHeader(goal, round) {
   const bar = node("div", "detail-bar");
   const back = button("Back", () => setSubView(""), "icon-button");
-  back.id = "back-sub"; back.dataset.focus = "back-sub"; back.prepend(icon("arrow-left", 14));
+  back.id = back.dataset.focus = "back-sub"; back.prepend(icon("arrow-left", 14));
   const name = node("div", "detail-name");
-  const line = node("div", "row");
-  const title = node("h2", "", subView === "prompt" ? "Prompt" : "Message Stream");
+  const titles = {prompt: "Prompt", stream: "Message stream", goal: "Goal history",
+    session: round ? sessionName(round) : "Session"};
+  const title = node("h2", "", titles[subView]);
   title.id = "sub-title";
-  line.append(title);
-  if (subView === "stream" && detail) line.append(node("span", "pill", number(streamItemCount())));
-  name.append(line, node("p", "muted", goal?.title || selected));
+  const context = subView === "session" ? "Activity in session order" :
+    (subView === "goal" ? "" : roundLabel(round) + " · ") + (goal?.title || selected);
+  name.append(title, node("p", "muted", context));
   bar.append(back, name, subView === "prompt" ? promptControls() : streamControls());
-  header.append(bar);
-  if (subView === "prompt") appendRoundTabs(header);
-  return header;
+  return bar;
 }
 function setSubView(next) {
   const previous = subView;
   if (previous === next) return;
+  const oldScope = streamScope();
   captureDisclosures(previous ? subLayer : detailView);
   clearConfirm();
   subView = next;
@@ -2021,64 +2108,69 @@ function setSubView(next) {
   }
   render();
   (next ? byId("back-sub") : byId("expand-" + previous))?.focus({preventScroll: true});
+  if (streamScope() !== oldScope) { generation++; refresh(); }
 }
 
 function renderDetail(goal) {
-  const promptKey = [detail?.prompts, detailState.round, detailState.raw, detail?.crosses_sessions, detail?.shared_session_goals];
-  const streamHeaderKey = [detailState.filter, detailState.streamScope, detail?.has_full_session_stream, detail?.messages.length];
-  const streamKey = [streamHeaderKey, detail?.messages, detail?.messages_truncated];
-  if (subView && !detail) {
+  const round = currentRound();
+  const id = detailState.roundId;
+  const promptKey = [id, scopeReady(), currentPrompt(), detailState.raw];
+  const items = streamItems();
+  const streamKey = [id, scopeReady(), detailState.filter, items, detail?.messages_truncated];
+  if (subView && missingSelected) {
     subView = "";
     subLayer.hidden = true;
     detailLayer.inert = false;
   }
-  if (subView && detail) {
+  if (subView) {
     captureDisclosures(subLayer);
     const prompt = subView === "prompt";
-    detailSection("reading-header", [subView, goal?.title, prompt ? promptKey : streamHeaderKey],
-      () => subHeader(goal), byId("sub-heading"));
+    detailSection("reading-header", [subView, goal?.title, round && sessionName(round), prompt ? promptKey : detailState.filter],
+      () => subHeader(goal, round), byId("sub-heading"));
     detailSection("reading-body", [subView, prompt ? promptKey : streamKey],
-      () => prompt ? promptContent(true) : streamContent(true), byId("sub-body"));
+      () => prompt ? promptContent(true) : streamContent(items, true), byId("sub-body"));
     return;
   }
   captureDisclosures(detailView);
-  const header = detailSection("detail-header", [goal?.goal_id, goal?.title, goal?.goal_status, goal?.status_reason, missingSelected],
+  const header = detailSection("detail-header", [goal?.goal_id, goal?.title, goal?.goal_status, goal?.status_reason, goal?.alive,
+    goal?.session_count, goal?.known_usage, goal?.total_usage, goal?.known_duration_seconds, goal?.total_duration_seconds, missingSelected],
     () => detailHeader(goal), byId("detail-heading"));
-  syncCancel(header, goal, false);
-  if (!goal || !detail) {
+  const clock = header.querySelector("[data-clock]");
+  if (clock) clock.dataset.clock = clockOffset(goal, true);
+  if (!goal || !round) {
     detailView.replaceChildren();
     if (!missingSelected) loading(detailView, "goal");
     return;
   }
   detailView.querySelector(":scope > .skeleton")?.remove();
-  const rows = detail.rounds;
-  const round = rows.find(r => r.round_id === detailState.evalRoundId) ||
-    rows.find(r => r.round_id === goal.head_deliverable?.round_id) || rows.at(-1);
-  detailState.evalRoundId = round.round_id;
-  if (detail.shared_session_goals.length) {
-    const bar = detailSection("shared-sessions", [detail.shared_session_goals, rows.length], () => sharedSessions(goal));
-    if (detailView.firstChild !== bar) detailView.prepend(bar);
-  } else byId("shared-sessions")?.remove();
-  detailSection("configuration", [detail.config, round.round_id, goal.status_reason, goal.latest_round.finished_at],
-    () => configuration(goal, round));
-  const runtime = detailSection("runtime", [goal.goal_status, goal.status_reason, goal.stop_kind, goal.known_usage, goal.known_duration_seconds,
-    goal.cost_complete, rows.map(r => [r.round_id, r.exec_status, r.duration_seconds, r.usage, r.revision_heads, r.effective_model, r.effective_effort])],
-    () => runtimePanel(goal));
-  const clock = runtime.querySelector("[data-clock]");
-  if (clock) clock.dataset.clock = goal.elapsed - goal.receivedAt / 1000;
-  const evaluation = detailSection("evaluation", goal.goal_id, () => panel("Evaluation"));
-  detailSection("evaluation-controls", [rows.length, round.round_id, round.exec_status, round.revision_heads, goal.stop_kind],
+  detailSection("overview", [goal.scope_summary, goal.stop_kind, goal.stop_reason, goal.known_usage, goal.cost_complete,
+    goal.quality_rework_count, goal.excluded_count], () => goalOverview(goal));
+  const oldList = byId("rounds");
+  const list = detailSection("rounds", [id, detail.shared_session_goals, detail.rounds.map(r => [r.round_id, r.session_id,
+    r.exec_status, r.duration_seconds, r.usage, r.revision_heads, r.effective_model, r.effective_effort, r.review_status])], roundList);
+  if (!oldList) {
+    const active = list.querySelector('[aria-pressed="true"]');
+    const viewport = list.querySelector(".round-list");
+    if (active) viewport.scrollTop = active.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 3;
+  }
+  const execution = detailSection("execution", [round, sessionId(round), goal.goal_status, goal.stop_kind, detail.shared_session_goals],
+    () => roundPanel(goal, round));
+  syncCancel(execution.querySelector(".round-heading"), goal.active_round?.round_id === id ? goal : null, false);
+  const liveClock = execution.querySelector("[data-clock]");
+  if (liveClock) liveClock.dataset.clock = clockOffset(goal, false);
+  const evaluation = detailSection("evaluation", id, () => panel("Review & feedback · " + roundLabel(round)));
+  detailSection("evaluation-controls", [id, round.exec_status, round.revision_heads, goal.stop_kind],
     () => evaluationControls(goal, round), evaluation);
   // The note form has its own lifetime. No snapshot replaces a composing input.
-  const form = detailSection("note-editor", round.round_id, () => noteEditor(goal, round), evaluation);
+  const form = detailSection("note-editor", id, () => noteEditor(goal, round), evaluation);
   const input = form.querySelector("input");
-  if (document.activeElement !== input && !input.dataset.composing && !feedbackDrafts.has(round.round_id)) {
+  if (document.activeElement !== input && !input.dataset.composing && !feedbackDrafts.has(id)) {
     input.value = round.human_note ?? "";
   }
-  form.lastChild.textContent = feedbackMessages.get(goal.goal_id)?.message || "";
-  detailSection("audit", [round.round_id, round.assessment_history], () => auditHistory(round), evaluation);
+  form.lastChild.textContent = feedbackMessages.get(id)?.message || "";
+  detailSection("audit", [id, round.assessment_history], () => auditHistory(round), evaluation);
   detailSection("prompt", promptKey, promptPanel);
-  detailSection("stream", streamKey, streamPanel);
+  detailSection("stream", streamKey, () => streamPanel(items));
 }
 
 function renderAnalytics() {
@@ -2129,7 +2221,7 @@ function renderAnalytics() {
 function renderFilterCounts() {
   byId("all").textContent = `All (${total})`;
   byId("needs-review").textContent = `Needs review (${goals.filter(g => matches(g, "needs-review")).length})`;
-  byId("unrated").textContent = `Unrated (${goals.filter(g => matches(g, "unrated")).length})`;
+  byId("unrated").textContent = `Unrated fit (${goals.filter(g => matches(g, "unrated")).length})`;
   byId("excluded").textContent = `Excluded (${goals.filter(g => matches(g, "excluded")).length})`;
   const active = byId("active");
   active.lastElementChild.textContent = `Active (${count})`;
@@ -2180,6 +2272,17 @@ function stop() {
   pending.clear();
 }
 
+function hostTarget(args, data) {
+  if (!data.selected_goal) return null;
+  const goalId = data.selected_goal.goal_id;
+  const incoming = data.goal_detail;
+  const roundId = args.round_id || data.selected_round_id || incoming?.selected_round_id || data.selected_goal.latest_round.round_id;
+  const history = ["session", "goal"].includes(args.stream_scope) ? args.stream_scope : "";
+  const initial = incoming?.goal_id === goalId && incoming.selected_round_id === roundId &&
+    incoming.stream_scope === (history || "round") ? incoming : null;
+  return {goalId, roundId, includeArchived: !!args.include_archived, history, initial};
+}
+
 window.addEventListener("message", event => {
   const msg = event.data;
   if (preview || disposed || event.source !== parentWindow || msg?.jsonrpc !== "2.0") return;
@@ -2190,21 +2293,25 @@ window.addEventListener("message", event => {
   } else if (msg.method === "ui/notifications/host-context-changed") {
     hostContext(msg.params);
   } else if (msg.method === "ui/notifications/tool-input") {
-    const candidate = msg.params?.arguments?.goal_id;
-    const next = typeof candidate === "string" ? candidate : "";
-    if (next !== selected) switchView(next ? "detail" : "goals", next);
+    hostInput = msg.params?.arguments || {};
   } else if (msg.method === "ui/notifications/tool-result") {
     const data = toolPayload(msg.params);
+    const input = hostInput;
+    hostInput = null;
     const detailOnly = !!data?.selected_goal && data.goals?.length === 0;
     if (msg.params?.isError || !setSnapshot(data, {detailOnly})) {
       showNotice(msg.params?.content?.[0]?.text || "Could not load the monitor result.");
     } else {
       showNotice("");
-      if (selected && !detail) refresh();
+      const target = input && hostTarget(input, data);
+      if (target) switchView("detail", target.goalId, target);
+      else if (input && selected) switchView("goals");
+      else if (selected && !detail) refresh();
       else if (!selected && data.goals.length < Math.min(data.total || 0, 200)) refresh();
       else schedule();
     }
   } else if (msg.method === "ui/notifications/tool-cancelled") {
+    hostInput = null;
     showNotice(msg.params?.reason || "The host cancelled the initial monitor request.");
   } else if (!msg.method && msg.id === 1 && !ready) {
     if (msg.error) { showNotice(msg.error.message || "Monitor initialization failed."); return; }
@@ -2251,7 +2358,7 @@ function demoGoals() {
     const review = action && {action, verification_result: action === "reject" ? "verified_fail" : "verified_pass",
       lesson: options.lesson};
     const r = {goal_id: id, round_id: id + "-" + seq, exec_generation: "preview-" + id, goal_seq: seq, task_seq: step,
-      session_id: session, stream_key: session, started_at: stamp(age), finished_at: duration == null ? null : stamp(age-duration),
+      session_id: session, stream_key: session, permission_mode: "workspace_write", started_at: stamp(age), finished_at: duration == null ? null : stamp(age-duration),
       exec_status: duration == null ? "running" : "completed", duration_seconds: duration, has_deliverable: duration != null,
       usage: tokens == null ? null : {total_tokens: tokens, input_tokens: tokens * .8, output_tokens: tokens * .2,
         cached_input_tokens: tokens * .6, reasoning_output_tokens: tokens * .1},
@@ -2267,6 +2374,7 @@ function demoGoals() {
     return r;
   }
   function goal(goal_id, title, scope_summary, work_kind, complexity, rounds, project = "Atlas") {
+    for (const r of rounds) r.effective_workdir = "/workspace/" + project;
     return {goal_id, title, scope_summary, project, work_kind, complexity, rounds, created_at: rounds[0].started_at,
       repo_key: "git:/workspace/" + project, risk_level: complexity === "heavy" ? "high" : "normal", specialty: []};
   }
@@ -2277,13 +2385,13 @@ function demoGoals() {
         {fast_mode: true, latest_activity: "Running integration tests for saved views"})]),
     goal("shortcuts", "Document the new keyboard shortcuts",
       "Add examples for multi-select, focus restoration and opening a result in a new pane.", "test_chore", "light",
-      [attempt("shortcuts", 1, "c97d8031", 3, 600, 64, 18300, "accept_final", "overkill",
+      [attempt("shortcuts", 1, "c97d8031", 2, 1250, 64, 18300, "accept_final", "overkill",
         {human_quality: "pass", model: "gpt-6-luna", effort: "max"})]),
     goal("search", "Add fuzzy search to the command palette",
       "Rank results by filename and path, with matched characters highlighted in the results list.", "implement", "standard",
       [attempt("search", 1, "c97d8031", 1, 1400, 250, 36700, "accept_phase", "right_sized"),
-       attempt("search", 2, "c97d8031", 2, 1050, 134, 21500, "accept_final", null,
-        {lesson: "Include a test for identical filenames in different folders."})]),
+       attempt("search", 2, "d872c73e", 1, 1050, 134, 21500, "accept_final", null,
+        {effort: "high", lesson: "Include a test for identical filenames in different folders."})]),
     goal("repair", "Recover interrupted batch imports",
       "Resume each import at the last committed record. The duplicate-row regression still needs a fix.", "fix", "heavy",
       [attempt("repair", 1, "a57ce181", 1, 3400, 420, 98300, "reject", "underpowered",
@@ -2342,8 +2450,19 @@ function demoSummary(g) {
     const values = rows.map(r => r.usage?.[key]).filter(v => v != null);
     known[key] = values.length ? values.reduce((a,b) => a+b) : null;
   }
-  const session_ids = [...new Set(rows.map(r => r.session_id))];
-  const peers = sample.filter(p => p !== g && p.rounds.some(r => session_ids.includes(r.session_id)));
+  const session_ids = [...new Set(rows.map(r => r.session_id).filter(Boolean))];
+  const streams = [...new Set(rows.map(r => r.stream_key))];
+  const shared_session_goals = [];
+  for (const stream_key of streams) {
+    for (const p of sample) {
+      if (p.goal_id === g.goal_id) continue;
+      const peers = p.rounds.filter(r => r.stream_key === stream_key);
+      if (peers.length) shared_session_goals.push({goal_id: p.goal_id, title: p.title, stream_key,
+        session_id: peers[0].session_id, task_seqs: peers.map(r => r.task_seq)});
+    }
+  }
+  const unrated_count = rows.filter(r => !r.excluded && !r.mixed_scope && !["running", "reserved"].includes(r.exec_status)
+    && r.effective_fit === "unknown").length;
   return {...g, latest_round: last, head_deliverable: head, active_round: alive ? last : null, alive,
     status_reason: reason, goal_status: reason === "accepted" ? "delivered" : "open",
     needs_attention: ["needs_repair", "pending_review"].includes(reason) || rows.some(r => r.has_conflict),
@@ -2352,33 +2471,34 @@ function demoSummary(g) {
     all_excluded: excluded === rows.length, any_excluded: !!excluded, cost_complete: !!known.total_tokens,
     elapsed_seconds: (Date.now() - Date.parse(last.started_at)) / 1000,
     known_duration_seconds: rows.reduce((n,r) => n + r.duration_seconds, 0),
-    session_ids, crosses_sessions: session_ids.length > 1, model_trajectory: rows.map(r => [r.effective_model, r.effective_effort]),
-    shared_session_goals: peers.map(p => ({goal_id: p.goal_id, title: p.title, stream_key: last.stream_key,
-      session_id: last.session_id, task_seqs: p.rounds.map(r => r.task_seq)}))};
+    total_duration_seconds: alive ? null : rows.reduce((n,r) => n + r.duration_seconds, 0),
+    total_usage: alive ? null : known, session_ids, session_count: streams.length, crosses_sessions: streams.length > 1,
+    shared_session_goals, unrated_count};
 }
 function demoDetail(g) {
-  const last = g.latest_round, scope = detailState.streamScope;
-  const timeline = scope === "session" ? sample.flatMap(p => p.rounds).filter(r => r.stream_key === last.stream_key)
-    .sort((a,b) => a.task_seq - b.task_seq) : g.rounds;
+  const selected = g.rounds.find(r => r.round_id === detailState.roundId) || g.latest_round;
+  const scope = streamScope();
+  const timeline = scope === "session" ? sample.flatMap(p => p.rounds).filter(r => r.stream_key === selected.stream_key)
+    .sort((a,b) => a.task_seq - b.task_seq) : scope === "round" ? [selected] : g.rounds;
   const messages = [];
   let previous;
   for (const r of timeline) {
     const owner = sample.find(p => p.goal_id === r.goal_id);
     const item = (kind, title, body = "", meta = {}) => messages.push({kind, title, body, meta,
-      stream_id: r.round_id + "-" + kind, round_id: r.round_id, task_seq: r.task_seq,
+      stream_id: r.round_id + "-" + kind, round_id: r.round_id, task_seq: r.task_seq, goal_seq: r.goal_seq,
+      goal_id: r.goal_id, session_id: r.session_id,
       other_goal: owner.goal_id !== g.goal_id ? owner : null, status: "completed", ts: r.started_at});
     if (previous && previous !== r.stream_key) item("session_reset", "New Codex session");
     previous = r.stream_key;
-    item("round_start", "Attempt " + r.goal_seq + " · " + r.intent);
+    item("round_start", "Round " + r.goal_seq + " · " + r.intent);
     item("message", "Assistant", "I’ll check the existing tests for **" + owner.title + "**.");
     item("command", "python3 -m unittest discover", "Ran 32 tests in 1.2s · OK", {exit_code: 0});
     item("file_change", "Changed 2 files", "", {files: [{path: "src/workspace.py", kind: "update"}, {path: "tests/test_workspace.py", kind: "update"}]});
     if (r.has_deliverable) item("report", "Final Report", r.latest_activity || "Changes verified.", {status: "completed"});
   }
-  return {...g, messages, config: {session_id: last.session_id, effective_workdir: "/workspace/" + g.project,
-    permission_mode: "workspace_write"}, stream_scope: scope, has_full_session_stream: !!g.shared_session_goals.length,
-    prompts: g.rounds.map(r => ({...r, text: "# " + g.title + "\n\n" + g.scope_summary +
-      (r.goal_seq > 1 ? "\n\n## Follow-up\nCover the regression with a focused test." : "")}))};
+  return {...g, messages, selected_round_id: selected.round_id, stream_scope: scope,
+    prompts: (scope === "goal" ? g.rounds : [selected]).map(r => ({round_id: r.round_id, text: "# " + g.title +
+      "\n\n" + g.scope_summary + (r.goal_seq > 1 ? "\n\n## Follow-up\nCover the regression with a focused test." : "")}))};
 }
 function demoAnalytics(all, models = []) {
   const ratio = (n,d) => d ? n/d : null;
@@ -2527,7 +2647,7 @@ if (preview) {
   demoRefresh();
   if (sample.some(t => t.goal_id === params.get("goal"))) {
     switchView("detail", params.get("goal"));
-    if (["prompt", "stream"].includes(params.get("sub"))) setSubView(params.get("sub"));
+    if (["prompt", "stream", "session", "goal"].includes(params.get("sub"))) setSubView(params.get("sub"));
   }
 } else {
   render();

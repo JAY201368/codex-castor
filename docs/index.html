@@ -267,7 +267,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
           <article>
             <h3>Codex Monitor MCP App</h3>
             <p>Open <code>ui://codex-castor/monitor.html</code> via <code>codex_monitor</code> in the Antigravity side panel or full-page view. It refreshes via <code>tools/call</code> every 1s while active and every 8s when idle.</p>
-            <p><strong>Goals</strong> groups work by scope and lets you inspect each round’s activity, prompts and reviews. Filter by project, activity or feedback. You can cancel a live run, rate quality or model fit, add a note or exclude a round.</p>
+            <p><strong>Goals</strong> shows total tokens, duration, rounds and sessions per Goal. Select a round to see its configuration, prompt, activity and review, rate quality or model fit, or open its session. You can exclude one round or all rounds of a Goal.</p>
             <p><strong>Analytics</strong> shows known token use, judged outcomes and fit by task, model and effort. Open and abandoned Goals stay out of quality comparisons.</p>
           </article>
           <article>
@@ -283,8 +283,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
         </div>
         <div class="monitor-gallery">
           <figure class="plate-frame">
-            <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1198" alt="Codex Monitor Goals view in Antigravity" loading="lazy">
-            <figcaption><strong>Goals view</strong> shows progress, quota, activities, reviews and optional feedback.</figcaption>
+            <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1658" alt="Codex Monitor Goals view in Antigravity" loading="lazy">
+            <figcaption><strong>Goals view</strong> tracks progress and quota. Each round links to its own session.</figcaption>
           </figure>
           <figure class="plate-frame">
             <img class="screenshot-frame" src="assets/monitor-analytics-light.png" width="1920" height="1080" alt="Codex Monitor Analytics view showing the Model × Reasoning Effort matrix" loading="lazy">
@@ -793,15 +793,16 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article class="ledger-panel" id="tool-monitor">
             <header class="instrument-title"><h3>codex_monitor</h3><span class="mode off">background: off</span></header>
-            <p>Open Codex Monitor or read its snapshot of Goals, settings, quota, the model catalog and analytics. Inspect a particular Goal or its shared session.</p>
+            <p>Open Codex Monitor or read its snapshot. A session can include several Goals. Each round has a position within its Goal (<code>goal_seq</code>) and within its session (<code>task_seq</code>).</p>
             <p>The <strong>Analytics</strong> matrix groups round outcomes by task profile, model and effort. Observations highlight specification gaps, repairs and untried models. These figures do not decide the next route.</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">Parameter</th><th scope="col">Use</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row"><code>goal_id / task_id</code></th><td>Select an optional Goal.</td></tr>
+                  <tr><th scope="row"><code>goal_id / task_id / round_id</code></th><td>Select a Goal, session or round. Without a round ID, the latest matching round is selected.</td></tr>
                   <tr><th scope="row"><code>limit</code></th><td>Maximum number of Goals to list. Default is 20.</td></tr>
-                  <tr><th scope="row"><code>include_detail</code></th><td>Return <code>goal_detail</code> for the selected Goal. Set <code>stream_scope</code> to <code>goal</code> or <code>session</code>.</td></tr>
+                  <tr><th scope="row"><code>include_detail</code></th><td>Return <code>goal_detail</code> for the selected Goal.</td></tr>
+                  <tr><th scope="row"><code>stream_scope</code></th><td>Show messages for the whole <code>goal</code> (default), the selected <code>round</code> or its <code>session</code> in session order across Goals.</td></tr>
                   <tr><th scope="row"><code>refresh_quota</code></th><td>Optional boolean, default <code>false</code>. Set to <code>true</code> to request a live refresh of the 5h/7d Codex quota.</td></tr>
                 </tbody>
               </table>
@@ -814,7 +815,11 @@ py -3 scripts/install.py --install-statusline</code></pre>
   "method": "tools/call",
   "params": {
     "name": "codex_monitor",
-    "arguments": {"task_id": "task-a", "limit": 5, "include_detail": true}
+    "arguments": {
+      "round_id": "round-1",
+      "include_detail": true,
+      "stream_scope": "session"
+    }
   }
 }</code></pre></div>
                 <div class="sample" data-copy-block>
@@ -823,7 +828,11 @@ py -3 scripts/install.py --install-statusline</code></pre>
   "structuredContent": {
     "active_count": 0,
     "selected_goal": {"goal_id": "goal-a", "goal_status": "delivered"},
-    "goal_detail": {"goal_id": "goal-a"},
+    "goal_detail": {
+      "goal_id": "goal-a",
+      "selected_round_id": "round-1",
+      "stream_scope": "session"
+    },
     "analytics": {
       "overall": {"goal_count": 1, "total_tokens_known": 7500},
       "by_bucket_route": [

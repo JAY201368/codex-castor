@@ -135,7 +135,7 @@ py -3 scripts/install.py --install-statusline
 
 - **Antigravity 输入栏组件**（`mcp/composer_widget.js`、`mcp/composer_bridge.py`）：在聊天输入框的模型选择器旁注入原生入口，一键查看 **5h / 7d Codex 剩余限额**、开关 **Fast 模式**、切换默认**权限策略**（`full_access`、`approve_for_me`、`workspace_write`、`read_only`）。
 - **Codex Monitor 监控面板**（`ui://codex-castor/monitor.html`）：通过 `codex_monitor` 在 Antigravity 侧栏或整页打开；运行中每 1 秒刷新，空闲时每 8 秒刷新。
-  - **Goals（目标）** 将同一需求的多轮执行归在一起，支持跨会话查看。可以按项目、状态或反馈筛选，查看提示词、验收记录、目标或完整会话的活动流，也可以取消指定的运行轮次。你可以评价交付质量（**Pass/Fail**，可选归因）和档位是否合适（**Under/Right/Overkill**），或用 **Exclude** 将某一轮从经验检索和统计中排除。
+  - **Goals（目标）** 汇总每个目标的 Token 用量、耗时、轮数和会话数。选中一轮（**Round**）即可查看其配置、提示词、执行过程和验收记录，取消正在运行的轮次，或评价质量（**Pass/Fail**）与档位（**Under/Right/Overkill**）。可从统计和经验检索中排除单轮或目标下的全部轮次。打开任一轮所属的会话（**Session**），就能按时间顺序查看各目标的消息，目标切换会话后仍可回看早期会话。
   - **Analytics（分析）** 展示交付数、首次通过率、返修率、档位过高的评价占比、已知 Token 用量和目标成本中位数。矩阵按任务类型、复杂度、模型和推理强度分组。观察项列出规格缺口、返修情况和尚未使用的型号，供你排查问题，不控制执行。
 - **零开销唤醒钩子**（`scripts/hook.py`）自动关联对话与执行轮次，并通过 `metadata.user_markdown` 显示轮次、模型、推理强度、意图、返修次数、耗时与 Token，不记录用户回复。
 - **终端监控**。在终端运行 `python3 scripts/watch.py`，安装后可在任意目录运行 `python3 ~/.gemini/config/codex-castor/watch.py`。用 `--demo` 体验 v2 示例目标。按 `1`/`2` 切换目标与分析，方向键移动和筛选（`All`、`Active`、`Needs review`、`Unrated`），回车展开项目或打开目标详情。按 `p`/`l` 查看完整提示词与消息流，`/` 搜索，`e` 录入正交反馈（`Pass/Fail`、归因、`Under/Right/Overkill`、排除统计、备注），连按两次 `x` 取消，按 `s` 设置执行默认项和路由策略，`r` 刷新配额，`?` 查看全部快捷键。用 `--plain` 打开经典看板，`--once --json` 输出快照，`--follow [TASK_ID]` 跟踪事件。
@@ -148,7 +148,7 @@ py -3 scripts/install.py --install-statusline
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/monitor-tasks-light.png">
     <img alt="Codex Monitor 实时任务监控面板" src="docs/assets/monitor-tasks-light.png" width="100%">
   </picture>
-  <sub><strong>Goals 视图</strong>——按独立验收目标聚合进度、5h/7d Codex 限额、模型与推理等级、共享会话流，以及 1 击生效的 Pass/Fail + Under/Right/Overkill + Exclude 正交反馈。</sub>
+  <sub><strong>Goals 视图</strong>——查看目标进度和 5h/7d 限额，逐轮评价并回看关联会话。</sub>
 </div>
 
 <br>
@@ -298,7 +298,7 @@ flowchart LR
 | `codex_status` | `off` | `model`、`app` | 可选 `goal_id`、`task_id`、`round_id` 或 `limit`（默认 `20`）。 | 用户明确询问进度或事后排查时一次性查看 v2 Goal/Round 状态。 |
 | `codex_cancel` | `off` | `model`、`app` | `round_id`（推荐）或 `task_id`，可选 `exec_generation`。 | 按轮次与代次精准终止活动进程（不写入评价、不关闭 Goal、不排除统计）。 |
 | `codex_cleanup_worktree` | `off` | `model` | `round_id` 或 `task_id`；可选 `delete_branch`（`false`）、`force`（`false`）。 | 合并或放弃改动后移除托管 Git worktree。 |
-| `codex_monitor` | `off` | `model`、`app` | 可选 `goal_id`、`task_id`、`limit`（`20`）、`include_detail`、`include_archived`、`refresh_quota`、`stream_scope`（`goal`/`session`）。 | 打开 **Codex Monitor** 面板或获取目标快照、共享会话流、限额、分析、设置和实时路由目录。 |
+| `codex_monitor` | `off` | `model`、`app` | 可选 `goal_id`、`task_id`、`round_id`、`limit`（`20`）、`include_detail`、`include_archived`、`refresh_quota`、`stream_scope`（默认 `goal`，可选 `round` 或 `session`）。 | 打开 **Codex Monitor** 面板或获取快照。开启 `include_detail` 后可用 `round_id` 查看指定轮次或其所属会话，默认选取符合条件的最新一轮。 |
 
 ## 仓库组件
 
@@ -308,7 +308,7 @@ flowchart LR
 | [`mcp/v2_projection.py`](mcp/v2_projection.py) | 单快照确定性投影引擎，派生 Round 有效结论、8 分支 Goal 状态、共享会话连续性、分层分析与可重建导出。 |
 | [`mcp/v2_routing.py`](mcp/v2_routing.py) | 读取实时模型目录、确定任务基线、检索本地历史，执行前检查策略与约束。 |
 | [`mcp/server.py`](mcp/server.py) | 零依赖 stdio MCP 服务端，提供 10 项 v2 工具、子进程/worktree 管理、rollout 追踪、限额刷新与监控快照。 |
-| [`mcp/monitor.html`](mcp/monitor.html) | 独立单文件 MCP App（`ui://codex-castor/monitor.html`），包含定高 Goal 卡片、正交反馈、共享会话导航与分层 Analytics。 |
+| [`mcp/monitor.html`](mcp/monitor.html) | 独立单文件 MCP App（`ui://codex-castor/monitor.html`），包含目标概览、逐轮反馈、会话时间线与分层分析。 |
 | [`mcp/composer_widget.js`](mcp/composer_widget.js) · [`mcp/composer_bridge.py`](mcp/composer_bridge.py) | Antigravity 输入栏组件与本地桥接，提供 5h/7d 限额查看、Fast 模式开关与权限策略切换。 |
 | [`mcp/telemetry.py`](mcp/telemetry.py) · [`mcp/agy_conversations.py`](mcp/agy_conversations.py) | 共享提示词/事件流/原子写盘辅助工具，以及 Antigravity 对话归档关联解析器。 |
 | [`mcp/report.schema.json`](mcp/report.schema.json) | 约束 Codex 最终交付报告的六字段 JSON Schema。 |
