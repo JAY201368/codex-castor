@@ -21,9 +21,12 @@ TIMEOUT = 5
 MONITOR_URI = "ui://codex-castor/monitor.html"
 MONITOR_MIME = "text/html;profile=mcp-app"
 TOOL_BACKGROUNDS = {
+    "codex_route": "off",
     "codex_dispatch": "always",
     "codex_resume": "always",
+    "codex_review": "off",
     "codex_feedback": "off",
+    "codex_settings": "off",
     "codex_status": "off",
     "codex_cancel": "off",
     "codex_cleanup_worktree": "off",
@@ -104,7 +107,8 @@ def check_files(name, server, skill, analytics, hook_script):
         for path in (server, schema, server.with_name("telemetry.py"), server.with_name("castor_platform.py"),
                      server.with_name("windows_process.py"), server.with_name("composer_bridge.py"),
                      server.with_name("composer_widget.js"), server.with_name("agy_conversations.py"),
-                     analytics, analytics.with_name("watch.py"), analytics.with_name("watch_tui.py"),
+                     server.with_name("v2_store.py"), server.with_name("v2_projection.py"),
+                     server.with_name("v2_routing.py"), analytics, analytics.with_name("watch.py"), analytics.with_name("watch_tui.py"),
                      hook_script, skill):
             if not path.is_file():
                 raise ValueError(f"Missing file: {path}")
@@ -118,7 +122,7 @@ def check_files(name, server, skill, analytics, hook_script):
             raise ValueError(f"{schema} must be a JSON object listing the required report fields")
     except (OSError, ValueError) as exc:
         return check(name, "FAIL", str(exc))
-    return check(name, "PASS", f"Server, composer widget, report schema, telemetry, AGY conversations, analytics, terminal monitor, hook, and skill found ({server.parent})")
+    return check(name, "PASS", f"Server, composer widget, report schema, v2 core, telemetry, AGY conversations, analytics, terminal monitor, hook, and skill found ({server.parent})")
 
 
 def check_hooks(hooks_path, hook_script):
@@ -170,7 +174,7 @@ def read_stdout(stream, output):
         output.put(None)
 
 
-def exchange(process, output):
+def exchange(process, output, workdir):
     def send(method, params, request_id=None):
         message = {"jsonrpc": "2.0", "method": method, "params": params}
         if request_id is not None:
@@ -220,17 +224,22 @@ def exchange(process, output):
         or {tool["name"] for tool in tools} != set(TOOL_BACKGROUNDS)
     ):
         raise ValueError("tools/list did not return the expected Codex Castor tools")
-    feedback = next(tool for tool in tools if tool["name"] == "codex_feedback")
-    if feedback.get("_meta", {}).get("ui", {}).get("visibility") != ["model", "app"]:
-        raise ValueError("codex_feedback must be visible to the model and app")
+    by_name = {tool["name"]: tool for tool in tools}
+    for name, visibility in (("codex_feedback", ["app"]), ("codex_settings", ["app"]), ("codex_review", ["model"]),
+                             ("codex_route", ["model", "app"])):
+        if by_name[name].get("_meta", {}).get("ui", {}).get("visibility") != visibility:
+            raise ValueError(f"{name} must have visibility {visibility}")
+    if "lesson" not in by_name["codex_review"].get("inputSchema", {}).get("properties", {}):
+        raise ValueError("codex_review must accept optional lessons")
     result = request(4, "tools/call", {"name": "codex_status", "arguments": {}})
     if result.get("isError") is not False:
         raise ValueError("codex_status returned an error")
     try:
         item = result["content"][0]
         status = json.loads(item["text"], parse_constant=reject_json_constant)
-        if item.get("type") != "text" or status["tasks"] != []:
-            raise ValueError("expected an empty task list")
+        expected = {"schema_version": 2, "goals": [], "total": 0}
+        if item.get("type") != "text" or status != expected or result.get("structuredContent") != expected:
+            raise ValueError("expected an empty v2 goal list")
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise ValueError(f"Invalid codex_status result: {exc}") from exc
 
@@ -254,8 +263,20 @@ def exchange(process, output):
     if monitor.get("isError") is not False or not isinstance(monitor.get("structuredContent"), dict):
         raise ValueError("codex_monitor did not return a structured snapshot")
     analytics = monitor["structuredContent"].get("analytics")
-    if not isinstance(analytics, dict) or analytics.get("overall", {}).get("task_count") != 0:
+    if (monitor["structuredContent"].get("schema_version") != 2 or not isinstance(analytics, dict)
+            or analytics.get("overall", {}).get("goal_count") != 0):
         raise ValueError("codex_monitor did not return empty analytics for the temporary state")
+
+    consultation = request(8, "tools/call", {"name": "codex_route", "arguments": {
+        "workdir": str(workdir), "operation_key": "doctor", "kind": "dispatch", "intent": "new_goal",
+        "work_kind": "test_chore", "complexity": "standard", "risk_level": "normal",
+        "scope_summary": "Check the dispatch protocol",
+    }})
+    route = consultation.get("structuredContent")
+    if (consultation.get("isError") is not False or not isinstance(route, dict)
+            or route.get("history") != [] or not route.get("available_routes")
+            or not route.get("baseline_route") or route["baseline_route"] != route.get("recommended_route")):
+        raise ValueError("codex_route must return available routes, a baseline and empty history for fresh state")
 
 
 def check_handshake(server, entry=None):
@@ -274,7 +295,14 @@ def check_handshake(server, entry=None):
                     raise ValueError("MCP command env must map names to strings")
                 command = [executable_path(executable), *args]
                 env.update(overrides)
-            env.update(CODEX_CASTOR_STATE_DIR=state, CODEX_CASTOR_DISABLE_COMPOSER_UI="1", PYTHONUNBUFFERED="1")
+            env.update(CODEX_CASTOR_STATE_DIR=state, CODEX_CASTOR_DISABLE_COMPOSER_UI="1",
+                       CODEX_HOME=str(Path(state) / "codex-home"), CODEX_CASTOR_AGY_DATA_DIR="",
+                       CODEX_CASTOR_DISABLE_QUOTA_BOOTSTRAP="1", PYTHONUNBUFFERED="1")
+            # Exercise a cold start without using the real model catalog or starting Codex.
+            home = Path(env["CODEX_HOME"])
+            home.mkdir()
+            (home / "config.toml").write_text('model = "doctor"\nmodel_reasoning_effort = "medium"\n',
+                                               encoding="utf-8")
             process = subprocess.Popen(
                 command,
                 env=env,
@@ -288,7 +316,7 @@ def check_handshake(server, entry=None):
                 reader.start()
                 error = None
                 try:
-                    exchange(process, output)
+                    exchange(process, output, state)
                     process.stdin.close()
                     try:
                         code = process.wait(timeout=TIMEOUT)
@@ -319,7 +347,7 @@ def check_handshake(server, entry=None):
         return check(name, "FAIL", str(exc))
     return check(
         name, "PASS",
-        "initialize, ping, tools/list, codex_status, resources/list, resources/read, codex_monitor, and clean exit",
+        "initialize, ping, tools/list, codex_status, resources/list, resources/read, codex_monitor, codex_route, and clean exit",
     )
 
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 import base64
 import codecs
 from collections import deque
-from contextlib import contextmanager
-from copy import deepcopy
+from contextlib import contextmanager, closing
+import json
+import tempfile
 from dataclasses import dataclass
 from functools import lru_cache
 import math
@@ -28,7 +29,10 @@ for directory in (MCP_DIR, HERE):
         sys.path.insert(0, str(directory))
 
 import agy_conversations
+import analytics
 import telemetry
+import v2_store as store
+import v2_routing
 from castor_platform import WINDOWS
 from watch import ANSI_ESCAPE, clock, display_width as text_width, fast_mode, timestamp
 
@@ -39,20 +43,15 @@ PERMISSIONS = {
     "workspace_write": ("Workspace write", "Write in workspace only · no escalations"),
     "read_only": ("Read only", "Inspect files only · no edits"),
 }
-VERDICTS = ("accepted", "partial", "rework", "rejected", "abandoned")
-assert set(VERDICTS) == set(telemetry.VERDICTS)
-FILTERS = ("all", "active-only", "rated", "unrated")
+FILTERS = ("all", "active", "needs-review", "unrated")
 STREAM_FILTERS = {
     "All": (), "Messages": ("message", "report", "error"), "Commands": ("command",), "Files": ("file_change",),
 }
 SECTIONS = ("Configuration", "Runtime Status", "Prompt", "Message Stream", "Evaluation")
-STATUS = {"starting": ("●", "36"), "running": ("●", "36"), "completed": ("✓", "32"),
-          "failed": ("✗", "31"), "cancelled": ("⊘", "33"), "interrupted": ("⊘", "33")}
+STATUS = {"running": ("●", "36"), "delivered": ("✓", "32"), "needs_repair": ("✗", "31"),
+          "blocked": ("!", "33"), "stopped": ("⊘", "2")}
 ICONS = {"file": "✎", "file_change": "✎", "message": "💬", "search": "🔎", "tool": "⚙",
          "thinking": "💭", "reasoning": "💭", "error": "⚠", "report": "✦"}
-SOURCES = {"runtime_rollout": "runtime", "config_toml": "config", "request_override": "override",
-           "requested": "override", "user_config": "config", "project_config": "config",
-           "previous_round": "previous round", "castor_settings": "castor settings"}
 MOVEMENT = {"up": -1, "k": -1, "down": 1, "j": 1, "pageup": -2, "pagedown": 2,
             "home": -3, "end": 3}
 
@@ -76,7 +75,7 @@ class MonitorBackend:
 
         state = self.state_dir
         overrides = {
-            "STATE_ROOT": state, "TASKS_ROOT": state / "tasks", "WORKTREES_ROOT": state / "worktrees",
+            "STATE_ROOT": state,
             "QUOTA_PATH": state / "quota.json", "SETTINGS_PATH": state / "settings.json",
             "QUOTA_BOOTSTRAP_ATTEMPTED": True, "CONVERSATION_RESOLVER": self._resolver,
             "QUOTA_STOPPING": threading.Event(), "QUOTA_REFRESH_IN_FLIGHT": None,
@@ -112,24 +111,30 @@ class MonitorBackend:
                 with self._bound_server() as server:
                     yield server
 
-    def fetch_snapshot(self, *, limit=200, include_archived=False, task_id=None, include_detail=False):
+    def fetch_snapshot(self, *, limit=200, include_archived=False, goal_id=None, task_id=None,
+                       include_detail=False, stream_scope="goal"):
+        args = dict(limit=limit, include_archived=include_archived, include_detail=include_detail,
+                    stream_scope=stream_scope)
+        if goal_id:
+            args["goal_id"] = goal_id
+        elif task_id:
+            args["task_id"] = task_id
         with self._call() as server:
-            result, _ = server.handle_codex_monitor({
-                "limit": limit, "include_archived": include_archived, "task_id": task_id,
-                "include_detail": include_detail,
-            })
-            return {**result, "telemetry_dir": str(self.state_dir)}
-
-    def cancel_task(self, task_id):
-        with self._call() as server:
-            result, _ = server.handle_codex_cancel({"task_id": task_id})
+            result, _ = server.handle_codex_monitor(args)
             return result
 
-    def save_feedback(self, task_id, *, rating=None, verdict=None, notes=None):
-        updates = {key: value for key, value in (("rating", rating), ("verdict", verdict), ("notes", notes))
-                   if value is not None}
+    def cancel_task(self, round_id, exec_generation):
         with self._call() as server:
-            result, _ = server.handle_codex_feedback({"task_id": task_id, **updates})
+            result, _ = server.handle_codex_cancel(dict(round_id=round_id, exec_generation=exec_generation))
+            return result
+
+    def save_feedback(self, round_id=None, *, goal_id=None, batch_excluded=None, quality=None,
+                      fail_cause=None, fit=None, excluded=None, note=None, expected_revisions=None):
+        updates = dict(round_id=round_id, goal_id=goal_id, batch_excluded=batch_excluded, quality=quality,
+                       fail_cause=fail_cause, fit=fit, excluded=excluded, note=note, expected_revisions=expected_revisions)
+        with self._call() as server:
+            result, _ = server.handle_codex_feedback(dict(
+                {k: v for k, v in updates.items() if v is not None}, channel="tui"))
             return result
 
     def load_settings(self):
@@ -137,10 +142,8 @@ class MonitorBackend:
             return server.load_settings()
 
     def save_settings(self, updates):
-        # The service serializes its threads. Take the shared file lock as well
-        # so multiple terminal monitors can merge their updates safely.
-        with self._call() as server, telemetry.transaction(self.state_dir):
-            return server.save_settings(updates)
+        with self._call() as server:
+            return server.handle_codex_settings(updates)[0]
 
     def load_cached_quota(self):
         with self._call() as server:
@@ -182,237 +185,135 @@ class MonitorBackend:
                         server.stop_quota_refresh()
 
 
-class DemoBackend:
-    """In-memory version of the GUI's preview, including two-round history."""
+class DemoBackend(MonitorBackend):
+    """Exercise the real handlers against a disposable, isolated v2 ledger."""
 
     def __init__(self, now=None):
-        self.clock = time.time if now is None else lambda: now
-        self.started = self.clock()
-        self.settings = {"fast_mode": False, "permission_mode": "full_access"}
-        self.tasks = self._tasks()
-        self.quota = self._quota()
-
-    def _stamp(self, seconds=0):
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.started - seconds))
-
-    def _tasks(self):
-        entries = [
-            ("live-observability", "Trace live task activity", "codex-castor", "running", 102,
-             66000, 57000, 1380, "command", "python3 -m unittest discover -s tests -v",
-             "Surface the current command and elapsed time while a session is running, including work started in an isolated worktree."),
-            ("installer-validation", "Verify installer upgrades", "codex-castor", "completed", 407.18,
-             1380000, 1251660, 4173, "report", "Upgrade and rollback checks passed with existing settings preserved.",
-             "Exercise upgrades against an existing installation. Preserve user settings and check that the bundled monitor stays available after the upgrade."),
-            ("statusline-cleanup", "Make the status line easier to scan", "HikariDaily", "completed", 36,
-             23800, 9200, 460, "report", "The status line now keeps the session name visible in narrow terminals.",
-             "Show the session name and elapsed time together. Keep the terminal output readable when the workspace path is long."),
-            ("export-validation", "Check the telemetry export", "telemetry-lab", "failed", 19,
-             12000, 3100, 300, "error", "The monthly export fixture is missing.",
-             "Compare the exported task ledger with the monthly report and identify any missing records."),
+        self._temp = tempfile.TemporaryDirectory(prefix="castor-preview-")
+        root = Path(self._temp.name)
+        super().__init__(root, root / "home")
+        self.codex_home.mkdir()
+        models = [
+            ("gpt-6-luna", "Fast and affordable", ["medium", "high", "max"]),
+            ("gpt-6.2-sol", "Everyday coding", ["low", "medium", "high", "xhigh", "max"]),
+            ("gpt-6.3-astra", "Most capable", ["low", "medium", "high", "xhigh", "max", "ultra"]),
+            ("gpt-6.1-terra", "Visual and computer use", ["medium", "high", "xhigh"]),
         ]
-        tasks = []
-        for i, (task_id, title, project, status, seconds, input_, cached, output, kind, activity, prompt) in enumerate(entries):
-            usage = dict(input_tokens=input_, cached_input_tokens=cached, output_tokens=output,
-                         reasoning_output_tokens=output // 3, total_tokens=input_ + output)
-            start = self._stamp(seconds + i * 570)
-            workdir = "/workspace/" + project
-            tasks.append(dict(
-                task_id=task_id, task_title=title, project=project, status=status, alive=i == 0,
-                prompt_preview=prompt, task_summary=prompt, round=2 if i == 1 else 1, rework_count=int(i == 1),
-                current_activity=activity, latest_activity=dict(kind=kind, text=activity),
-                session_id=f"castor-demo-0{i + 1}", effective_model="gpt-6.2-sol",
-                effective_reasoning_effort="xhigh" if i == 1 else "high", model_source="runtime_rollout",
-                reasoning_effort_source="override" if i == 1 else "config", config_model="gpt-6.2-sol",
-                config_reasoning_effort="high", fast_mode=i == 0, service_tier_source="castor_settings",
-                effective_permission_mode="full_access", permission_mode_source="castor_settings",
-                requested_workdir=workdir, workdir=workdir, worktree_branch=f"codex/{task_id}" if i < 2 else None,
-                created_at=start, round_started_at=self._stamp(650) if i == 1 else start,
-                updated_at=self._stamp(i * 570), finished_at=self._stamp(i * 570) if i else None,
-                elapsed_seconds=80 if i == 1 else seconds, total_duration_seconds=seconds if i else None,
-                usage=usage, total_usage=usage if i else None, event_count=(12, 69, 18, 7)[i],
-                exit_code=(1 if i == 3 else 0) if i else None, feedback={},
-            ))
-        tasks[1]["feedback"] = {
-            "rating": 4, "verdict": "accepted", "notes": "Verified the upgrade on an existing install.",
-            "user_first_prompts": [
-                {"round": 1, "prompt": "Please also cover rollback when the installer is interrupted."},
-                {"round": 2, "prompt": "The upgrade works on my machine too."},
-            ],
-        }
-        return tasks
+        (self.codex_home / "models_cache.json").write_text(json.dumps(dict(models=[
+            dict(slug=slug, description=description, supported_reasoning_levels=efforts)
+            for slug, description, efforts in models])), encoding="utf-8")
+        policy = dict(mode="allowlist", families=dict(luna=["max"], sol=["medium", "high", "xhigh"],
+                                                     astra=["medium", "high", "xhigh", "max", "ultra"]), models={})
+        self.save_settings({"routing_policy": policy})
+        self.now = now or time.time()
+        self.refresh_quota()
+        with closing(store.open_db(root)) as conn:
+            self._seed(conn, policy)
 
-    def _quota(self):
-        return {
-            "updated_at": telemetry.utc_now(), "limit_id": "codex", "plan_type": "pro",
-            "windows": [
-                dict(slot="primary", label="5h", used_percent=16, remaining_percent=84,
-                     window_duration_mins=300, resets_at=int(self.started + 11520)),
-                dict(slot="secondary", label="7d", used_percent=78, remaining_percent=22,
-                     window_duration_mins=10080, resets_at=int(self.started + 190800)),
-            ],
-        }
+    def _seed(self, conn, policy):
+        sessions = set()
 
-    def _detail(self, task):
-        title, prompt, multi = task["task_title"], task["prompt_preview"], task["round"] > 1
-        text = (f"# {title}\n\n{prompt}\n\n## Verification\n\n- Run the focused checks in the project workspace.\n"
-                "- Record the results in the **final report**.")
-        if multi:
-            text += (
-                "\n\n## Existing installations\nStart with a workspace that already contains a customized configuration. "
-                "Record the settings before the upgrade so the test can compare individual values afterward.\n\n"
-                "### Upgrade checks\n1. Install the earlier release in a temporary home directory.\n"
-                "2. Add a project-specific setting and an unrelated server entry.\n"
-                "3. Run the upgrade twice and compare the generated configuration after each run.\n\n"
-                "### Resource checks\nRead the bundled monitor through the local MCP server and verify the resource type.\n\n"
-                "```sh\npython3 scripts/doctor.py --repo-only\n```\n\n---\n"
-                "> Keep all installation fixtures inside the temporary workspace.\n\n"
-                "## Acceptance\nThe second upgrade must preserve the same settings as the first. "
-                "Record the checks in the report and list any files that need manual recovery."
-            )
-        prompts = [dict(round=1, kind="dispatch", filename="spec.md", text=text, truncated=False)]
-        if multi:
-            prompts.append(dict(round=2, kind="resume", filename="feedback-r2.md", truncated=False, text=(
-                "## Verify rollback\n\n> Please also cover rollback when the installer is interrupted.\n\n"
-                "1. Start with an existing install.\n2. Interrupt the upgrade.\n"
-                "3. Check that the original settings remain intact.\n\n```sh\npython3 scripts/doctor.py --repo-only\n```"
-            )))
-        messages, rounds = [], []
-        files = ["scripts/install.py", "tests/test_install_and_doctor.py"] if multi else ["scripts/statusline.py"]
+        def attempt(task, title, age, *, goal=None, action=None, lesson=None, active=False, project="Castor",
+                    work_kind="implement", complexity="standard", **feedback):
+            workdir = self.state_dir / project
+            workdir.mkdir(exist_ok=True)
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now - age))
+            decision = v2_routing.route_decision(
+                conn, workdir=workdir, kind="resume" if task in sessions else "dispatch",
+                intent="continue" if goal else "new_goal", goal_id=goal, task_id=task, now=stamp,
+                work_kind=work_kind, complexity=complexity, codex_home=self.codex_home, routing_policy=policy)
+            sessions.add(task)
+            row, _ = store.admit_round(conn, decision_id=decision["decision_id"], operation_key=decision["operation_key"],
+                                       task_id=task, requested_workdir=workdir, title=title, now=stamp,
+                                       selected_model=decision["recommended_model"], selected_effort=decision["recommended_effort"],
+                                       selection_origin="recommended")
+            rid, seq = row["round_id"], row["task_seq"]
+            folder = store.v2_tasks_root(self.state_dir) / task
+            folder.mkdir(exist_ok=True, parents=True)
+            prompt = folder / f"prompt-r{seq}.md"
+            prompt.write_text(f"# {title}\n\nKeep keyboard navigation intact. Verify with focused tests.", encoding="utf-8")
+            events = folder / f"events-r{seq}.jsonl"
+            items = [dict(type="agent_message", text="Checking the current implementation."),
+                     dict(type="command_execution", command="python3 -m unittest", exit_code=0, aggregated_output="OK"),
+                     dict(type="file_change", changes=[dict(path="monitor.html", kind="update")])]
+            events.write_text("".join(json.dumps(dict(type="item.completed", item=i)) + "\n" for i in items), encoding="utf-8")
+            store.mark_round_running(conn, rid, session_id="session-" + task, started_at=stamp,
+                                     prompt_file=prompt, events_file=events)
+            if active:
+                store.update_round_progress(conn, rid, current_activity="Running the integration tests")
+                return
+            store.settle_round(conn, rid, exec_status="completed", duration_seconds=65, report_summary="Tests passed",
+                               finished_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.now - age + 65)),
+                               usage=dict(input_tokens=12500, cached_input_tokens=7600, output_tokens=1820))
+            if action:
+                review = dict(verification_result="verified_pass", lesson=lesson)
+                if action == "reject":
+                    review.update(verification_result="verified_fail")
+                store.record_orchestrator_review(conn, round_id=rid, action=action, **review)
+            if feedback:
+                store.record_human_feedback(conn, round_id=rid, **feedback)
+            return row["goal_id"]
 
-        def add(number, kind, title, body="", status="completed", **meta):
-            messages.append(dict(round=number, kind=kind, title=title, body=body, status=status, meta=meta,
-                                 stream_id=f"{number}-{len(messages)}", ts=task["round_started_at"]))
-
-        for p in prompts:
-            number = p["round"]
-            last = number == task["round"]
-            status = task["status"] if last else "completed"
-            if multi:
-                add(number, "round_start", f"Round {number} · {p['kind'].capitalize()}")
-            first = len(messages)
-            if multi and not last:
-                add(number, "reasoning", "Reasoning", "Compare the settings before and after a second installation.")
-                add(number, "tool", "read_resource", server="workspace", tool="read_resource")
-                add(number, "search", "Installer rollback semantics", queries=["Installer rollback semantics"])
-            add(number, "message", "Assistant", "I’ll check rollback against the existing installation." if multi and last
-                else "I’ll start by checking the relevant fixtures and the current implementation.")
-            if multi:
-                add(number, "file_change", "Changed 2 files", files=[dict(kind="update", path=f) for f in files])
-            command = "python3 scripts/doctor.py --repo-only" if multi else (
-                task["latest_activity"]["text"] if task["alive"] else "python3 -m unittest discover -s tests")
-            body = {"running": "", "failed": "FileNotFoundError: monthly.jsonl", "cancelled": "Task cancelled"}.get(
-                status, "Checking task artifacts…\nAll checks passed.")
-            add(number, "command", command, body, status, command=command, exit_code=task["exit_code"] if last else 0)
-            if status == "failed":
-                add(number, "error", "Error", task["latest_activity"]["text"], status)
-            usage = task["usage"].copy()
-            if multi:
-                usage = {key: (value + int(last)) // 2 for key, value in usage.items()}
-                usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
-            if status == "completed":
-                if last:
-                    summary = task["latest_activity"]["text"]
-                    add(number, "report", "Final Report", summary, status, summary=summary, files_changed=files,
-                        commands_run=[command], tests_summary="All targeted checks passed.", open_issues=[])
-                    messages[-1]["meta"]["status"] = status
-                add(number, "turn_status", "Turn completed", usage=usage)
-            rounds.append(dict(round=number, kind=p["kind"], prompt_file=p["filename"], status=status, usage=usage,
-                               model=task["effective_model"], reasoning_effort=task["effective_reasoning_effort"],
-                               duration_seconds=327.18 if not last else task["elapsed_seconds"],
-                               stream_items=len(messages) - first, stream_truncated=False))
-        return dict(task_id=task["task_id"], task_title=title, config={
-            **task, "effective_workdir": task["workdir"], "round_count": task["round"],
-            "worktree_enabled": bool(task["worktree_branch"]),
-        }, runtime={
-            **task, "rounds": rounds, "total_duration_seconds": task["total_duration_seconds"] or task["elapsed_seconds"],
-        }, prompts=prompts, messages=messages, total_stream_items=len(messages), messages_truncated=False,
-            stderr_tail="FileNotFoundError: fixtures/monthly.jsonl\nExport check exited with code 1."
-            if task["status"] == "failed" else "")
-
-    def fetch_snapshot(self, *, limit=200, include_archived=False, task_id=None, include_detail=False):
-        sample = [{**t, "elapsed_seconds": t["elapsed_seconds"] + max(0, self.clock() - self.started)}
-                  if live(t) else t for t in self.tasks]
-        selected = next((task for task in sample if task["task_id"] == task_id), None)
-        tasks = sorted(sample, key=lambda task: (task is selected, live(task), finished_key(task)), reverse=True)
-        records = [{**t, "model": t["effective_model"], "reasoning_effort": t["effective_reasoning_effort"]}
-                   for t in self.tasks if not live(t) and t["status"] != "failed"]
-        analytics = telemetry.compute_analytics(records)
-        groups = {(r["model"], r["reasoning_effort"]): r for r in analytics["by_model_effort"]}
-        analytics["by_model_effort"] = [groups[k] for k in dict.fromkeys(
-            (t["model"], t["reasoning_effort"]) for t in records)]
-        return deepcopy(dict(tasks=tasks[:limit], total=len(tasks), active_count=sum(map(live, tasks)),
-                             archived_count=0, selected_task=selected, analytics=analytics,
-                             task_detail=self._detail(selected) if selected and include_detail else None,
-                             quota=self.quota, settings=self.settings, telemetry_dir="~/.gemini/codex-castor"))
-
-    def cancel_task(self, task_id):
-        task = next(t for t in self.tasks if t["task_id"] == task_id)
-        if not live(task):
-            return {"cancelled": False, "message": "No active Codex process found for this task_id."}
-        elapsed = task["elapsed_seconds"] + max(0, self.clock() - self.started)
-        task.update(status="cancelled", alive=False, finished_at=telemetry.utc_now(), elapsed_seconds=elapsed,
-                    latest_activity={"kind": "status", "text": "Task cancelled"}, total_duration_seconds=elapsed,
-                    total_usage=task["usage"])
-        return {"task_id": task_id, "cancelled": True}
-
-    def save_feedback(self, task_id, *, rating=None, verdict=None, notes=None):
-        task = next(t for t in self.tasks if t["task_id"] == task_id)
-        task["feedback"] = telemetry.merge_feedback(task["feedback"], {
-            key: value for key, value in (("rating", rating), ("verdict", verdict), ("notes", notes)) if value is not None
-        })
-        return {"task_id": task_id, "feedback": deepcopy(task["feedback"])}
-
-    def load_settings(self):
-        return self.settings.copy()
-
-    def save_settings(self, updates):
-        self.settings.update(updates)
-        return self.load_settings()
-
-    def load_cached_quota(self):
-        return deepcopy(self.quota)
+        gid = attempt("shared", "Add keyboard navigation", 900, action="accept_phase")
+        attempt("shared", "Verify focus restoration", 700, action="accept_final", quality="pass", fit="overkill")
+        attempt("shared", "Cover nested sheets", 500, goal=gid, action="accept_final",
+                lesson="Check focus restoration after closing a nested sheet.")
+        attempt("layout", "Repair narrow layout", 400, action="reject", project="Atlas", work_kind="fix",
+                complexity="heavy", lesson="The action bar still clips at 320 px. Include that width in layout tests.")
+        attempt("archive", "Retire temporary styles", 250, excluded=True, project="Atlas")
+        attempt("live", "Trace live task activity", 120, active=True)
 
     def refresh_quota(self):
-        self.quota = self._quota()
-        return self.load_cached_quota()
+        quota = dict(plan_type="pro", updated_at=store.utc_now(), windows=[
+            dict(label=label, remaining_percent=n, used_percent=100-n, resets_at=self.now + seconds)
+            for label, n, seconds in (("5h", 84, 12000), ("7d", 22, 190800))])
+        telemetry.write_meta(self.state_dir / "quota.json", quota)
+        return quota
 
     def close(self):
-        pass
+        super().close()
+        self._temp.cleanup()
 
 
-def live(task):
-    return bool(task and task.get("status") in ("running", "starting") and task.get("alive") is not False)
+def live(goal):
+    return bool(goal and goal["alive"])
 
 
-def rated(task):
-    return ((task.get("feedback") or {}).get("rating") or 0) > 0
+def matches(goal, key):
+    target = goal["head_deliverable"] or goal["latest_round"]
+    return {"all": True, "active": live(goal), "needs-review": goal["needs_attention"],
+            "unrated": not live(goal) and not goal["all_excluded"] and bool(target)
+            and target["exec_status"] in store.TERMINAL_EXEC_STATUSES and target["effective_fit"] == "unknown"}[key]
 
 
-def started_key(task):
-    return timestamp(task.get("round_started_at") or task.get("created_at")) or 0, task["task_id"]
+def finished_key(goal):
+    return timestamp(goal["latest_round"]["finished_at"] or goal["created_at"]) or 0
 
 
-def finished_key(task):
-    return timestamp(task.get("last_round_finished_at") or task.get("finished_at")) or 0, started_key(task)
-
-
-def project_name(task):
-    path = (task.get("requested_workdir") or (task.get("worktree") or {}).get("repo_root") or
-            task.get("workdir") or task.get("effective_workdir") or "")
-    return task.get("project") or re.split(r"[/\\]", path.rstrip("/\\"))[-1] or "Unassigned"
+def project_name(goal):
+    return goal["project"] or "Unassigned"
 
 
 def token_count(usage):
-    if not usage:
-        return None
-    total = usage.get("total_tokens")
-    return total if total is not None else (usage.get("input_tokens") or 0) + (usage.get("output_tokens") or 0)
+    return (usage or {}).get("total_tokens")
 
 
-def task_tokens(task):
-    previous = task.get("total_usage")
-    current = (task.get("round_usage") or task.get("usage")) if live(task) or not previous else None
-    return (token_count(previous) or 0) + (token_count(current) or 0) if previous or current else None
+def goal_tokens(goal):
+    return token_count(goal["known_usage"])
+
+
+def status_key(goal):
+    return goal["status_reason"] if goal["goal_status"] == "open" else goal["goal_status"]
+
+
+def statistics_label(goal, row):
+    if row["excluded"] or row.get("mixed_scope"):
+        return "Excluded"
+    if row["exec_status"] in store.ACTIVE_EXEC_STATUSES:
+        return "Live"
+    if goal["goal_status"] == "open" or goal.get("stop_kind") == "abandoned":
+        return "Usage & fit"
+    return "Included"
 
 
 def number(value, digits=0):
@@ -451,10 +352,6 @@ def local_time(value, pattern="%Y-%m-%d %H:%M:%S"):
         return time.strftime(pattern, time.localtime(epoch)) if epoch is not None else "—"
     except (ValueError, OverflowError, OSError):
         return "—"
-
-
-def stars(rating):
-    return ("★" * rating + "☆" * (5 - rating)) if type(rating) is int and 1 <= rating <= 5 else "☆☆☆☆☆"
 
 
 def text(value):
@@ -596,45 +493,47 @@ class Request:
 
 @dataclass
 class Draft:
-    task_id: str
+    goal_id: str
+    round_id: str
     title: str
-    rating: int
-    verdict: str
-    notes: str
-    stored_rating: int
-    stored_verdict: str
+    note: str
     cursor: int
-    focus: int = 0
+    editing_note: bool = False
     saving: bool = False
 
 
 class MonitorApp:
     """The keyboard-driven monitor state. Requests and results cross an explicit queue."""
 
-    def __init__(self, backend, *, demo=False, limit=200, view="tasks", task_id=None,
+    def __init__(self, backend, *, demo=False, limit=200, view="goals", goal_id=None, task_id=None,
                  active_only=False, include_archived=False, interval=None, auto_quota=False):
         self.backend = backend
         self.demo = demo
         self.limit = limit
-        self.view = view
-        self.filter = "active-only" if active_only else "all"
+        self.view = "goals" if view == "tasks" else view
+        self.filter = "active" if active_only else "all"
         self.include_archived = include_archived
         self.interval = interval
         self.auto_quota = auto_quota and not demo
         self.quota_bootstrapped = False
-        self.task_id = task_id
-        self._direct_detail = bool(task_id)
-        self.selected_key = ("task", task_id) if task_id else None
+        self.initial_task = task_id
+        self.goal_id = goal_id
+        self.stream_scope = "goal"
+        self.eval_round_id = None
+        self.feedback_pending = False
+        self._direct_detail = bool(goal_id)
+        self.selected_key = ("goal", goal_id) if goal_id else None
         self.expanded_projects = set()
-        self.tasks = []
+        self.goals = []
         self.active_count = self.total = self.archived_count = 0
-        self.selected_task = None
+        self.selected_goal = None
         self.detail = None
         self.detail_loaded = False
         self.received = False
         self.analytics = None
-        self.telemetry_dir = "~/.gemini/codex-castor"
+        self.telemetry_dir = "~/.gemini/codex-castor/v2"
         self.settings = {}
+        self.catalog = {}
         self.quota = None
         self.now = self.received_at = self.detail_received_at = 0.0
         self.notice = ""
@@ -646,8 +545,12 @@ class MonitorApp:
         self.overlay_scroll = self.settings_focus = 0
         self.settings_follow_focus = True
         self.settings_saving = False
+        self.settings_efforts = {}
+        self.settings_error = ""
+        self.show_overrides = False
+        self.pending_allowlist = False
         self.subview = None
-        self.prompt_round = self.stream_round = None
+        self.prompt_round = None
         self.raw = False
         self.stream_filter = "All"
         self.opened = set()
@@ -656,7 +559,7 @@ class MonitorApp:
         self.searching = False
         self.search_index = None
         self.search_pending = None
-        self.task_scroll = self.analytics_scroll = self.detail_scroll = 0
+        self.goal_scroll = self.analytics_scroll = self.detail_scroll = 0
         self.prompt_scroll = self.stream_scroll = 0
         self.detail_section = 0
         self.section_jump = None
@@ -672,7 +575,7 @@ class MonitorApp:
 
     @property
     def layer(self):
-        return 3 if self.subview else 2 if self.task_id else 1
+        return 3 if self.subview else 2 if self.goal_id else 1
 
     def _notify(self, value):
         self.notice = text(value).strip()
@@ -682,48 +585,71 @@ class MonitorApp:
         self._generation += 1
         self._next_poll = self.now
 
-    def _task(self):
-        if self.task_id and self.detail_loaded:
-            return self.selected_task
-        key = ("task", self.task_id) if self.task_id else self.selected_key
-        return next((task for task in self.tasks if ("task", task["task_id"]) == key), None)
+    def _goal(self):
+        if self.goal_id and self.detail_loaded:
+            return self.selected_goal
+        # A fit or quality change can move the edited goal out of the current filter.
+        gid = self.draft.goal_id if self.draft else self.goal_id
+        key = ("goal", gid) if gid else self.selected_key
+        return next((goal for goal in self.goals if ("goal", goal["goal_id"]) == key), None)
 
     def _poll_args(self):
-        return dict(limit=0 if self.task_id else self.limit, include_archived=self.include_archived, task_id=self.task_id,
-                    include_detail=bool(self.task_id))
+        detail = bool(self.goal_id or self.initial_task)
+        args = dict(limit=0 if detail else self.limit, include_archived=self.include_archived,
+                    include_detail=detail, stream_scope=self.stream_scope)
+        if self.goal_id:
+            args["goal_id"] = self.goal_id
+        elif self.initial_task:
+            args["task_id"] = self.initial_task
+        return args
 
     def refresh_sync(self):
         """Drive an initial or explicit refresh in tests and non-terminal callers."""
-        self.apply_snapshot(self.backend.fetch_snapshot(**self._poll_args()), detail_only=bool(self.task_id))
+        args = self._poll_args()
+        self.apply_snapshot(self.backend.fetch_snapshot(**args), detail_only=args["include_detail"])
 
     def apply_snapshot(self, data, detail_only=False):
+        if data.get("schema_version") != 2:
+            self._notify("Expected a v2 monitor snapshot.")
+            return
+        if self.initial_task:
+            self.initial_task = None
+            self.goal_id = (data.get("selected_goal") or {}).get("goal_id")
+            if not self.goal_id:
+                self._notify("Task not found.")
+                self._invalidate()
+                return
+            self._direct_detail = True
+            self.selected_key = ("goal", self.goal_id)
         old_rows = self._selectable() if self.selected_key else []
         if not detail_only:
-            self.tasks = data.get("tasks", [])
+            self.goals = data.get("goals", [])
             self.received_at = self.now
             self.received = True
             self._retain_selection(old_rows)
         self.active_count = data.get("active_count", self.active_count)
-        self.total = data.get("total", self.total if detail_only else len(self.tasks))
+        self.total = data.get("total", self.total if detail_only else len(self.goals))
         self.archived_count = data.get("archived_count", self.archived_count)
         self.analytics = data.get("analytics", self.analytics)
         self.telemetry_dir = data.get("telemetry_dir") or self.telemetry_dir
         if (data.get("quota") or {}).get("windows"):
             self.quota = data["quota"]
-        if "settings" in data and not self.settings_saving:
-            self.settings = data["settings"]
-        if self.task_id:
-            selected = data.get("selected_task")
-            received_id = (selected or {}).get("task_id")
-            if received_id == self.task_id or received_id is None:
-                self.selected_task = selected
-                self.detail = data.get("task_detail")
+        if not self.settings_saving:
+            self._update_settings(data)
+        if self.goal_id:
+            selected = data.get("selected_goal")
+            received_id = (selected or {}).get("goal_id")
+            if received_id == self.goal_id or received_id is None:
+                self.selected_goal = selected
+                self.detail = data.get("goal_detail")
+                if self.detail and self.eval_round_id is None:
+                    self.eval_round_id = (selected["head_deliverable"] or selected["latest_round"])["round_id"]
                 self.detail_loaded = True
                 self.detail_received_at = self.now
                 if detail_only:
-                    self.tasks = [task for task in self.tasks if task["task_id"] != self.task_id]
                     if selected:
-                        self.tasks.append(selected)
+                        index = next((i for i, g in enumerate(self.goals) if g["goal_id"] == self.goal_id), len(self.goals))
+                        self.goals[index:index+1] = [selected]
                         if self._direct_detail and not live(selected):
                             self.expanded_projects.add(project_name(selected))
                     self._direct_detail = False
@@ -758,7 +684,7 @@ class MonitorApp:
             else:
                 self.apply_snapshot(result, detail_only=request.args["include_detail"])
             self._next_poll = self.now + (self.interval or (1.0 if self.active_count or
-                                               (self.task_id and live(self._task())) else 8.0))
+                                               (self.goal_id and live(self._goal())) else 8.0))
         elif kind == "quota":
             self.refreshing_quota = False
             if not error and result and result.get("windows"):
@@ -775,24 +701,31 @@ class MonitorApp:
             else:
                 self._notify(str(error or result.get("message") or "Cancellation failed."))
         elif kind == "feedback":
-            feedback = result.get("feedback") if result else None
-            if not error and feedback is not None:
-                for task in [*self.tasks, self.selected_task]:
-                    if task and task["task_id"] == request.args["task_id"]:
-                        task["feedback"] = feedback
-                self.draft = None
+            self.feedback_pending = False
+            if self.draft:
+                self.draft.saving = False
+            if not error and result and result.get("goal_summary"):
+                goal = result["goal_summary"]
+                self.goals = [goal if g["goal_id"] == goal["goal_id"] else g for g in self.goals]
+                if self.goal_id == goal["goal_id"]:
+                    self.selected_goal = goal
+                    if self.detail:
+                        updates = {r["round_id"]: r for r in result["goal"]["rounds"]}
+                        self.detail["rounds"] = [dict(r, **updates.get(r["round_id"], {})) for r in self.detail["rounds"]]
+                self.analytics = result["analytics"]
+                if "note" in request.args:
+                    self.draft = None
                 self._invalidate()
                 self._notify("Feedback saved.")
             else:
-                if self.draft:
-                    self.draft.saving = False
                 self._notify(f"Could not save evaluation: {error or 'Try again.'}")
         elif kind == "settings":
             self.settings_saving = False
             if error:
+                self._invalidate()
                 self._notify(f"Could not save settings: {error}")
             else:
-                self.settings = result
+                self._update_settings(result)
                 self._invalidate()
                 self._notify("Settings saved.")
         elif kind == "copy":
@@ -805,22 +738,21 @@ class MonitorApp:
 
     def _rows(self):
         rows = []
-        if self.filter in ("all", "active-only"):
-            active = sorted(filter(live, self.tasks), key=started_key, reverse=True)
-            if active:
-                rows.append(Row(("heading", "active"), f"ACTIVE ({self.active_count})"))
-                rows.extend(Row(("task", task["task_id"]), task, True) for task in active)
+        visible = [g for g in self.goals if matches(g, self.filter)]
+        active = [g for g in visible if live(g)]
+        if active:
+            rows.append(Row(("heading", "active"), f"ACTIVE ({len(active)})"))
+            rows.extend(Row(("goal", g["goal_id"]), g, True) for g in active)
         groups = {}
-        if self.filter != "active-only":
-            for task in sorted(self.tasks, key=finished_key, reverse=True):
-                if {"all": not live(task), "rated": rated(task), "unrated": not rated(task)}[self.filter]:
-                    groups.setdefault(project_name(task), []).append(task)
+        for goal in sorted(visible, key=finished_key, reverse=True):
+            if not live(goal):
+                groups.setdefault(project_name(goal), []).append(goal)
         if groups:
             rows.append(Row(("heading", "projects"), "BY PROJECT"))
-            for name, tasks in groups.items():
-                rows.append(Row(("project", name), tasks))
+            for name, goals in groups.items():
+                rows.append(Row(("project", name), goals))
                 if name in self.expanded_projects:
-                    rows.extend(Row(("task", task["task_id"]), task) for task in tasks)
+                    rows.extend(Row(("goal", task["goal_id"]), task) for task in goals)
         return rows
 
     def _selectable(self):
@@ -847,7 +779,7 @@ class MonitorApp:
         if self.filter != new:
             previous = self._selectable()
             self.filter = new
-            self.task_scroll = 0
+            self.goal_scroll = 0
             self.confirm = None
             self._retain_selection(previous)
 
@@ -861,7 +793,12 @@ class MonitorApp:
             else:
                 self.expanded_projects.add(value)
         else:
-            self.task_id = value
+            self.goal_id = value
+            self.selected_goal = self.detail = self.eval_round_id = self.prompt_round = None
+            self.stream_scope = "goal"
+            self.stream_filter = "All"
+            self.opened.clear()
+            self.confirm = None
             self.detail_loaded = False
             self.detail_received_at = self.received_at
             self.detail_section = self.detail_scroll = 0
@@ -872,9 +809,11 @@ class MonitorApp:
         self.confirm = None
         if self.subview:
             self._set_subview(None)
-        elif self.task_id:
-            self.task_id = self.selected_task = self.detail = None
-            self.prompt_round = self.stream_round = None
+        elif self.goal_id:
+            self.goal_id = self.selected_goal = self.detail = None
+            self.stream_scope = "goal"
+            self.eval_round_id = None
+            self.prompt_round = None
             self.stream_key = None
             self.stream_filter = "All"
             self.raw = False
@@ -890,8 +829,9 @@ class MonitorApp:
         self.confirm = None
 
     def _live_identity(self):
-        task = self._task()
-        return (task["task_id"], task.get("round") or 1) if live(task) else None
+        task = self._goal()
+        r = task["active_round"] if live(task) else None
+        return (r["round_id"], r["exec_generation"]) if r else None
 
     def _cancel(self):
         identity = self._live_identity()
@@ -900,18 +840,29 @@ class MonitorApp:
         if self.confirm and identity == self.confirm[:2] and self.now < self.confirm[2]:
             self.confirm = None
             self.cancelling = identity
-            self._request("cancel", task_id=identity[0], round_number=identity[1])
+            self._request("cancel", round_id=identity[0], exec_generation=identity[1])
         else:
             self.confirm = (*identity, self.now + 4.0)
 
+    def _target(self):
+        goal = self._goal()
+        if not goal:
+            return None
+        target = goal["head_deliverable"] or goal["latest_round"]
+        rid = self.eval_round_id or target["round_id"]
+        return next((r for r in (self.detail or {}).get("rounds", []) if r["round_id"] == rid), target)
+
     def _edit(self):
-        task = self._task()
-        if task:
+        goal, row = self._goal(), self._target()
+        if row and not self.feedback_pending:
             self.confirm = None
-            saved = task.get("feedback") or {}
-            rating, verdict, notes = saved.get("rating") or 0, saved.get("verdict") or "", saved.get("notes") or ""
-            self.draft = Draft(task["task_id"], task.get("task_title") or task["task_id"],
-                               rating, verdict, notes, rating, verdict, len(notes))
+            note = row.get("human_note") or ""
+            self.draft = Draft(goal["goal_id"], row["round_id"], goal["title"] or goal["goal_id"], note, len(note))
+
+    def _feedback(self, **updates):
+        if not self.feedback_pending:
+            self.feedback_pending = True
+            self._request("feedback", **updates)
 
     def _edit_key(self, key):
         draft = self.draft
@@ -919,37 +870,68 @@ class MonitorApp:
             return
         if key == "esc":
             self.draft = None
-        elif key == "enter":
-            draft.saving = True
-            self._request("feedback", task_id=draft.task_id, rating=draft.rating or None,
-                          verdict=draft.verdict or None, notes=draft.notes)
-        elif key in ("up", "down", "tab", "shift-tab"):
-            draft.focus = (draft.focus + (-1 if key in ("up", "shift-tab") else 1)) % 4
-        elif draft.focus != 2 and key in ("0", "1", "2", "3", "4", "5"):
-            if key != "0" or not draft.stored_rating:
-                draft.rating = int(key)
-        elif draft.focus != 2 and key in ("v", "left", "right"):
-            choices = VERDICTS if draft.stored_verdict else ("", *VERDICTS)
-            index = choices.index(draft.verdict) if draft.verdict in choices else -1
-            draft.verdict = choices[(index + (-1 if key == "left" else 1)) % len(choices)]
-        elif draft.focus == 2:
+            return
+        row = self._target()
+        if not row or row["round_id"] != draft.round_id:
+            self._notify("Attempt changed. Reopen evaluation.")
+            return
+        if draft.editing_note:
             index = draft.cursor
-            if key == "left":
+            if key == "enter":
+                draft.saving = True
+                self._feedback(round_id=draft.round_id, note=draft.note)
+            elif key == "left":
                 draft.cursor = max(0, index - 1)
             elif key == "right":
-                draft.cursor = min(len(draft.notes), index + 1)
-            elif key == "home":
-                draft.cursor = 0
-            elif key == "end":
-                draft.cursor = len(draft.notes)
+                draft.cursor = min(len(draft.note), index + 1)
+            elif key in ("home", "end"):
+                draft.cursor = 0 if key == "home" else len(draft.note)
             elif key == "backspace" and index:
-                draft.notes = draft.notes[:index - 1] + draft.notes[index:]
+                draft.note = draft.note[:index - 1] + draft.note[index:]
                 draft.cursor -= 1
             elif key == "delete":
-                draft.notes = draft.notes[:index] + draft.notes[index + 1:]
+                draft.note = draft.note[:index] + draft.note[index + 1:]
             elif len(key) == 1 and key.isprintable():
-                draft.notes = draft.notes[:index] + key + draft.notes[index:]
+                draft.note = draft.note[:index] + key + draft.note[index:]
                 draft.cursor += 1
+            return
+        if key == "n":
+            draft.editing_note = True
+            return
+        goal = self._goal()
+        updates = {}
+        quality = row.get("human_quality")
+        if key == "x":
+            if not self.goal_id:
+                if goal["any_excluded"] and not goal["all_excluded"]:
+                    self.draft = None
+                    self.selected_key = ("goal", goal["goal_id"])
+                    self._open_row()
+                    self.section_jump = 4
+                else:
+                    self._feedback(goal_id=goal["goal_id"], batch_excluded=not goal["all_excluded"])
+                    draft.saving = True
+                return
+            updates["excluded"] = not row["excluded"]
+        elif row["exec_status"] in store.ACTIVE_EXEC_STATUSES or not self.goal_id and live(goal):
+            self._notify("Quality and fit are available after execution.")
+            return
+        elif key in ("p", "f", "c") and row.get("review_status") not in (None, "not_applicable"):
+            value = {"p": "pass", "f": "fail", "c": "clear"}[key]
+            if value == "clear" and quality not in ("pass", "fail"):
+                return
+            updates["quality"] = "clear" if value == quality else value
+        elif key in ("1", "2", "3") and quality == "fail":
+            cause = store.HUMAN_FAIL_CAUSES[int(key) - 1]
+            updates["quality"] = "fail"
+            if cause != row["human_fail_cause"]:
+                updates["fail_cause"] = cause
+        elif key in ("u", "r", "o", "0"):
+            fit = {"u": "underpowered", "r": "right_sized", "o": "overkill", "0": "clear"}[key]
+            updates["fit"] = "clear" if row["effective_fit"] == fit else fit
+        if updates:
+            draft.saving = True
+            self._feedback(round_id=draft.round_id, **updates)
 
     @staticmethod
     def _move(value, key, limit, page):
@@ -959,63 +941,174 @@ class MonitorApp:
         change = step if abs(step) == 1 else page * (step // 2)
         return max(0, min(value + change, max(0, limit)))
 
+    def _settings_items(self):
+        items = [("fast_mode", None), *(("permission_mode", mode) for mode in PERMISSIONS),
+                 ("routing_policy", None)]
+        if self.pending_allowlist or self.settings.get("routing_policy", {}).get("mode") == "allowlist":
+            items.extend(("family", family["family"]) for family in self.catalog.get("families", []))
+            items.append(("overrides", None))
+            if self.show_overrides:
+                slugs = [m["slug"] for m in self.catalog.get("models", [])]
+                items.extend(("model", slug) for slug in dict.fromkeys([*slugs, *self.settings["routing_policy"]["models"]]))
+        return [*items, ("quota", None)]
+
+    def _update_settings(self, data):
+        items = self._settings_items()
+        current = items[min(self.settings_focus, len(items) - 1)]
+        if data.get("settings") != self.settings:
+            self.pending_allowlist = False
+        self.settings_error = data.get("settings_error", "")
+        self.settings = data.get("settings", self.settings) or {}
+        self.catalog = {} if self.settings_error else data.get("catalog", self.catalog)
+        items = self._settings_items()
+        self.settings_focus = items.index(current) if current in items else items.index(("routing_policy", None))
+
+    def _policy_row(self, action, name):
+        policy = self.settings["routing_policy"]
+        if action == "family":
+            entry = next(f for f in self.catalog["families"] if f["family"] == name)
+            selected = policy["families"].get(name, [])
+            note = ", ".join(text(slug) + (" (override)" if slug in policy["models"] else "")
+                             for slug in entry["models"])
+        else:
+            entry = next((m for m in self.catalog["models"] if m["slug"] == name), {})
+            inherited = v2_routing.allowed_efforts_for_model(entry, dict(policy, mode="allowlist")) if entry else []
+            selected = policy["models"].get(name, inherited)
+            if entry.get("standby"):
+                note = "Older version · Enabled" if name in policy["models"] and selected else "Older version · Exact rule only"
+            else:
+                note = "Override · [i] Reset" if name in policy["models"] else "Inherits family"
+        levels = entry.get("supported_reasoning_levels", [])
+        if not levels:
+            note = (note + " · " if note else "") + "Not in live catalog"
+        missing = [text(e) for e in selected if e not in levels]
+        if missing:
+            note += " · Unavailable: " + ", ".join(missing)
+        return levels, selected, note
+
+    def _policy_cursor(self, item, levels):
+        effort = self.settings_efforts.get(item)
+        return levels.index(effort) if effort in levels else 0
+
+    def _edit_routing_policy(self, action, name, key):
+        policy = v2_routing.normalize_routing_policy(self.settings.get("routing_policy"))
+        if action == "routing_policy":
+            policy["mode"] = "all" if policy["mode"] == "allowlist" else "allowlist"
+            if policy["mode"] == "allowlist" and not policy["families"] and not policy["models"]:
+                policy["families"] = {f["family"]: f["supported_reasoning_levels"]
+                                      for f in self.catalog.get("families", []) if f["models"]}
+        else:
+            policy["mode"] = "allowlist"
+            levels, selected, _ = self._policy_row(action, name)
+            rules = policy["families" if action == "family" else "models"]
+            standby = action == "model" and bool(next(
+                (m.get("standby") for m in self.catalog.get("models", []) if m["slug"] == name), False))
+            if key == "i":
+                if name not in rules:
+                    return None
+                del rules[name]
+            elif not levels:
+                self._notify("Unavailable in the live catalog. Press i to remove this rule.")
+                return None
+            elif key == "a":
+                next_efforts = [] if selected else levels
+                if standby and not next_efforts:
+                    rules.pop(name, None)
+                else:
+                    rules[name] = next_efforts
+            else:
+                effort = levels[self._policy_cursor((action, name), levels)]
+                next_efforts = [e for e in selected if e != effort] if effort in selected else [*selected, effort]
+                if standby and not next_efforts:
+                    rules.pop(name, None)
+                else:
+                    rules[name] = next_efforts
+        if policy["mode"] == "allowlist" and self.catalog.get("catalog_available") and not any(
+                v2_routing.allowed_efforts_for_model(model, policy) for model in self.catalog.get("models", [])):
+            if action == "routing_policy":
+                # The saved rules may refer only to models that disappeared
+                # while All was active. Let the next edit enable a valid pair.
+                self.pending_allowlist = not self.pending_allowlist
+                if self.pending_allowlist:
+                    self._notify("Saved rules are unavailable. Choose a pair to activate the allowlist.")
+            else:
+                self._notify("Keep at least one allowed pair, or switch mode to All")
+            return None
+        return {"routing_policy": policy, "expected_policy_version": self.catalog["policy_version"]}
+
     def _overlay_key(self, key):
         if key == "esc" or (self.overlay == "help" and key == "?") or (self.overlay == "settings" and key == "s"):
             self.overlay = None
+            self.pending_allowlist = False
         elif self.overlay == "help" and key in MOVEMENT:
             self.overlay_scroll = self._move(self.overlay_scroll, key, 1000, self._page)
         elif self.overlay == "settings":
+            items = self._settings_items()
+            action, value = items[self.settings_focus]
+            activate = key in (" ", "enter")
             if key in ("tab", "shift-tab"):
-                self.settings_focus = (self.settings_focus + (1 if key == "tab" else -1)) % 6
+                self.settings_focus = (self.settings_focus + (1 if key == "tab" else -1)) % len(items)
                 self.settings_follow_focus = True
             elif key in ("pageup", "pagedown"):
                 self.overlay_scroll = self._move(self.overlay_scroll, key, 100000, self._page)
                 self.settings_follow_focus = False
             elif key in MOVEMENT:
-                self.settings_focus = self._move(self.settings_focus, key, 5, self._page)
+                self.settings_focus = self._move(self.settings_focus, key, len(items) - 1, self._page)
                 self.settings_follow_focus = True
-            elif key == "r" or (self.settings_focus == 5 and key in (" ", "enter")):
+            elif key == "r" or (action == "quota" and activate):
                 self._refresh_quota()
-            elif key in (" ", "enter") and not self.settings_saving:
+            elif action == "overrides" and activate:
+                self.show_overrides = not self.show_overrides
+                self.settings_follow_focus = True
+            elif action in ("family", "model") and key in ("left", "right"):
+                levels, _, _ = self._policy_row(action, value)
+                if levels:
+                    item = action, value
+                    cursor = self._policy_cursor(item, levels)
+                    index = self._move(cursor, "up" if key == "left" else "down", len(levels) - 1, 1)
+                    self.settings_efforts[item] = levels[index]
+                    self.settings_follow_focus = True
+            elif (activate or (action in ("family", "model") and key in ("a", "i"))) and not self.settings_saving:
                 if not self.settings:
-                    self._notify("Loading settings…")
+                    self._notify(self.settings_error or "Loading settings…")
                     return
-                updates = ({"fast_mode": not self.settings.get("fast_mode")} if not self.settings_focus
-                           else {"permission_mode": tuple(PERMISSIONS)[self.settings_focus - 1]})
-                self.settings_saving = True
-                self._request("settings", updates=updates)
+                if action == "fast_mode":
+                    updates = {"fast_mode": not self.settings.get("fast_mode")}
+                elif action == "permission_mode":
+                    updates = {"permission_mode": value}
+                else:
+                    updates = self._edit_routing_policy(action, value, key)
+                if updates:
+                    self.settings_saving = True
+                    self._request("settings", updates=updates)
 
     def _prompt(self):
         prompts = (self.detail or {}).get("prompts") or []
-        return next((p for p in prompts if p["round"] == self.prompt_round), prompts[-1] if prompts else {})
-
-    def _stream_rounds(self):
-        detail = self.detail or {}
-        rounds = (detail.get("runtime") or {}).get("rounds") or []
-        if rounds:
-            return rounds
-        numbers = {item["round"] for item in (detail.get("prompts") or []) + (detail.get("messages") or [])
-                   if type(item.get("round")) is int}
-        return [{"round": number, "kind": "dispatch" if number == 1 else "resume"} for number in sorted(numbers)]
+        return next((p for p in prompts if p["round_id"] == self.prompt_round), prompts[-1] if prompts else {})
 
     def _change_round(self, key, stream):
-        rows = self._stream_rounds() if stream else (self.detail or {}).get("prompts") or []
-        numbers = [row["round"] for row in rows]
-        if len(numbers) < 2:
+        evaluation = not self.subview and self.detail_section == 4
+        rows = (self.detail or {}).get("rounds" if evaluation else "prompts") or []
+        if stream or len(rows) < 2:
             return
-        previous = self.stream_round if stream else self.prompt_round
-        index = numbers.index(previous) if previous in numbers else len(numbers) - 1
-        chosen = numbers[(index + (1 if key == "]" else -1)) % len(numbers)]
-        if stream:
-            self.stream_round = chosen
-            self.stream_scroll = 0
-            self.stream_key = None
+        ids = [row["round_id"] for row in rows]
+        previous = self._target()["round_id"] if evaluation else self._prompt()["round_id"]
+        chosen = ids[(ids.index(previous) + (1 if key == "]" else -1)) % len(ids)]
+        if evaluation:
+            self.eval_round_id = chosen
         else:
             self.prompt_round = chosen
             self.prompt_scroll = 0
         self.search_index = None
         if self.search_query:
             self.search_pending = "first"
+
+    def _toggle_scope(self):
+        if (self.detail or {}).get("has_full_session_stream"):
+            self.stream_scope = "session" if self.stream_scope == "goal" else "goal"
+            self.stream_scroll = 0
+            self.stream_key = None
+            self._invalidate()
 
     def _cycle_stream_filter(self):
         filters = tuple(STREAM_FILTERS)
@@ -1028,28 +1121,12 @@ class MonitorApp:
 
     def _stream(self):
         detail = self.detail or {}
-        rounds = self._stream_rounds()
-        round_ = next((r for r in rounds if r["round"] == self.stream_round), rounds[-1] if rounds else {})
         messages = detail.get("messages") or []
-        if len(rounds) > 1:
-            messages = [m for m in messages if m.get("round") == round_["round"] and m.get("kind") != "round_start"]
-            count = round_.get("stream_items", len(messages))
-        else:
-            count = detail.get("total_stream_items", len(messages))
-        truncated = count > len(messages) or (round_.get("stream_truncated") if len(rounds) > 1
-                                               else detail.get("messages_truncated"))
         kinds = STREAM_FILTERS[self.stream_filter]
-        entries = [
-            (item.get("stream_id") or f"{item.get('round')}-{count - len(messages) + i}", item)
-            for i, item in enumerate(messages) if not kinds or item.get("kind") in kinds
-        ]
-        if detail.get("stderr_tail") and (not rounds or round_["round"] == rounds[-1]["round"]):
-            tail = "\n".join(line for line in detail["stderr_tail"].splitlines()
-                             if line.strip() and not telemetry.is_noisy_warning(line))
-            if tail:
-                entries.append(("stderr", {"kind": "stderr", "title": "Stderr output", "body": tail}))
-        hint = f"Showing latest {len(messages)} of {count} stream items" if truncated else ""
-        return entries, count, hint
+        entries = [(m.get("stream_id") or f"{m['round_id']}-{m['kind']}", m)
+                   for m in messages if not kinds or m["kind"] in (*kinds, "round_start", "session_reset")]
+        hint = "Stream truncated" if detail.get("messages_truncated") else ""
+        return entries, len(entries), hint
 
     @staticmethod
     def _disclosure(key, item):
@@ -1130,6 +1207,8 @@ class MonitorApp:
         elif key == "?":
             self.confirm = None
             self.overlay, self.overlay_scroll = "help", 0
+        elif key == "t" and self.goal_id and self.subview != "prompt":
+            self._toggle_scope()
         elif self.layer == 3:
             self._full_key(key)
         elif key == "s":
@@ -1140,9 +1219,9 @@ class MonitorApp:
         elif key == "r":
             self._refresh_quota()
         elif key == "x" or (key == "enter" and self.confirm):
-            if self.task_id or self.view == "tasks":
+            if self.goal_id or self.view == "goals":
                 self._cancel()
-        elif key == "e" and (self.task_id or self.view == "tasks"):
+        elif key == "e" and (self.goal_id or self.view == "goals"):
             self._edit()
         elif self.layer == 2:
             self._detail_key(key)
@@ -1151,7 +1230,7 @@ class MonitorApp:
 
     def _top_key(self, key):
         if key in ("1", "2", "tab", "shift-tab"):
-            self.view = "tasks" if key == "1" or (key != "2" and self.view == "analytics") else "analytics"
+            self.view = "goals" if key == "1" or (key != "2" and self.view == "analytics") else "analytics"
             self.confirm = None
         elif key == "a":
             self.include_archived = not self.include_archived
@@ -1171,7 +1250,16 @@ class MonitorApp:
             self.confirm = None
 
     def _detail_key(self, key):
-        if key in ("p", "l"):
+        if key in ("g", "G") and (self.detail or {}).get("shared_session_goals"):
+            # Cycle in stream order so every peer is reachable, including middle goals.
+            order = {p["goal_id"]: min(p["task_seqs"]) for p in self.detail["shared_session_goals"]}
+            order[self.goal_id] = min(r["task_seq"] for r in self.detail["rounds"])
+            ids = sorted(order, key=order.get)
+            index = (ids.index(self.goal_id) + (1 if key == "g" else -1)) % len(ids)
+            self.selected_key = ("goal", ids[index])
+            self._direct_detail = True
+            self._open_row()
+        elif key in ("p", "l"):
             self._set_subview("prompt" if key == "p" else "stream")
         elif key in ("tab", "shift-tab") or key in ("1", "2", "3", "4", "5"):
             self.detail_section = (int(key) - 1 if len(key) == 1 else
@@ -1226,20 +1314,16 @@ class MonitorApp:
         elif key in MOVEMENT:
             self._move_stream(key)
 
-    def _seconds(self, task, *, runtime=None):
-        data = runtime or task
-        seconds = data.get("total_duration_seconds")
-        elapsed = data.get("elapsed_seconds")
-        if live(task):
-            received = self.detail_received_at if self.task_id == task["task_id"] else self.received_at
-            base = (seconds or 0) + (elapsed or 0) if runtime is None else seconds if seconds is not None else elapsed
-            return (base or 0) + max(0, self.now - received)
-        return seconds if seconds is not None else elapsed
+    def _seconds(self, goal):
+        if not live(goal):
+            return goal["known_duration_seconds"]
+        received = self.detail_received_at if self.goal_id else self.received_at
+        return goal["elapsed_seconds"] + max(0, self.now - received)
 
     def _cancel_label(self, task, color, *, compact):
         if not live(task):
             return ""
-        identity = task["task_id"], task.get("round") or 1
+        identity = task["active_round"]["round_id"], task["active_round"]["exec_generation"]
         if self.cancelling == identity:
             return style("Cancelling…", "33", color)
         if self.confirm and self.confirm[:2] == identity:
@@ -1266,7 +1350,7 @@ class MonitorApp:
         gap = " " if width < 75 else "  "
         tabs = gap.join(style(f"[{i} {label}]" if self.view == label.lower() else f"{i} {label}",
                               "1;7" if self.view == label.lower() else "2", color)
-                        for i, label in enumerate(("Tasks", "Analytics"), 1))
+                        for i, label in enumerate(("Goals", "Analytics"), 1))
         brand = style("Codex Castor", "1;36", color) + " " + tabs
         if self.demo:
             brand += gap + style("[Preview]", "2", color)
@@ -1277,10 +1361,10 @@ class MonitorApp:
         else:
             first = sides(brand, quota, width)
             separate_quota = None
-        if self.view == "tasks":
-            ratings = sum(map(rated, self.tasks))
-            names = (f"All({self.total})", f"Active({self.active_count})", f"Rated({ratings})",
-                     f"Unrated({len(self.tasks) - ratings})")
+        if self.view == "goals":
+            names = (f"All({self.total})", f"Active({self.active_count})",
+                     f"Needs review({sum(matches(g, 'needs-review') for g in self.goals)})",
+                     f"Unrated({sum(matches(g, 'unrated') for g in self.goals)})")
             choices = [style(f"[{name}]" if key == self.filter else name, "1;7" if key == self.filter else "2", color)
                        for name, key in zip(names, FILTERS)]
             if self.active_count:
@@ -1295,42 +1379,34 @@ class MonitorApp:
             return [first, *([separate_quota] if separate_quota else []), sides("", filters + ("  " + archive if archive else ""), width)]
         return [first, *([separate_quota] if separate_quota else []), style("─" * width, "2", color)]
 
-    def _task_lines(self, row, width, color):
-        task = row.value
+    def _goal_lines(self, row, width, color):
+        goal = row.value
         selected = row.key == self.selected_key
-        status = task.get("status")
+        status = status_key(goal)
         icon, hue = STATUS.get(status, ("·", "2"))
-        name = text(task.get("task_title") or task["task_id"])
-        round_ = task.get("round") or 1
+        name = text(goal["title"] or goal["goal_id"])
         title = ("▸ " if selected else "  ") + style(icon, hue, color) + " " + style(name, "1;7" if selected else "1", color)
-        if round_ > 1:
-            title += f" r{round_}"
-        if row.active:
-            title += " " + style(f"[{text(project_name(task))}]", "2", color)
-        model = text(task.get("effective_model") or task.get("model") or "—")
-        effort = text(task.get("effective_reasoning_effort") or task.get("reasoning_effort") or "—")
-        fast = " " + style("Fast", "1;33", color) if fast_mode(task) else ""
-        seconds = self._seconds(task)
-        elapsed = clock(seconds) if live(task) else duration(seconds, readable=True)
-        rating = (task.get("feedback") or {}).get("rating")
-        stats = f"{compact_tokens(task_tokens(task))} · {elapsed}" + (f" · {stars(rating)}" if rating else "")
-        available = max(5, width - display_width(stats + fast) - 18)
-        model = trim(f"{model}·{effort}", max(available, min(17, width // 3)))
-        first = sides(title, f"{model}{fast} · {stats}", width)
-        latest = task.get("latest_activity") or {}
-        body = text(latest.get("text") or task.get("current_activity") or status or "Waiting for activity").strip()
-        kind = latest.get("kind")
-        if kind == "command":
-            marker = "▶" if live(task) else icon
-        else:
-            marker = ICONS.get(kind, icon)
-        if body.startswith(tuple(set(ICONS.values()) | {"▶", "✓", "✗", "⊘", "●"})):
-            marker, body = body[0], body[1:].lstrip("\ufe0f ")
-        second = sides("    " + style(marker, hue if kind in ("command", "error") else "2", color) + " " + body,
-                       self._cancel_label(task, color, compact=True), width)
-        return first, second
+        if goal["round_count"] > 1:
+            title += f" {goal['round_count']}r"
+        latest = goal["latest_round"]
+        model = text(latest["effective_model"]) + " · " + text(latest["effective_effort"])
+        if fast_mode(latest):
+            model += " · Fast"
+        elapsed = clock(self._seconds(goal)) if live(goal) else duration(self._seconds(goal), readable=True)
+        first = sides(title, f"{model} · {compact_tokens(goal_tokens(goal))} · {elapsed}", width)
+        target = goal["head_deliverable"] or latest
+        quality = target.get("human_quality")
+        if quality not in ("pass", "fail"):
+            quality = target.get("effective_acceptance", "—")
+        summary = " · ".join([status.replace("_", " "), quality, target["effective_fit"]])
+        if goal["any_excluded"]:
+            summary += " · Excluded" if goal["all_excluded"] else f" · {goal['excluded_count']}/{goal['round_count']} excl"
+        if goal["shared_session_goals"]:
+            summary += " · Shared session"
+        return first, sides("    " + text(goal["latest_activity"]), self._cancel_label(
+            goal, color, compact=True) if live(goal) else text(summary), width)
 
-    def _tasks_screen(self, width, page, color):
+    def _goals_screen(self, width, page, color):
         lines = []
         selected = (0, 1)
         for row in self._rows():
@@ -1341,8 +1417,8 @@ class MonitorApp:
                     lines.append("")
                 lines.append(style(row.value, "1;36", color))
             elif kind == "project":
-                known = [count for task in row.value if (count := task_tokens(task)) is not None]
-                latest = finished_key(row.value[0])[0]
+                known = [count for task in row.value if (count := goal_tokens(task)) is not None]
+                latest = finished_key(row.value[0])
                 metadata = compact_tokens(sum(known) if known else None)
                 if latest:
                     metadata += " · " + local_time(latest, "%b %d %H:%M")
@@ -1351,18 +1427,18 @@ class MonitorApp:
                 lines.append(sides(("› " if active else "  ") + style(label, "1;7" if active else "1", color),
                                    style(metadata, "2", color), width))
             else:
-                lines.extend(self._task_lines(row, width, color))
+                lines.extend(self._goal_lines(row, width, color))
             if row.key == self.selected_key:
                 selected = (start, len(lines))
         if not lines:
-            empty = {"active-only": "No active tasks.", "rated": "No rated tasks.", "unrated": "No unrated tasks."}
-            return [empty.get(self.filter, "No sessions yet. Dispatched tasks will appear here.")
+            empty = {"active": "No active goals.", "needs-review": "No goals match this filter.", "unrated": "No unrated goals."}
+            return [empty.get(self.filter, "No goals yet.")
                     if self.received else "Connecting to Codex Castor…"]
         start, end = selected
-        if end > self.task_scroll + page:
-            self.task_scroll = end - page
-        self.task_scroll = max(0, min(self.task_scroll, start, len(lines) - page))
-        return lines[self.task_scroll:self.task_scroll + page]
+        if end > self.goal_scroll + page:
+            self.goal_scroll = end - page
+        self.goal_scroll = max(0, min(self.goal_scroll, start, len(lines) - page))
+        return lines[self.goal_scroll:self.goal_scroll + page]
 
     @staticmethod
     def _metrics(metrics, width, color, columns):
@@ -1416,61 +1492,41 @@ class MonitorApp:
         overall = data.get("overall")
         if overall is None:
             return ["No analytics available." if self.received else "Connecting to Codex Castor…"]
-        metrics = [("Total tasks", number(overall.get("task_count"))),
-                   ("Completion rate", percent(overall.get("completion_rate"))),
-                   ("First-pass rate", percent(overall.get("first_pass_rate"))),
-                   ("Avg duration", duration(overall.get("avg_duration_seconds"))),
-                   ("Total tokens", number(overall.get("total_tokens"))), ("Avg rating", number(overall.get("avg_rating"), 2))]
-        lines = self._metrics(metrics, width, color, 6 if width >= 114 else 3)
-        lines += ["", style("Model × Reasoning Effort", "1;36", color)]
-        rows = [(r["model"], r["reasoning_effort"], number(r.get("task_count")), duration(r.get("avg_duration_seconds")),
-                 number(r.get("avg_total_tokens")), percent(r.get("rework_rate")), number(r.get("avg_rating"), 2))
-                for r in data.get("by_model_effort") or []]
-        labels = ("Model", "Effort", "Tasks", "Avg Time", "Avg Tokens", "Rework Rate", "Avg Rating")
-        lines += self._table(labels, rows, width, color, (11, 6, 5, 6, 7, 8, 6)) if rows else ["No task telemetry yet."]
-        directory = text(self.telemetry_dir).rstrip("/\\")
-        exports = f"Local exports · {directory}/telemetry.jsonl · report.md · telemetry.csv"
-        lines.extend(["", *(style(line, "2", color) for line in wrap_line(exports, width))])
+        lines = self._metrics(analytics.kpi_rows(overall), width, color, 6 if width >= 114 else 3)
+        lines += ["", *wrap_line(analytics.QUALITY_SCOPE, width), "", style("Stratified Routing Matrix", "1;36", color)]
+        rows = analytics.matrix_rows(data["by_bucket_route"])
+        lines += self._table(analytics.MATRIX_COLUMNS, rows, width, color, (12, 12, 12, 12, 9, 8, 12, 11)) if rows else ["No settled rounds."]
+        if data["observations"]:
+            lines += ["", style("Observations", "1;36", color)]
+            for row in analytics.observation_rows(data["observations"]):
+                lines.extend(wrap_line(text(" · ".join(row)), width))
+        lines.extend(["", text(self.telemetry_dir) + "/castor.db"])
         self.analytics_scroll = min(self.analytics_scroll, max(0, len(lines) - page))
         return lines[self.analytics_scroll:self.analytics_scroll + page]
 
-    def _configuration(self, task, width, color):
-        cfg = (self.detail or {}).get("config") or task
-
-        def sourced(field):
-            value = text(cfg.get("effective_" + field) or cfg.get(field) or "—")
-            source = cfg.get(field + "_source")
-            return f"{value} [{text(SOURCES.get(source, source))}]" if source else value
-
-        def source_suffix(source):
-            return f" ({text(SOURCES.get(source, source))})" if source else ""
-
-        mode = cfg.get("effective_permission_mode") or cfg.get("permission_mode")
-        permissions = PERMISSIONS.get(mode, (mode or "—", ""))[0] + source_suffix(cfg.get("permission_mode_source"))
-        tier = "Fast" + source_suffix(cfg.get("service_tier_source")) if fast_mode(cfg) else "Default"
-        effective = cfg.get("effective_workdir") or cfg.get("workdir") or cfg.get("requested_workdir")
-        requested = cfg.get("requested_workdir")
-        branch = cfg.get("worktree_branch")
-        base = cfg.get("worktree_base_commit")
-        worktree = (branch or "Worktree") + (f" · {base}" if base else "") if branch or cfg.get("worktree_enabled") else "Direct workspace"
-        rounds = cfg.get("round_count") or cfg.get("round") or 1
-        round_label = "1 round" if rounds == 1 else f"{rounds} rounds ({rounds - 1} {'rework' if rounds == 2 else 'reworks'})"
-        values = [
-            ("Task ID", cfg.get("task_id") or task["task_id"]), ("Session ID", cfg.get("session_id")),
-            ("Model", sourced("model")), ("Reasoning effort", sourced("reasoning_effort")),
-            ("Service tier", tier), ("Permissions", permissions),
-            ("Workspace", f"{project_name(cfg)} · {effective}" if effective else project_name(cfg)),
-        ]
-        if requested and requested != effective:
-            values.append(("Requested", requested))
-        values.extend([("Worktree", worktree), ("Rounds", round_label)])
+    def _configuration(self, goal, width, color):
+        cfg = (self.detail or {}).get("config") or {}
         lines = []
+        for peer in goal["shared_session_goals"]:
+            seqs = ", ".join(f"r{n}" for n in peer["task_seqs"])
+            self._pair(lines, "[g] Shared session", f"{peer['title'] or peer['goal_id']} ({seqs})", width, color)
+        row = self._target()
+        values = [
+            ("Goal ID", goal["goal_id"]), ("Project", goal["project"]), ("Session ID", cfg.get("session_id")),
+            ("Profile", " · ".join([goal["work_kind"], goal["complexity"], goal["risk_level"], *goal["specialty"]])),
+            ("Workspace", cfg.get("effective_workdir") or cfg.get("requested_workdir")),
+            ("Worktree", (cfg.get("worktree_info") or {}).get("branch") or "Direct workspace"),
+            ("Permissions", cfg.get("effective_permission_mode") or cfg.get("permission_mode")),
+            ("Created", local_time(goal["created_at"]))]
+        if row and row.get("decision"):
+            d = row["decision"]
+            values.extend([("Baseline", f"{d['baseline_model']} · {d['baseline_effort']}"),
+                           ("Recommended", f"{d['recommended_model']} · {d['recommended_effort']} · {d['history_level']}"),
+                           ("Selected", f"{row['selected_model']} · {row['selected_effort']} · {row['selection_origin']}")])
+            if row["override_reason"]:
+                values.append(("Override", row["override_reason"]))
         for label, value in values:
             self._pair(lines, label, value, width, color)
-        lines.append(style("Schedule", "1", color))
-        for label, key in (("Created", "created_at"), ("Started", "round_started_at"),
-                           ("Updated", "updated_at"), ("Finished", "finished_at")):
-            self._pair(lines, "  " + label, local_time(cfg.get(key)), width, color)
         return lines
 
     @staticmethod
@@ -1485,60 +1541,46 @@ class MonitorApp:
         lines.append(lead + first)
         lines.extend(" " * label_width + part for part in rest)
 
-    def _runtime(self, task, width, color):
-        rt = (self.detail or {}).get("runtime") or task
-        usage = ((task.get("total_usage") or task.get("usage")) if rt is task and not live(task) else rt.get("usage")) or {}
-        seconds = self._seconds(task, runtime=rt if rt is not task else None)
-        status = text(rt.get("status") or task.get("status") or "Unknown").capitalize()
-        if rt.get("exit_code") is not None:
-            status += f" · exit {rt['exit_code']}"
-        inputs, cached = usage.get("input_tokens"), usage.get("cached_input_tokens")
-        cached_pct = f" · {percent(cached / inputs)} cached" if inputs and cached is not None else ""
+    def _runtime(self, goal, width, color):
+        usage = goal["known_usage"]
+        seconds = self._seconds(goal)
         metrics = [
-            ("Status", status), ("Duration", clock(seconds) if live(task) else duration(seconds, readable=True)),
-            ("Total tokens", number(token_count(usage)) + cached_pct),
-            ("Activity", f"{number(rt.get('event_count'))} events · r{task.get('round') or 1}"),
+            ("Goal Status", status_key(goal).replace("_", " ") + (f" · {goal['stop_kind']}" if goal.get("stop_kind") else "")),
+            ("Duration", clock(seconds) if live(goal) else duration(seconds, readable=True)),
+            ("Total tokens", number(token_count(usage))),
+            ("Attempts", f"{goal['round_count']} · {goal['quality_rework_count']} quality reworks"),
         ]
         lines = self._metrics(metrics, width, color, 4)
         breakdown = " · ".join(f"{label} {number(usage.get(field))}" for field, label in (
             ("input_tokens", "Input"), ("cached_input_tokens", "Cached"), ("output_tokens", "Output"),
             ("reasoning_output_tokens", "Reasoning")))
         lines.extend(style(part, "2", color) for part in wrap_line(breakdown, width))
-        if live(task):
-            label = (rt.get("latest_activity") or {}).get("text") or "Running"
-            lines.extend(style(part, "36", color) for part in wrap_line("● Live · " + text(label), width))
-        rounds = rt.get("rounds") or []
-        if len(rounds) > 1:
-            rows = []
-            for row in rounds:
-                round_duration = row.get("duration_seconds")
-                if live(task) and row["round"] == task.get("round"):
-                    round_duration = (round_duration or 0) + max(0, self.now - self.detail_received_at)
-                rows.append((row["round"], (row.get("kind") or "—").capitalize(), row.get("model") or "—",
-                             row.get("reasoning_effort") or "—", duration(round_duration), number(token_count(row.get("usage"))),
-                             (row.get("status") or "—").capitalize()))
-            lines += ["", style("Rounds", "1", color)]
-            lines.extend(self._table(("Round", "Kind", "Model", "Effort", "Duration", "Tokens", "Status"),
-                                     rows, width, color, (5, 8, 10, 6, 8, 7, 11)))
+        rounds = (self.detail or {}).get("rounds", [])
+        rows = [(r["goal_seq"], r["intent"], r["effective_model"], r["effective_effort"],
+                 duration(r["duration_seconds"]), number(token_count(r["usage"])), r["exec_status"],
+                 "waived" if r["review_status"] == "waived" else r["effective_acceptance"], r["effective_fit"],
+                 statistics_label(goal, r))
+                for r in rounds]
+        if rows:
+            lines.extend(self._table(("Attempt", "Intent", "Model", "Effort", "Duration", "Tokens", "Exec",
+                                      "Review", "Fit", "Stats"), rows, width, color, (7, 8, 9, 6, 8, 7, 9, 8, 8, 8)))
         return lines
 
     def _round_tabs(self, stream):
-        rounds = self._stream_rounds() if stream else (self.detail or {}).get("prompts") or []
-        if not rounds:
-            return ""
-        current = self._stream_round() if stream else self._prompt().get("round")
-        if len(rounds) < 2:
+        if stream:
+            if not (self.detail or {}).get("has_full_session_stream"):
+                return ""
+            return "[t] " + ("This goal" if self.stream_scope == "goal" else "Full session")
+        prompts = (self.detail or {}).get("prompts") or []
+        if len(prompts) < 2:
             return ""
         labels = []
-        for row in rounds:
-            number = row["round"]
-            label = f"r{number} {text(row.get('kind') if stream else row.get('filename'))}"
-            labels.append(f"[{label}]" if number == current else label)
+        for row in prompts:
+            label = f"Attempt {row['goal_seq']}"
+            if self.detail["shared_session_goals"]:
+                label += f" · Session r{row['task_seq']}"
+            labels.append(f"[{label}]" if row == self._prompt() else label)
         return "[ / ]  " + "  ".join(labels)
-
-    def _stream_round(self):
-        rounds = self._stream_rounds()
-        return self.stream_round if any(row["round"] == self.stream_round for row in rounds) else rounds[-1]["round"] if rounds else None
 
     def _prompt_parts(self, width):
         prompt = self._prompt()
@@ -1554,7 +1596,9 @@ class MonitorApp:
         title, body = text(item.get("title")), item.get("body") or ""
         status = item.get("status")
         usage = meta.get("usage")
-        if kind in ("round_start", "turn_status"):
+        if kind in ("round_start", "turn_status", "session_reset"):
+            if kind == "round_start" and item.get("other_goal"):
+                title = f"Session r{item['task_seq']} · Other goal: {text(item['other_goal']['title'])}"
             label = f"─── {title}" + (f" · {number(token_count(usage))} tokens" if usage else "") + " ───"
             return [(part, "2") for part in wrap_line(label, width)]
         disclosure = self._disclosure(key, item)
@@ -1637,33 +1681,40 @@ class MonitorApp:
             ranges[key] = (start, len(lines))
         return lines, ranges, count
 
-    def _evaluation(self, task, width, color):
-        feedback = task.get("feedback") or {}
-        rating = feedback.get("rating")
-        lines = []
+    def _evaluation(self, goal, width, color):
+        row = self._target()
+        review = row.get("orchestrator_review") or {}
+        lines = [f"Attempt {row['goal_seq']} / {goal['round_count']}  [ / ] Switch  [e] Evaluate"]
+        pending = "Review waived" if goal.get("stop_kind") else "No review recorded"
+        if goal.get("stop_kind"):
+            self._pair(lines, "Stopped", f"{goal['stop_kind']} · {goal['stop_reason']}", width, color)
         for label, value in (
-            ("Rating", f"{stars(rating)} {rating} / 5" if rating else "Unrated"),
-            ("Verdict", (feedback.get("verdict") or "Undecided").capitalize()),
-            ("Notes", feedback.get("notes")),
-        ):
+            ("Gemini", review.get("action") or (pending if row.get("has_deliverable") else "No deliverable")),
+            ("Verification", review.get("verification_result")),
+            ("Quality", row.get("human_quality") if row.get("human_quality") != "clear" else None),
+            ("Cause", row.get("human_fail_cause")), ("Fit", row["effective_fit"]),
+            ("Statistics", statistics_label(goal, row)), ("Note", row.get("human_note"))):
             self._pair(lines, label, value, width, color)
-        lines.append(style("[e] Edit evaluation", "36", color))
-        replies = feedback.get("user_first_prompts") or []
-        if replies:
-            lines += ["", style("First replies", "1", color)]
-            for reply in replies:
-                lines.append(style(f"Round {text(reply.get('round'))}", "2", color))
-                lines.extend(style(part, code, color) for part, code in markdown_lines(
-                    reply.get("prompt") or "", width, True))
+        details = " · ".join(review[key].replace("_", " ") for key in ("root_cause", "severity") if review.get(key))
+        if details:
+            self._pair(lines, "Gemini finding", details, width, color)
+        if review.get("lesson"):
+            self._pair(lines, "Lesson", review["lesson"], width, color)
+        for event in row.get("assessment_history", []):
+            if (event["axis"] == "orchestrator_review" and event.get("lesson")
+                    and event["revision"] != review.get("revision")):
+                self._pair(lines, f"Past lesson r{event['revision']}", event["lesson"], width, color)
+        if row.get("has_conflict"):
+            lines.append("Disagreement: You vs Gemini")
         return lines
 
     def _detail_header(self, width, color):
-        task = self._task()
+        task = self._goal()
         if not task:
-            missing = "Session not found" if self.detail_loaded else "Loading session…"
-            return [style("← [Esc] Back", "36", color), f"{missing} · {text(self.task_id)}"]
-        title = text(task.get("task_title") or self.task_id)
-        status = task.get("status") or "unknown"
+            missing = "Goal not found" if self.detail_loaded else "Loading goal…"
+            return [style("← [Esc] Back", "36", color), f"{missing} · {text(self.goal_id)}"]
+        title = text(task.get("title") or self.goal_id)
+        status = status_key(task)
         icon, hue = STATUS.get(status, ("·", "2"))
         state = style(f"{icon} {text(status).capitalize()}", hue, color)
         cancel = self._cancel_label(task, color, compact=width < 65)
@@ -1671,10 +1722,10 @@ class MonitorApp:
         if self.refreshing_quota:
             heading = sides(heading, style("Refreshing…", "33", color), width)
         return [heading,
-                sides(style(text(self.task_id), "2", color) + " · " + state, cancel, width)]
+                sides(style(text(self.goal_id), "2", color) + " · " + state, cancel, width)]
 
     def _detail_screen(self, width, page, color):
-        task = self._task()
+        task = self._goal()
         if not task:
             return []
         prompt_controls = "[m] " + ("Raw" if self.raw else "Formatted") + "  [y] Copy  [p] Full view"
@@ -1709,8 +1760,8 @@ class MonitorApp:
         return lines[self.detail_scroll:self.detail_scroll + page]
 
     def _full_header(self, width, color):
-        task = self._task() or {}
-        title = text(task.get("task_title") or self.task_id)
+        task = self._goal() or {}
+        title = text(task.get("title") or self.goal_id)
         stream = self.subview == "stream"
         section = f"Message Stream ({self._stream()[1]})" if stream else "Prompt"
         controls = (f"[c] Filter: {self.stream_filter}" if stream else
@@ -1777,22 +1828,72 @@ class MonitorApp:
         return visible, style(label, "2", color)
 
     def _settings_screen(self, width, page, color):
-        choices = [(f"Fast mode · {'On' if self.settings.get('fast_mode') else 'Off'}", "")]
-        for key, (label, description) in PERMISSIONS.items():
-            mark = "●" if self.settings.get("permission_mode", "full_access") == key else "○"
-            choices.append((f"{mark} {label}", description))
+        policy = self.settings.get("routing_policy", {})
+        allowlist = policy.get("mode") == "allowlist"
+        ladder = self.catalog.get("ordered_ladder", [])
+        families = {f["family"]: f for f in self.catalog.get("families", [])}
+        items = self._settings_items()
         lines = []
         focus = (0, 1)
-        for index, (label, description) in enumerate(choices):
-            if index == 1:
+        if self.settings_error:
+            return wrap_line(text(self.settings_error), width)[:page]
+        for index, (action, value) in enumerate(items[:-1]):
+            if (action, value) == ("permission_mode", next(iter(PERMISSIONS))):
                 lines += ["", style("Permission mode", "1;36", color)]
+            if action == "routing_policy":
+                lines += ["", style("Routing policy", "1;36", color)]
             start = len(lines)
             selected = index == self.settings_focus
+            description = ""
+            if action == "fast_mode":
+                label = f"Fast mode · {'On' if self.settings.get('fast_mode') else 'Off'}"
+            elif action == "permission_mode":
+                label, description = PERMISSIONS[value]
+                mark = "●" if self.settings.get("permission_mode", "full_access") == value else "○"
+                label = f"{mark} {label}"
+            elif action == "routing_policy":
+                mode = f"Allowlist only ({len(ladder)} pairs)" if allowlist else "All catalog models"
+                label = f"Policy mode · {mode}"
+                if self.pending_allowlist:
+                    description = "All is still active. Select a pair to enable the allowlist."
+            elif action == "overrides":
+                count = len(policy["models"])
+                label = f"{'▾' if self.show_overrides else '▸'} Model overrides ({count})"
+            else:
+                label = text(value)
+                levels, enabled, description = self._policy_row(action, value)
             lines.append(("› " if selected else "  ") + style(label, "1;7" if selected else "1", color))
             if description:
                 lines.extend(style(part, "2", color) for part in wrap_line("    " + description, width))
+            cursor_line = start
+            if action in ("family", "model"):
+                line = "    "
+                for i, effort in enumerate(levels):
+                    chip = f"[{'x' if effort in enabled else ' '}] {text(effort)}"
+                    focused = selected and i == self._policy_cursor((action, value), levels)
+                    if focused and not color:
+                        chip = f"⟨{chip}⟩"
+                    if line.strip() and display_width(line) + 2 + display_width(chip) > width:
+                        lines.append(line)
+                        line = "    "
+                    if focused:
+                        cursor_line = len(lines)
+                    line += ("" if not line.strip() else "  ") + style(chip, "1;7", color and focused)
+                if levels:
+                    lines.append(line)
             if selected:
-                focus = (start, len(lines))
+                focus = (start, len(lines)) if len(lines) - start <= page else (cursor_line, cursor_line + 1)
+        variants = {name for name, family in families.items() if len(family["models"]) > 1}
+        lines.append("")
+        for visual, title in ((False, "Active ladder"), (True, "Visual")):
+            steps = {}
+            for r in ladder:
+                if (r["tier"] == "visual") == visual:
+                    slug = r["model"] if r["family"] in variants else r["family"]
+                    steps.setdefault((r["tier"], r["effort"]), []).append(text(slug))
+            if steps or not ladder and not visual:
+                preview = " → ".join(f"{' / '.join(names)} · {text(effort)}" for (_, effort), names in steps.items())
+                lines.extend(wrap_line(f"  {title} · " + (preview or "No allowed pairs"), width))
         lines += ["", style("Codex Quota", "1;36", color)]
         if self.quota:
             self._pair(lines, "Plan", self.quota.get("plan_type"), width, color)
@@ -1805,7 +1906,7 @@ class MonitorApp:
             self._pair(lines, "Last updated", local_time(self.quota.get("updated_at")), width, color)
         else:
             lines.append("Quota unavailable.")
-        selected = self.settings_focus == 5
+        selected = self.settings_focus == len(items) - 1
         if selected:
             focus = (len(lines), len(lines) + 1)
         refresh = "Refreshing…" if self.refreshing_quota else "[r] Refresh quota"
@@ -1822,13 +1923,15 @@ class MonitorApp:
         sections = {
             "Navigation": ("↑/↓ or j/k  Move or scroll", "PgUp/PgDn · Home/End  Jump",
                            "Enter/Space  Open or toggle", "Esc/Backspace  Back · q  Quit"),
-            "Views/Filters": ("1/2 or Tab  Tasks / Analytics", "←/→ or f  Task filter · a  Archived",
-                              "1–5 or Tab  Detail section", "[ / ]  Prompt or stream round · c  Stream filter"),
+            "Views/Filters": ("1/2 or Tab  Goals / Analytics", "←/→ or f  Goal filter · a  Archived",
+                              "1–5 or Tab  Detail section", "[ / ]  Prompt or evaluation attempt · c  Stream filter"),
             "Reading": ("p  Full prompt · l  Full stream", "m  Formatted/Raw · y  Copy prompt",
                         "/  Search · n/N  Next/previous match", "Space/Enter  Toggle item · o  Toggle all",
                         "In stream preview, ←/→ selects an item"),
-            "Actions": ("x  Cancel · x or Enter again within 4s", "e  Evaluation · 1–5 stars · v  Verdict",
-                        "s  Settings and quota · r  Refresh quota", "?  Help"),
+            "Actions": ("x  Cancel · x or Enter again within 4s", "e  Evaluate · n  Note · x  Exclude",
+                        "g  Shared goal · t  Toggle stream scope",
+                        "s  Settings and quota · r  Refresh quota",
+                        "In Settings, ←/→ selects effort · a toggles a row · i removes a rule", "?  Help"),
         }
         lines = []
         for heading, keys in sections.items():
@@ -1841,22 +1944,31 @@ class MonitorApp:
 
     def _editor(self, width, color):
         draft = self.draft
-        focus = draft.focus
-        lead = style("Evaluation", "1;36", color)
-        title = lead + " · " + text(draft.title)
-        rating = f"[1–5] {stars(draft.rating)}" + (f" {draft.rating}/5" if draft.rating else " Unrated")
-        verdict = f"[v] {(draft.verdict or 'Undecided').capitalize()}"
-        choices = style(rating, "7" if focus == 0 else "1", color) + "  " + style(verdict, "7" if focus == 1 else "1", color)
-        label = ("› " if focus == 2 else "  ") + "Notes  "
-        cursor = "▏" if focus == 2 else ""
-        before, after = text(draft.notes[:draft.cursor]), text(draft.notes[draft.cursor:])
-        available = max(1, width - display_width(label) - 1)
-        if focus == 2 and display_width(before) >= available:
-            before = ansi_clip(before[::-1], max(0, available - 1))[::-1]
-        note_line = label + before + style(cursor, "36", color) + after
-        buttons = "Saving…" if draft.saving else "[Enter] Save"
-        buttons = style(buttons, "7" if focus == 3 else "1", color)
-        return [title, choices, note_line, sides("[Tab] Field", buttons + "  [Esc] Discard", width)]
+        row = self._target() or {}
+        lines = [style("Evaluation · " + text(draft.title), "1;36", color)]
+        if draft.editing_note:
+            before = text(draft.note[:draft.cursor])
+            if display_width(before) >= width - 8:
+                before = ansi_clip(before[::-1], max(0, width - 9))[::-1]
+            lines.append("Note  " + before + "▏" + text(draft.note[draft.cursor:]))
+            lines.append("[Enter] Save  [Esc] Discard")
+            lines.extend(wrap_line("Gemini may see this note on similar tasks.", width))
+        else:
+            quality = row.get("human_quality")
+            if quality == "clear":
+                quality = None
+            if row.get("review_status") not in (None, "not_applicable"):
+                lines.append(f"Quality  [p] Pass  [f] Fail  [c] Clear · {quality or row['effective_acceptance']}")
+                if quality == "fail":
+                    lines.append("Cause: [1] Codex  [2] Spec  [3] Other · " + (row.get("human_fail_cause") or "—"))
+            lines.append(f"Fit  [u] Under  [r] Right  [o] Overkill  [0] Clear · {row.get('effective_fit', '—')}")
+            scope = "round" if self.goal_id else "goal"
+            excluded = row.get("excluded") if self.goal_id else (self._goal() or {}).get("all_excluded")
+            lines.append(f"[x] {'Include' if excluded else 'Exclude'} {scope}  [n] Note  [Esc] Close")
+            lines.extend(wrap_line("Fit guides Gemini. Exclude hides the entry from stats and examples.", width))
+        if draft.saving:
+            lines.append("Saving…")
+        return lines
 
     def render(self, width, height, color=True):
         """Return exactly one frame, using the terminal's default background."""
@@ -1873,19 +1985,19 @@ class MonitorApp:
             if self.overlay == "settings":
                 busy = "Saving…" if self.settings_saving else "Refreshing…" if self.refreshing_quota else ""
                 header[0] = sides(header[0], style(busy, "33", color), width)
-                footer = "[↑↓] Select  [Enter] Apply  [PgUp/PgDn] Scroll  [r] Refresh"
+                footer = "[↑↓] Row  [←→] Effort  [Enter] Apply  [a] All/off  [i] Reset  [r] Quota"
             else:
                 footer = "[↑↓] Scroll  [?] Close"
         elif self.subview:
             header = self._full_header(width, color)
             footer = "Lines"
-        elif self.task_id:
+        elif self.goal_id:
             header = self._detail_header(width, color)
             footer = "[Tab] Sections  [p] Prompt  [l] Stream  [e] Evaluate  [s] Settings  [?] Help"
         else:
             header = self._masthead(width, color)
             footer = ("[↑↓] Move  [Enter] Open  [←→] Filter  [e] Evaluate  [s] Settings  [?] Help"
-                      if self.view == "tasks" else "[↑↓] Scroll  [1] Tasks  [s] Settings  [?] Help")
+                      if self.view == "goals" else "[↑↓] Scroll  [1] Goals  [s] Settings  [?] Help")
         if self.notice and len(header) < height - 1:
             header.append(style(self.notice, "33", color))
         if height <= len(header):
@@ -1899,12 +2011,12 @@ class MonitorApp:
                 body = self._help_screen(width, page, color)
             elif self.subview:
                 body, footer = self._full_screen(width, page, color)
-            elif self.task_id:
+            elif self.goal_id:
                 body = self._detail_screen(width, page, color)
             elif self.view == "analytics":
                 body = self._analytics_screen(width, page, color)
             else:
-                body = self._tasks_screen(width, page, color)
+                body = self._goals_screen(width, page, color)
             output = (header + body[:page] + [""] * max(0, page - len(body)) + editor +
                       [style(footer, "2", color)])[:height]
         reset = "\x1b[0m" if color else ""
@@ -2120,17 +2232,13 @@ def execute_request(backend, request):
     if kind == "copy":
         return native_copy(**args)
     if kind == "cancel":
-        task_id = args["task_id"]
-        selected = backend.fetch_snapshot(limit=0, task_id=task_id, include_archived=True).get("selected_task")
-        if not live(selected) or (selected.get("round") or 1) != args["round_number"]:
-            return {"cancelled": False, "message": "The confirmed round is no longer running."}
-        return backend.cancel_task(task_id)
+        return backend.cancel_task(**args)
     raise ValueError(f"Unknown monitor request: {kind}")
 
 
 def run_monitor(args, color):
     backend = DemoBackend() if args.demo else MonitorBackend(Path(args.state_dir), Path(args.codex_home))
-    app = MonitorApp(backend, demo=args.demo, limit=args.limit or 200, view=args.view, task_id=args.task,
+    app = MonitorApp(backend, demo=args.demo, limit=args.limit or 200, view=args.view, goal_id=args.goal, task_id=args.task,
                      active_only=args.active_only, include_archived=args.include_archived,
                      interval=args.interval, auto_quota=True)
     terminal = Terminal()

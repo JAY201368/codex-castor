@@ -57,23 +57,27 @@ h1, h2, h3, p, dl, dd, pre, blockquote { margin: 0; }
 h1 { font-size: 1.05rem; font-weight: 650; letter-spacing: -.035em; }
 h2 { font-size: 16px; letter-spacing: -.025em; font-weight: 650; }
 h3 { font-size: 13.5px; font-weight: 600; line-height: 1.38; }
-button, input, select { font: inherit; color: var(--text); }
-button, select, input { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+button, input { font: inherit; color: var(--text); }
+button, input { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 button { cursor: pointer; min-height: 28px; padding: 2px 9px; font-size: 12px; font-weight: 550; }
-button:hover, select:hover { border-color: var(--muted); }
-button:disabled { cursor: wait; opacity: .65; }
+button:hover { border-color: var(--muted); }
+button:disabled { cursor: default; opacity: .55; }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 input { padding: 3px 8px; caret-color: var(--accent); }
 input::placeholder { color: var(--muted); }
 ::selection { background: var(--wash); color: var(--text); }
 svg { flex: none; vertical-align: middle; }
 .mono, code, pre, time, .metric-value, td.numeric { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.masthead, .toolbar, .section-head, .row, .brand, .group, .status, .activity, .stars,
+.masthead, .toolbar, .section-head, .row, .brand, .group, .status, .activity,
 .detail-bar, .title-row, .feedback-row, .chips, .stream-heading, .icon-button { display: flex; align-items: center; gap: 8px; }
 .masthead, .toolbar, .section-head { justify-content: space-between; }
 .masthead { min-height: 58px; padding-block: 6px; flex-wrap: wrap; align-content: center; row-gap: 6px;
   border-bottom: 1px solid var(--line); background-image: var(--dots); background-size: 8px 8px; }
 .brand { gap: 9px; } .mark { width: 26px; height: 26px; flex: none; }
+.masthead-tools { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap;
+  gap: 6px; max-width: 100%; margin-inline-start: auto; }
+#settings-btn { color: var(--secondary); gap: 5px; background: var(--subtle); border-color: var(--line); }
+#settings-btn:hover { border-color: var(--muted); color: var(--text); }
 .mark-dark { display: none; }
 :root[data-theme="dark"] .mark-light { display: none; }
 :root[data-theme="dark"] .mark-dark { display: inline; }
@@ -115,11 +119,11 @@ svg { flex: none; vertical-align: middle; }
 .section-head { min-height: 25px; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
 .section-head .row { gap: 7px; }
 .card-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-.task-card, .panel, .kpis > div, .empty { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; }
-.task-card { min-width: 0; height: 302px; padding: 14px 15px; display: grid;
-  grid-template-rows: 38px 22px 22px 38px 34px minmax(0, 1fr); gap: 8px; cursor: pointer;
+.goal-card, .panel, .kpis > div, .empty { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; }
+.goal-card { min-width: 0; height: 308px; padding: 14px 15px; display: grid;
+  grid-template-rows: 38px 22px 22px 38px 34px 74px; gap: 10px; cursor: pointer;
   transition: border-color .16s, box-shadow .16s; }
-.task-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 4px 12px #0000000d; }
+.goal-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 4px 12px #0000000d; }
 .title-row { align-items: start; min-width: 0; gap: 7px; }
 .title-row .dot { margin-top: 6px; }
 .title-row h3, .preview-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
@@ -128,7 +132,7 @@ svg { flex: none; vertical-align: middle; }
 .card-meta { gap: 10px; white-space: nowrap; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .card-meta .project-meta { flex: 1; }
 .card-model { display: flex; align-items: center; gap: 5px; min-width: 0; }
-.card-model .model-pill { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card-model .model-pill { display: block; white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .project-meta span, .project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-group + .project-group { margin-top: 8px; }
 .project-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 11px 12px;
@@ -140,29 +144,57 @@ svg { flex: none; vertical-align: middle; }
 .project-toggle[aria-expanded="true"] .project-chevron { transform: rotate(90deg); }
 .project-group .card-grid { margin: 10px 0 16px; }
 .chevron { color: var(--muted); transition: transform .16s; }
-.task-card:hover .chevron { transform: translateX(2px); color: var(--accent); }
+.goal-card:hover .chevron { transform: translateX(2px); color: var(--accent); }
 .preview-text { align-self: start; font-size: 12.5px; line-height: 1.48; color: var(--secondary); }
 .activity { min-width: 0; background: var(--subtle); border: 1px solid var(--line); border-radius: 7px; padding: 0 9px; color: var(--secondary); gap: 7px; }
 .activity-text { font-size: 12px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity .pill { font-size: 10px; padding: 1px 5px; }
-.feedback-form { display: grid; align-content: start; gap: 7px; }
-.task-card .feedback-form { padding-top: 10px; border-top: 1px solid var(--line); cursor: default; }
-.feedback-row { gap: 5px; min-width: 0; }
-.stars { gap: 0; } .star { width: 24px; min-height: 24px; height: 24px; padding: 0; background: transparent; border: 0; color: var(--muted); }
-.star:hover, .star.filled { color: var(--warning); }
-.feedback-row select { height: 26px; min-height: 26px; font-size: 11.5px; min-width: 0; width: 92px; margin-left: auto; }
-.feedback-row input { flex: 1; min-width: 0; height: 28px; font-size: 12px; }
-.save { min-width: 61px; height: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
-.save.error { border-color: var(--danger); color: var(--danger); }
-.cancel { height: 26px; min-height: 26px; font-size: 11.5px; color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 48%, var(--border)); background: var(--surface);
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
-.cancel:hover:not(:disabled):not(.confirm) { border-color: var(--danger); background: var(--bad);
-  color: color-mix(in srgb, var(--danger) 88%, var(--text)); }
-.cancel.confirm { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
-.cancel.confirm:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 88%, var(--text));
-  border-color: color-mix(in srgb, var(--danger) 88%, var(--text)); }
+.excluded-card { opacity: .78; border-style: dashed; }
+.excluded-card:hover, .excluded-card:focus-within { opacity: 1; }
+.dot.delivered { background: var(--success); }
+.dot.needs_repair, .dot.blocked { background: var(--warning); }
+#filters button { font-size: 11px; font-weight: 500; padding-inline: 6px; }
+.feedback-footer { border-top: 1px solid var(--line); padding-top: 10px; display: grid;
+  grid-template-rows: 28px 26px; gap: 7px; cursor: default; min-width: 0; }
+.feedback-row { justify-content: space-between; min-width: 0; gap: 4px; white-space: nowrap; }
+.feedback-row:first-child { height: 28px; }
+.feedback-row:last-child { height: 26px; }
+.feedback-row button { font-size: 11px; padding: 0 5px; height: 23px; min-height: 0; white-space: nowrap; }
+.feedback-row .group { padding: 2px; gap: 0; }
+.feedback-row .muted { font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.feedback-row .cause { gap: 3px; font-size: 11px; color: var(--secondary); }
+button[data-source="orchestrator"] { border: 1px dashed var(--muted); color: var(--muted); }
+.group button[data-source="human"][data-value="pass"] { background: var(--success); color: var(--surface); border-color: transparent; }
+.group button[data-source="human"][data-value="fail"] { background: var(--danger); color: var(--danger-ink); border-color: transparent; }
+.group button[data-value="overkill"][aria-pressed="true"] { color: var(--warning); background: var(--warm); border-color: currentColor; }
+.exclude { color: var(--muted); margin-left: auto; background: transparent; border-color: transparent; flex: none; }
+.exclude[aria-pressed="true"], .exclude.partial { background: var(--subtle); border-color: var(--border); }
+.exclude:hover:not(.confirm) { background: var(--warm); border-color: var(--border); color: var(--warning); }
+.feedback-footer .group button:focus-visible { z-index: 1; }
+.shared-session, .evaluation-row, .note-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.shared-session button, .shared-session .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.shared-session { padding: 10px 0 0; }
+.evaluation-row > strong { min-width: 76px; font-weight: 550; }
+.evaluation-row > span { overflow-wrap: anywhere; }
+.note-row input { flex: 1; min-width: 0; }
+.review, .audit { overflow-wrap: anywhere; padding: 12px 0; }
+.review { margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.audit summary { cursor: pointer; font-weight: 550; }
+.audit li { padding-block: 4px; }
+.panel .group, .reading-controls .group, .cause { flex-wrap: wrap; max-width: 100%; }
+.feedback-row .cause { flex-wrap: nowrap; }
+.evaluation-row button[aria-pressed="true"]:not(.group button) { background: var(--subtle); border-color: var(--muted); }
+.milestone.other { color: var(--muted); }
+.metric-value { overflow-wrap: anywhere; }
+.cancel { height: 26px; min-height: 26px; font-size: 11.5px; color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 48%, var(--border)); background: var(--surface); }
+.cancel, .exclude { transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease; }
+.cancel:hover:not(:disabled):not(.confirm) { border-color: var(--warning); background: var(--warm);
+  color: color-mix(in srgb, var(--warning) 88%, var(--text)); }
+.cancel.confirm, .exclude.confirm { background: var(--warning); border-color: var(--warning); color: var(--danger-ink); }
+.cancel.confirm:hover:not(:disabled), .exclude.confirm:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warning) 88%, var(--text));
+  border-color: color-mix(in srgb, var(--warning) 88%, var(--text)); }
 .card-model .cancel { margin-left: auto; flex: none; height: 22px; min-height: 22px; padding: 0 8px;
   font-size: 11px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
 .empty { padding: 28px; color: var(--secondary); background-image: var(--dots); background-size: 8px 8px; }
@@ -183,6 +215,38 @@ body.overlay-open { overflow: hidden; min-height: 100dvh; }
 @keyframes sheet-in { from { opacity: .3; transform: translateY(5px); } }
 .sheet-header { flex: none; padding: 12px clamp(10px, 2vw, 24px); background: var(--surface); border-bottom: 1px solid var(--line); }
 .sheet-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 clamp(10px, 2vw, 24px) 16px; }
+#settings-layer .sheet-panel { max-width: 810px; }
+#settings-layer .sheet-header { position: sticky; top: 0; }
+.settings-heading { flex-wrap: wrap; }
+.settings-heading h2 { flex: 1; }
+#settings-state { margin-left: auto; }
+.settings-defaults { display: grid; gap: 12px; margin-top: 12px; }
+.settings-control { display: grid; gap: 4px; min-width: 0; }
+#policy-heading { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 8px; }
+.policy-mode { margin-block: 10px 4px; }
+.policy-families { margin-top: 10px; }
+.policy-family { padding: 10px 0; border-top: 1px solid var(--line); }
+.policy-family .row { justify-content: space-between; align-items: start; }
+.policy-family-name, .policy-overrides .mono { min-width: 0; overflow-wrap: anywhere; }
+.policy-family .chips { margin-top: 6px; }
+.policy-chip { min-width: 0; max-width: 100%; overflow-wrap: anywhere; background: var(--subtle); color: var(--secondary); }
+.policy-chip[aria-pressed="true"] { border-color: var(--accent); color: var(--text); background: var(--wash); }
+.policy-toggle { flex: none; }
+.policy-overrides { border-top: 1px solid var(--line); padding-top: 8px; }
+.policy-overrides > summary { cursor: pointer; color: var(--secondary); }
+.policy-overrides > summary { padding-bottom: 6px; }
+.policy-ladder { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--subtle);
+  font-size: 12px; overflow-wrap: anywhere; }
+.policy-ladder ol { display: flex; flex-wrap: wrap; gap: 3px 6px; padding: 0; margin: 4px 0 0; list-style: none; }
+.policy-ladder li { min-width: 0; }
+.policy-arrow { color: var(--muted); margin-inline-end: 6px; }
+.policy-actions { flex: none; flex-wrap: wrap; padding: 10px clamp(10px, 2vw, 24px);
+  background: var(--surface); border-top: 1px solid var(--line); }
+.policy-actions p { width: 100%; overflow-wrap: anywhere; }
+#policy-ladder + p { margin-top: 10px; }
+#save-policy:not(:disabled) { background: var(--wash); border-color: var(--accent); }
+#settings-message { overflow-wrap: anywhere; }
+#policy-validation, #settings-message[data-error="true"] { color: var(--danger); }
 .level-3 .sheet-body { padding-top: 16px; }
 .detail-bar { align-items: start; flex-wrap: wrap; }
 .reading-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -198,7 +262,7 @@ body.overlay-open { overflow: hidden; min-height: 100dvh; }
 .metrics, .kpis { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .metric, .kpis > div { padding: 11px; min-width: 0; background: var(--subtle); border-radius: 7px; }
 .metric dt, .kpis dt, .breakdown dt { color: var(--secondary); font-size: 11.5px; }
-.metric-value, .kpis dd { display: block; font-size: 17px; letter-spacing: -.035em; margin: 3px 0; }
+.metric-value { display: block; font-size: 17px; letter-spacing: -.035em; margin: 3px 0; }
 .breakdown { display: flex; flex-wrap: wrap; gap: 10px 24px; margin-top: 12px; }
 .breakdown dd { font-family: var(--mono); }
 .banner { margin-top: 12px; padding: 8px; background: var(--wash); border-radius: 6px; overflow-wrap: anywhere; }
@@ -242,7 +306,7 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
 .report { background: var(--good); border-color: color-mix(in srgb, var(--success) 30%, var(--border)); }
 .milestone { font-size: 11.5px; color: var(--secondary); display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .milestone::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.reply { margin: 7px 0; display: flex; gap: 8px; align-items: baseline; overflow-wrap: anywhere; }
+
 #analytics .kpis > div { background: var(--surface); } .export-hint { color: var(--muted); margin-top: 14px; overflow-wrap: anywhere; font-size: 11.5px; }
 @media (min-width: 660px) {
   .card-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -258,8 +322,12 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
 }
 @media (max-width: 360px) {
   .masthead .brand { gap: 4px; }
-  #filters button { padding-inline: 7px; }
-  .task-card { padding-inline: 10px; } .cancel { padding-inline: 5px; }
+  .project-toggle { gap: 5px; padding-inline: 8px; }
+  .project-info { font-size: 10px; }
+  .feedback-row button { padding-inline: 4px; }
+  #filters { gap: 0; }
+  #filters button { padding-inline: 4px; }
+  .goal-card { padding-inline: 10px; } .cancel { padding-inline: 5px; }
   .panel { padding: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -277,29 +345,39 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
       </svg>
       <h1>Codex Castor</h1><span id="preview" class="pill" hidden>Preview</span>
     </div>
-    <button id="quota-chip" type="button" class="quota-chip" hidden></button>
+    <div class="masthead-tools">
+      <button id="quota-chip" type="button" class="quota-chip" hidden></button>
+      <button id="settings-btn" class="icon-button" type="button" aria-haspopup="dialog">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 6h6m4 0h6M10 3v6M4 12h11m4 0h1m-5-3v6M4 18h2m4 0h10M6 15v6"/>
+        </svg>
+        Settings
+      </button>
+    </div>
   </header>
   <div class="toolbar" id="toolbar">
     <div class="group primary" role="group" aria-label="View">
-      <button type="button" id="show-tasks" aria-pressed="true">Tasks</button>
+      <button type="button" id="show-goals" aria-pressed="true">Goals</button>
       <button type="button" id="show-analytics" aria-pressed="false">Analytics</button>
     </div>
-    <div class="group small-group" id="filters" role="group" aria-label="Filter tasks">
+    <div class="group small-group" id="filters" role="group" aria-label="Filter goals">
       <button type="button" id="all" aria-pressed="true">All</button>
-      <button type="button" id="active-only" aria-pressed="false"><span>Active</span></button>
-      <button type="button" id="rated" aria-pressed="false">Rated</button>
+      <button type="button" id="active" aria-pressed="false"><span>Active</span></button>
+      <button type="button" id="needs-review" aria-pressed="false">Needs review</button>
       <button type="button" id="unrated" aria-pressed="false">Unrated</button>
+      <button type="button" id="excluded" aria-pressed="false">Excluded</button>
     </div>
   </div>
   <p id="notice" class="notice" role="status" hidden></p>
-  <div id="tasks">
+  <div id="goals">
     <section id="live-section" class="section" hidden><div class="section-head"></div><div class="card-grid"></div></section>
     <section id="project-section" class="section" hidden><div class="section-head"><h2>By Project</h2></div><div id="projects"></div></section>
-    <p id="task-empty" class="empty" hidden></p>
+    <p id="goal-empty" class="empty" hidden></p>
   </div>
   <div id="analytics" hidden></div>
 </main>
-<div id="detail-layer" class="sheet-backdrop level-2" role="dialog" aria-modal="true" aria-label="Session details" hidden>
+<div id="detail-layer" class="sheet-backdrop level-2" role="dialog" aria-modal="true" aria-label="Goal details" hidden>
   <div class="sheet-panel">
     <div id="detail-heading" class="sheet-header"></div>
     <p class="notice" role="status" hidden></p>
@@ -313,22 +391,64 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
     <div id="sub-body" class="sheet-body" tabindex="0"></div>
   </div>
 </div>
+<div id="settings-layer" class="sheet-backdrop level-2" role="dialog" aria-modal="true" aria-label="Settings" hidden>
+  <div class="sheet-panel">
+    <div class="sheet-header row settings-heading">
+      <button id="settings-back" type="button">← Back</button>
+      <h2>Settings</h2>
+      <span id="settings-state" class="muted" role="status"></span>
+    </div>
+    <div id="settings-body" class="sheet-body">
+      <section class="panel">
+        <h3>Execution Defaults</h3>
+        <p class="muted">Changes save immediately.</p>
+        <div class="settings-defaults">
+          <div class="settings-control"><strong id="fast-label">Fast mode</strong>
+            <div id="settings-fast" class="group" role="group" aria-labelledby="fast-label"></div>
+          </div>
+          <div class="settings-control"><strong id="permission-label">Permission mode</strong>
+            <div id="settings-permission" class="group" role="group" aria-labelledby="permission-label"></div>
+          </div>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="policy-heading">
+        <h3 id="policy-heading">Routing Policy <span class="muted">Model × Effort Allowlist</span></h3>
+        <div id="policy-mode" class="group policy-mode" role="group" aria-label="Policy mode"></div>
+        <div id="policy-families" class="policy-families"></div>
+        <details id="policy-overrides" class="policy-overrides" hidden>
+          <summary>Model overrides</summary>
+          <div id="policy-override-list"></div>
+        </details>
+        <div id="policy-ladder" class="policy-ladder"></div>
+        <p class="muted">Auto-routing, history, and upgrades stay within allowed pairs.
+          Explicit <code>user_specified</code> requests with a reason can still run once.</p>
+      </section>
+    </div>
+    <div class="row policy-actions">
+      <p id="policy-validation" role="status" hidden></p>
+      <button id="save-policy" type="button">Save policy</button>
+      <button id="reset-policy" type="button">Reset</button>
+      <span id="settings-message" class="muted" role="status"></span>
+    </div>
+  </div>
+</div>
 <script>
 "use strict";
 const protocol = "2026-01-26";
 const parentWindow = window.parent;
 const preview = parentWindow === window || new URLSearchParams(window.location.search).get("demo") === "1";
 const byId = id => document.getElementById(id);
-const tasksView = byId("tasks");
+const goalsView = byId("goals");
 const analyticsView = byId("analytics");
 const pending = new Map();
 const feedbackDrafts = new Map();
-const savingFeedback = new Set();
+let feedbackQueue = Promise.resolve();
 const feedbackMessages = new Map();
 const detailView = byId("detail");
 const homeLayer = byId("home-layer");
 const detailLayer = byId("detail-layer");
 const subLayer = byId("sub-layer");
+const settingsLayer = byId("settings-layer");
 const expandedProjects = new Set();
 let subView = "";
 let detail = null;
@@ -339,20 +459,35 @@ let nextId = 2;
 let parentOrigin = "*";
 let ready = false;
 let disposed = false;
-const taskFilters = ["all", "active-only", "rated", "unrated"];
+const goalFilters = ["all", "active", "needs-review", "unrated", "excluded"];
 let filter = "all";
 let selected = "";
 let missingSelected = false;
 let count = 0;
 let total = 0;
-let tasks = [];
+let goals = [];
 let analytics;
 let quota = null;
+let settings = null;
+let catalog = {};
+let settingsDraft = null;
+let settingsBaseVersion;
+let settingsLoadError = "";
+let settingsBusy = false;
+let pendingDefaults = null;
+let settingsMessage = "";
+let settingsError = false;
+let settingsRenderKey = "";
+let policyRowsRenderKey = "";
+let settingsRevision = 0;
+let settingsScroll = 0;
+let demoSettingsData;
 let refreshingQuota = false;
-let telemetryDir = "~/.gemini/codex-castor";
-let view = "tasks";
+let telemetryDir = "~/.gemini/codex-castor/v2";
+let complexity = "all";
+let view = "goals";
 const CONFIRM_TIMEOUT_MS = 4000;
-let confirmTask = null;
+let confirmation = null;
 let confirmTimer = null;
 let cancelling = null;
 let pollTimer;
@@ -368,6 +503,7 @@ function post(message) {
 }
 
 function call(name, args) {
+  if (preview && name === "codex_settings") return Promise.resolve(demoSettingsCall(args));
   const id = nextId++;
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -404,99 +540,89 @@ function showNotice(text) {
   }
 }
 
-function live(task) {
-  return !!task && (task.status === "running" || task.status === "starting") && task.alive !== false;
+
+const live = goal => !!goal?.alive;
+const selectedGoal = () => goals.find(g => g.goal_id === selected);
+const projectName = g => g?.project || "Unassigned";
+const goalTokens = g => g.known_usage?.total_tokens;
+const sameRound = (a, b) => !!a?.active_round && a.active_round.round_id === b?.active_round?.round_id &&
+  a.active_round.exec_generation === b.active_round.exec_generation;
+const statusKey = g => g.alive ? "running" : g.goal_status !== "open" ? g.goal_status :
+  ["needs_repair", "blocked"].includes(g.status_reason) ? g.status_reason : "open";
+const statusNames = {running: "Live", delivered: "Delivered", needs_repair: "Needs repair",
+  open: "Open", blocked: "Blocked", stopped: "Stopped"};
+const pretty = value => value ? String(value).replaceAll("_", " ") : "—";
+const enumLabels = {
+  analysis_review: "Analysis & review", test_chore: "Test & chore", visual_ui: "Visual UI",
+  right_sized: "Right-sized", env_or_permission: "Environment or permission",
+  verified_pass: "Verified pass", verified_fail: "Verification failed"
+};
+const enumLabel = value => Object.hasOwn(enumLabels, value) ? enumLabels[value] : cap(pretty(value));
+const fitLabel = value => value === "unknown" ? "Unrated" : enumLabel(value);
+const formatFailCause = value => enumLabel(value);
+function matches(goal, name) {
+  if (name === "active") return goal.alive;
+  if (name === "needs-review") return goal.needs_attention === true;
+  if (name === "excluded") return !!(goal.all_excluded || goal.any_excluded);
+  if (name !== "unrated") return true;
+  const target = goal.head_deliverable || goal.latest_round;
+  return !goal.alive && !goal.all_excluded && ["completed", "failed", "cancelled", "interrupted"].includes(target?.exec_status)
+    && target.effective_fit === "unknown";
 }
 
-function isRated(task) {
-  return task?.feedback?.rating != null && task.feedback.rating > 0;
-}
-
-function sameRound(task, other) {
-  return task.task_id === other?.task_id && task.round === other.round;
-}
-
-function summaryDetail(task) {
-  const prompt = task.prompt_preview || task.task_summary;
-  const round = task.round || 1;
-  const kinds = {cmd_start: "command", cmd_done: "command", file: "file_change", message: "message",
-    search: "search", tool: "tool", thinking: "reasoning", error: "error"};
-  const messages = [];
-  for (const activity of task.recent_activities || []) {
-    const kind = kinds[activity.kind];
-    if (!kind) continue;
-    const raw = activity.text || "";
-    const exit = raw.match(/^✗\(rc=(-?\d+)\)/);
-    const content = (activity.report_summary || raw.replace(/^(?:✗\(rc=[^)]+\)|[▶✓✗✎💬🔎⚙💭⚠])\uFE0F?\s*/u, "")).trim();
-    if (!content || content === "turn.failed") continue;
-    if (kind === "error" && /is ignoring|--dangerously-bypass-hook-trust/.test(content)) continue;
-    const status = kind === "error" || raw.startsWith("✗") ? "failed" :
-      activity.kind === "cmd_start" ? (live(task) ? "running" : "info") : "completed";
-    const text = kind === "message" && content.startsWith("{") && !activity.report_summary ? "Assistant report" : content;
-    const title = {message: "Assistant", reasoning: "Reasoning", error: "Error"}[kind];
-    messages.push({round, kind, status, ts: activity.ts, title: title || text, body: title ? text : "",
-      meta: exit ? {exit_code: Number(exit[1])} : {}});
-  }
-  return {task_id: task.task_id, summary_only: true,
-    prompts: prompt ? [{round: 1, filename: "", text: prompt, truncated: true}] : [],
-    messages, total_stream_items: messages.length};
-}
-
-function setSnapshot(data, {detailOnly = false} = {}) {
-  if (!data || !Array.isArray(data.tasks)) return false;
-  const now = performance.now();
-  const serverTime = Date.parse(data.server_time);
-  function withClock(task) {
-    const start = Date.parse(task.round_started_at || task.created_at);
-    const end = live(task) ? serverTime : Date.parse(task.finished_at || task.updated_at);
-    const fallback = Number.isFinite(end - start) ? (end - start) / 1000 : 0;
-    return {...task, receivedAt: now, elapsed: Math.max(0, task.elapsed_seconds ?? fallback)};
-  }
-  if (!detailOnly) tasks = data.tasks.map(withClock);
-  if (data.selected_task) {
-    const index = tasks.findIndex(task => task.task_id === data.selected_task.task_id);
-    const updated = withClock(data.selected_task);
-    if (index < 0) tasks.push(updated);
-    else tasks[index] = updated;
+function setSnapshot(data, {detailOnly = false, settingsCurrent = true} = {}) {
+  if (data?.schema_version !== 2 || !Array.isArray(data.goals)) return false;
+  const receivedAt = performance.now();
+  const timed = g => ({...g, receivedAt, elapsed: g.elapsed_seconds});
+  if (!detailOnly) goals = data.goals.map(timed);
+  if (data.selected_goal) {
+    const current = timed(data.selected_goal);
+    const index = goals.findIndex(g => g.goal_id === current.goal_id);
+    if (index < 0) goals.push(current);
+    else goals[index] = current;
   } else if (detailOnly && selected) {
-    tasks = tasks.filter(task => task.task_id !== selected);
+    goals = goals.filter(g => g.goal_id !== selected);
     detail = null;
   }
-  count = data.active_count ?? tasks.filter(live).length;
-  total = data.total ?? tasks.length;
+  count = data.active_count ?? goals.filter(live).length;
+  total = data.total ?? goals.length;
   analytics = data.analytics;
-  if ("quota" in data) quota = data.quota || null;
+  if ("quota" in data) quota = data.quota;
+  if (settingsCurrent && !settingsBusy) {
+    adoptSettings(data);
+  }
   telemetryDir = data.telemetry_dir || telemetryDir;
-  if (data.task_detail?.task_id === selected) detail = data.task_detail;
-  else if (detailOnly && data.selected_task?.task_id === selected) detail = summaryDetail(data.selected_task);
+  if (selected && data.goal_detail?.goal_id === selected && data.goal_detail.stream_scope === detailState.streamScope) {
+    detail = data.goal_detail;
+  }
   receivedResult = true;
-  if (confirmTask && !tasks.some(task => sameRound(task, confirmTask) && live(task))) clearConfirm();
-  if (selected && !detailOnly) renderTasks();
+  if (confirmation && !goals.some(g => isConfirming(confirmation.action, g))) clearConfirm();
   render();
   return true;
 }
-
 function schedule() {
   clearTimeout(pollTimer);
   if (ready && !preview && !disposed && !refreshInFlight) {
-    pollTimer = setTimeout(refresh, count > 0 || live(selectedTask()) ? 1000 : 8000);
+    pollTimer = setTimeout(refresh, count > 0 || live(selectedGoal()) ? 1000 : 8000);
   }
 }
 
 async function refresh() {
-  if (preview) { if (selectedTask()) detail = demoDetail(selectedTask()); render(); return; }
+  if (preview) { demoRefresh(); return; }
   if (!ready || disposed) return;
   if (refreshInFlight) { refreshQueued = true; return; }
   clearTimeout(pollTimer);
   refreshInFlight = true;
   const requestGeneration = generation;
+  const requestSettingsRevision = settingsRevision;
   try {
-    const args = selected ? {limit: 0, task_id: selected, include_detail: true} : {limit: 200};
+    const args = selected ? {limit: 0, goal_id: selected, include_detail: true, stream_scope: detailState.streamScope} : {limit: 200};
     const result = await call("codex_monitor", args);
     if (disposed || requestGeneration !== generation) return;
     const data = toolPayload(result);
-    missingSelected = !!selected && !data?.selected_task;
-    if (result?.isError || !setSnapshot(data, {detailOnly: !!args.include_detail})) {
+    missingSelected = !!selected && !data?.selected_goal;
+    if (result?.isError || !setSnapshot(data, {detailOnly: !!args.include_detail,
+        settingsCurrent: requestSettingsRevision === settingsRevision})) {
       throw new Error(result?.content?.[0]?.text || "Invalid monitor response");
     }
     showNotice("");
@@ -582,34 +708,15 @@ async function refreshQuota() {
   }
 }
 
-function sourceLabel(source) {
-  return ({runtime_rollout: "runtime", config_toml: "config", request_override: "override",
-    requested: "override", user_config: "config", project_config: "config",
-    previous_round: "previous round", castor_settings: "castor settings"})[source] || source || "unknown";
-}
-
-function fastMode(task) {
-  return Boolean(task.fast_mode) || ["fast", "priority"].includes(String(task.effective_service_tier || "").toLowerCase());
-}
-
-const feedbackVerdicts = ["accepted", "partial", "rework", "rejected", "abandoned"];
 const number = (value, digits = 0) => value == null ? "—" :
   value.toLocaleString(undefined, {maximumFractionDigits: digits});
 const percent = value => value == null ? "—" : `${number(value * 100, 1)}%`;
-const duration = value => value == null ? "—" : `${number(value, 2)}s`;
-
-function totalTokens(usage) {
-  return usage.total_tokens ?? (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0);
-}
-
 const cap = value => String(value || "unknown").replace(/^./, c => c.toUpperCase());
-const selectedTask = () => tasks.find(task => task.task_id === selected);
 const activityIcons = {command: "terminal", file: "file", file_change: "file", message: "message",
   report: "sparkle", thinking: "sparkle", reasoning: "sparkle", error: "alert", search: "search", tool: "tool"};
 const paths = {
   folder: "M3 6h6l2 2h10v11H3z",
   maximize: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
-  star: "m12 3 2.8 5.8 6.4.9-4.6 4.5 1.1 6.3L12 17.5l-5.7 3 1.1-6.3-4.6-4.5 6.4-.9z",
   "chevron-right": "m9 5 7 7-7 7", "arrow-left": "m11 5-7 7 7 7M4 12h16",
   terminal: "M3 4h18v16H3zM6 8l4 4-4 4m7 0h4", file: "M5 3h9l5 5v13H5zM14 3v6h5",
   message: "M3 4h18v13H9l-6 4zM7 8h10M7 12h7", search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0zm-2 5 6 6",
@@ -624,10 +731,10 @@ function icon(name, size = 15) {
   const ns = document.querySelector(".mark").namespaceURI;
   const svg = document.createElementNS(ns, "svg");
   for (const [key, value] of Object.entries({viewBox: "0 0 24 24", width: size, height: size,
-    fill: name === "star-filled" ? "currentColor" : "none", stroke: "currentColor", "stroke-width": 1.75,
+    fill: "none", stroke: "currentColor", "stroke-width": 1.75,
     "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"})) svg.setAttribute(key, value);
   const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", paths[name === "star-filled" ? "star" : name] || paths.layers);
+  path.setAttribute("d", paths[name] || paths.layers);
   svg.append(path);
   return svg;
 }
@@ -638,14 +745,284 @@ function button(label, action, cls = "") {
   return b;
 }
 function pressed(b, yes) { b.setAttribute("aria-pressed", String(yes)); }
+
+const policyTiers = ["fast", "everyday", "flagship", "visual"];
+function copyPolicy(policy) {
+  const copyRules = rules => Object.fromEntries(Object.entries(rules ?? {}).map(([key, efforts]) => [key, [...efforts]]));
+  return {mode: policy?.mode === "allowlist" ? "allowlist" : "all",
+    families: copyRules(policy?.families), models: copyRules(policy?.models)};
+}
+function policyKey(policy) {
+  const {mode, families, models} = copyPolicy(policy);
+  const sortedRules = rules => Object.keys(rules).sort().map(key => [key, [...rules[key]].sort()]);
+  return JSON.stringify([mode, sortedRules(families), sortedRules(models)]);
+}
+function adoptSettings(data, replaceDraft = false) {
+  if (!("settings" in data)) return;
+  settingsLoadError = data.settings_error ?? "";
+  if (data.settings && settingsDraft && (replaceDraft ||
+      (settings && policyKey(settingsDraft) === policyKey(settings.routing_policy)) ||
+      policyKey(settingsDraft) === policyKey(data.settings.routing_policy))) {
+    settingsDraft = copyPolicy(data.settings.routing_policy);
+    settingsBaseVersion = data.catalog?.policy_version;
+  }
+  settings = data.settings;
+  catalog = data.catalog ?? {};
+}
+function allowedEfforts(model, policy) {
+  if (policy.mode === "all") return model.standby ? [] : model.supported_reasoning_levels;
+  const rule = [model.slug, model.slug.toLowerCase()].find(slug => Object.hasOwn(policy.models, slug));
+  const selected = rule !== undefined ? policy.models[rule] :
+    !model.standby && Object.hasOwn(policy.families, model.family) ? policy.families[model.family] : [];
+  return model.supported_reasoning_levels.filter(effort => selected.includes(effort));
+}
+function policyLadder(policy, models = [], order = []) {
+  const rank = (items, key) => items.includes(key) ? items.indexOf(key) : items.length;
+  return models.flatMap(model => allowedEfforts(model, policy).map(effort =>
+    ({model: model.slug, effort, family: model.family, tier: model.tier})))
+    .sort((a, b) => rank(policyTiers, a.tier) - rank(policyTiers, b.tier) ||
+      rank(order, a.effort) - rank(order, b.effort));
+}
+function editRule(draft, section, key, efforts, dropEmpty = false) {
+  const rules = {...draft[section], [key]: efforts};
+  if (efforts === null || (dropEmpty && Array.isArray(efforts) && !efforts.length)) delete rules[key];
+  return {...draft, [section]: rules};
+}
+function switchPolicyMode(draft, mode, families = []) {
+  if (mode === "allowlist" && draft.mode === "all" && !Object.keys(draft.families).length &&
+      !Object.keys(draft.models).length) {
+    return {...draft, mode, families: Object.fromEntries(families.filter(f => f.models.length)
+      .map(f => [f.family, [...f.supported_reasoning_levels]]))};
+  }
+  return {...draft, mode};
+}
+function settingsChanged(draft) {
+  settingsDraft = draft;
+  if (policyKey(draft) === policyKey(settings.routing_policy)) settingsBaseVersion = catalog.policy_version;
+  settingsMessage = "";
+  settingsError = false;
+  renderSettings();
+}
+function settingsButton(label, key, action, options = {}) {
+  const b = button(label, action, options.className);
+  b.dataset.settingsFocus = key;
+  b.disabled = !!options.disabled;
+  if (options.selected !== undefined) pressed(b, options.selected);
+  return b;
+}
+function renderSegments(id, choices, value, action, disabled) {
+  const group = byId(id);
+  const existing = [...group.children];
+  const reuse = existing.length === choices.length &&
+    existing.every((b, i) => b.dataset.settingsFocus === `${id}-${choices[i][0]}`);
+  if (!reuse) {
+    group.replaceChildren(...choices.map(([key, label]) => {
+      const b = node("button", "", label);
+      b.type = "button";
+      b.dataset.settingsFocus = `${id}-${key}`;
+      return b;
+    }));
+  }
+  choices.forEach(([key], i) => {
+    const b = group.children[i];
+    b.disabled = !!disabled;
+    pressed(b, key === value);
+    b.onclick = () => { if (key !== value) action(key); };
+  });
+}
+function policyRow(draft, section, key, levels, selected, note, disabled, standby = false) {
+  const row = node("div", "policy-family");
+  const heading = node("div", "row");
+  const name = node("div", "policy-family-name");
+  const exact = section === "models";
+  const explicit = Object.hasOwn(draft[section], key);
+  const change = efforts => settingsChanged(editRule(draft, section, key, efforts, standby));
+  const missing = selected.filter(e => !levels.includes(e));
+  name.append(node("strong", exact ? "mono" : "", key), node("p", "muted", note));
+  if (missing.length) name.append(node("p", "muted", "Unavailable · " + missing.join(", ")));
+  heading.append(name);
+  const reset = explicit && (exact || !levels.length);
+  const label = reset ? (exact ? (standby ? "Off" : "Inherit") : "Remove") : selected.length ? "Off" : "All";
+  const toggle = settingsButton(label, JSON.stringify([section, key]), () =>
+    change(reset ? null : selected.length ? [] : [...levels]), {
+      disabled: disabled || (!reset && !levels.length), className: "policy-toggle"});
+  toggle.setAttribute("aria-label", label + " · " + key);
+  heading.append(toggle);
+  row.append(heading);
+  if (levels.length) {
+    const chips = node("div", "chips");
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", key + " reasoning efforts");
+    for (const effort of levels) {
+      const active = selected.includes(effort);
+      chips.append(settingsButton(effort, JSON.stringify([section, key, effort]), () =>
+        change(active ? selected.filter(e => e !== effort) : [...selected, effort]),
+        {className: "policy-chip", selected: active, disabled}));
+    }
+    row.append(chips);
+  }
+  return row;
+}
+function renderPolicyRows(draft, available, disabled) {
+  const families = byId("policy-families");
+  const overrides = byId("policy-overrides");
+  families.hidden = overrides.hidden = draft.mode === "all";
+  if (families.hidden) return;
+  const byFamily = new Map((catalog.families ?? []).map(f => [f.family, f]));
+  const bySlug = new Map((catalog.models ?? []).map(m => [m.slug, m]));
+  const rows = [];
+  for (const family of new Set([...byFamily.keys(), ...Object.keys(draft.families)])) {
+    const entry = byFamily.get(family);
+    const selected = Object.hasOwn(draft.families, family) ? draft.families[family] : [];
+    const names = (entry?.models ?? []).filter(slug => !bySlug.get(slug)?.standby)
+      .map(slug => slug + (Object.hasOwn(draft.models, slug) ? " (override)" : ""));
+    rows.push(policyRow(draft, "families", family, entry?.supported_reasoning_levels ?? [], selected,
+      names.join(", ") || "Not in live catalog", disabled));
+  }
+  if (!available) rows.unshift(node("p", "muted", "Live catalog unavailable"));
+  families.replaceChildren(...rows);
+
+  const slugs = new Set([...bySlug.keys(), ...Object.keys(draft.models)]);
+  overrides.hidden = !slugs.size;
+  overrides.querySelector("summary").textContent = "Model overrides (" + Object.keys(draft.models).length + ")";
+  byId("policy-override-list").replaceChildren(...[...slugs].map(slug => {
+    const model = bySlug.get(slug);
+    const explicit = Object.hasOwn(draft.models, slug);
+    const selected = explicit ? draft.models[slug] : allowedEfforts(model, draft);
+    const note = !model ? "Not in live catalog" : model.standby ?
+      (explicit && selected.length ? "Older version · Enabled" : "Older version · Exact rule only") :
+      explicit ? "Overrides family" : "Inherits family";
+    return policyRow(draft, "models", slug, model?.supported_reasoning_levels ?? [], selected, note, disabled, !!model?.standby);
+  }));
+}
+function renderSettings() {
+  if (settingsLayer.hidden) return;
+  if (!settingsDraft && settings) {
+    settingsDraft = copyPolicy(settings.routing_policy);
+    settingsBaseVersion = catalog.policy_version;
+  }
+  const draft = settingsDraft ?? copyPolicy();
+  const key = JSON.stringify([settings, catalog, draft, settingsBusy, pendingDefaults, settingsMessage, settingsError, settingsLoadError, settingsBaseVersion]);
+  if (key === settingsRenderKey) return;
+  settingsRenderKey = key;
+  const previous = document.activeElement;
+  const focus = previous?.dataset.settingsFocus;
+  const unavailable = !settings;
+  const policyDisabled = unavailable || (settingsBusy && !pendingDefaults);
+  const fastMode = pendingDefaults && Object.hasOwn(pendingDefaults, "fast_mode") ? pendingDefaults.fast_mode : !!settings?.fast_mode;
+  const permissionMode = pendingDefaults && Object.hasOwn(pendingDefaults, "permission_mode") ? pendingDefaults.permission_mode : settings?.permission_mode;
+  const dirty = !!settings && policyKey(draft) !== policyKey(settings.routing_policy);
+  const conflict = dirty && settingsBaseVersion !== catalog.policy_version;
+  const ladder = policyLadder(draft, catalog.models, catalog.effort_order);
+  const invalid = draft.mode === "allowlist" && catalog.catalog_available && !ladder.length;
+  byId("settings-state").textContent = settingsLoadError ? "Unavailable" :
+    !settings ? "Loading…" : dirty ? "Unsaved policy" : "";
+  renderSegments("settings-fast", [[false, "Off"], [true, "On"]], fastMode,
+    fast_mode => updateSettings({fast_mode}), unavailable);
+  renderSegments("settings-permission", [["full_access", "Full access"], ["approve_for_me", "Approve for me"],
+    ["workspace_write", "Workspace write"], ["read_only", "Read only"]], permissionMode,
+    permission_mode => updateSettings({permission_mode}), unavailable);
+  renderSegments("policy-mode", [["all", "All catalog models"], ["allowlist", "Allowlist only"]], draft.mode,
+    mode => settingsChanged(switchPolicyMode(draft, mode, catalog.families)), policyDisabled);
+  const policyKeyNow = JSON.stringify([catalog, draft, policyDisabled]);
+  if (policyKeyNow !== policyRowsRenderKey) {
+    policyRowsRenderKey = policyKeyNow;
+    renderPolicyRows(draft, catalog.catalog_available, policyDisabled || draft.mode === "all");
+    const list = node("ol", "mono");
+    const multiple = new Set(ladder.filter(p => ladder.some(q =>
+      q.family === p.family && q.model !== p.model)).map(p => p.family));
+    for (const [index, pair] of ladder.entries()) {
+      const step = node("li");
+      const prev = ladder[index - 1];
+      if (prev) {
+        const peer = prev.tier === pair.tier && prev.effort === pair.effort;
+        const visual = prev.tier !== pair.tier && pair.tier === "visual";
+        step.append(node("span", "policy-arrow", visual ? "· Visual" : peer ? "/" : "→"));
+      }
+      step.append((multiple.has(pair.family) ? pair.model : pair.family) + " · " + pair.effort);
+      list.append(step);
+    }
+    const count = ladder.length + (ladder.length === 1 ? " allowed pair" : " allowed pairs");
+    byId("policy-ladder").replaceChildren(node("strong", "", catalog.catalog_available ? count : "Live catalog unavailable"), list);
+  }
+  const validation = byId("policy-validation");
+  validation.textContent = settingsLoadError || (conflict ? "Policy changed elsewhere. Reset to load the saved policy." :
+    invalid ? "Keep at least one allowed pair, or switch to All catalog models." : "");
+  validation.hidden = !validation.textContent;
+  byId("save-policy").disabled = unavailable || settingsBusy || !dirty || invalid || conflict;
+  byId("reset-policy").disabled = unavailable || settingsBusy || !dirty;
+  const feedback = byId("settings-message");
+  feedback.textContent = settingsMessage;
+  feedback.dataset.error = String(settingsError);
+  if (focus && !previous.isConnected) {
+    const next = [...settingsLayer.querySelectorAll("[data-settings-focus]")].find(b => b.dataset.settingsFocus === focus);
+    (next && !next.disabled ? next : byId("settings-back")).focus({preventScroll: true});
+  }
+}
+async function updateSettings(updates) {
+  if (settingsBusy) return;
+  const focused = document.activeElement?.dataset.settingsFocus;
+  const savingPolicy = !!updates.routing_policy;
+  settingsBusy = true;
+  pendingDefaults = savingPolicy ? null : {...updates};
+  if (savingPolicy || settingsError) settingsMessage = "";
+  settingsError = false;
+  renderSettings();
+  try {
+    const result = await call("codex_settings", updates);
+    const data = toolPayload(result);
+    if (result?.isError || !data?.settings || !data.catalog) throw new Error(data?.error || "Could not save settings.");
+    settingsRevision++;
+    adoptSettings(data, savingPolicy);
+    settingsMessage = savingPolicy ? "Policy saved." : "Defaults saved.";
+  } catch (error) {
+    settingsError = true;
+    settingsMessage = error.message;
+  } finally {
+    settingsBusy = false;
+    pendingDefaults = null;
+    renderSettings();
+    if (focused && !settingsLayer.hidden && document.activeElement === byId("settings-back")) {
+      [...settingsLayer.querySelectorAll("[data-settings-focus]")].find(b => b.dataset.settingsFocus === focused)
+        ?.focus({preventScroll: true});
+    }
+  }
+}
+function setSettingsOpen(open) {
+  if (open) {
+    settingsScroll = window.scrollY;
+    if (confirmation) {
+      clearConfirm();
+      render();
+    }
+  }
+  settingsLayer.hidden = !open;
+  settingsMessage = "";
+  settingsError = false;
+  settingsRenderKey = "";
+  policyRowsRenderKey = "";
+  byId("policy-overrides").open = false;
+  syncLayers();
+  if (open) {
+    byId("settings-body").scrollTop = 0;
+    renderSettings();
+    byId("settings-back").focus({preventScroll: true});
+  } else if (view !== "detail") {
+    window.scrollTo(0, settingsScroll);
+    byId("settings-btn").focus({preventScroll: true});
+  } else {
+    byId(subView ? "back-sub" : "back")?.focus({preventScroll: true});
+  }
+}
+
 function statusBadge(status) {
   const pill = node("span", "status " + status);
   pill.append(node("i", "dot " + status), cap(status));
   return pill;
 }
-function clockFor(task, base) {
+function clockFor(goal) {
   const el = node("time", "mono");
-  el.dataset.clock = (base ?? task.elapsed ?? 0) - (task.receivedAt ?? performance.now()) / 1000;
+  el.dataset.clock = (goal.elapsed ?? 0) - (goal.receivedAt ?? performance.now()) / 1000;
   return el;
 }
 function tick() {
@@ -658,7 +1035,7 @@ function tick() {
 }
 function switchView(next, id = "") {
   const previous = selected;
-  if (view === "tasks" && next === "detail") listScroll = window.scrollY;
+  if (view === "goals" && next === "detail") listScroll = window.scrollY;
   view = next;
   selected = id;
   subView = "";
@@ -672,82 +1049,81 @@ function switchView(next, id = "") {
   byId("sub-heading").replaceChildren();
   byId("sub-body").replaceChildren();
   detailView.scrollTop = 0;
-  detailState = {round: null, streamRound: null, raw: false, filter: "All", opened: new Set()};
+  detailState = {round: null, evalRoundId: null, streamScope: "goal", raw: false, filter: "All", opened: new Set()};
   render();
   if (next === "detail") {
     byId("back")?.focus({preventScroll: true});
   } else if (previous) {
     window.scrollTo(0, listScroll);
-    const card = [...tasksView.querySelectorAll(".task-card")].find(el => el.dataset.task === previous && el.offsetWidth);
-    const group = [...tasksView.querySelectorAll(".project-group")].find(el =>
-      el.dataset.project === projectName(tasks.find(t => t.task_id === previous) || {}));
-    (card || group?.firstChild || byId("show-tasks")).focus({preventScroll: true});
+    const card = [...goalsView.querySelectorAll(".goal-card")].find(el => el.dataset.goal === previous && el.offsetWidth);
+    const group = [...goalsView.querySelectorAll(".project-group")].find(el =>
+      el.dataset.project === projectName(goals.find(t => t.goal_id === previous) || {}));
+    (card || group?.firstChild || byId("show-goals")).focus({preventScroll: true});
   }
   refresh();
 }
-function cancelButton(task, compact) {
+function cancelButton(goal, compact) {
   const b = button("", event => {
     event.stopPropagation();
-    cancel(task);
+    cancel(goal);
   }, "cancel");
   if (compact) b.addEventListener("keydown", event => {
     if (event.key === "Enter" || event.key === " ") event.stopPropagation();
   });
   b.dataset.focus = "cancel";
   b.update = current => {
-    task = current;
-    const confirm = sameRound(task, confirmTask);
+    goal = current;
+    const confirm = isConfirming("cancel", goal);
     const label = confirm ? "Confirm" : compact ? "Cancel" : "Cancel task";
     if (b.textContent !== label) {
       b.textContent = label;
       b.setAttribute("aria-label", confirm ? "Confirm cancel" : "Cancel task");
     }
     b.classList.toggle("confirm", confirm);
-    b.disabled = cancelling === task.task_id;
+    b.disabled = cancelling === goal.goal_id;
   };
-  b.update(task);
+  b.update(goal);
   return b;
 }
-function syncCancel(container, task, compact) {
+function syncCancel(container, goal, compact) {
   const control = container.querySelector(".cancel");
-  if (!live(task)) control?.remove();
-  else if (control) control.update(task);
-  else container.append(cancelButton(task, compact));
+  if (!live(goal)) control?.remove();
+  else if (control) control.update(goal);
+  else container.append(cancelButton(goal, compact));
+}
+function isConfirming(action, goal) {
+  if (confirmation?.action !== action || confirmation.goal.goal_id !== goal.goal_id) return false;
+  if (action === "cancel") return sameRound(goal, confirmation.goal);
+  return !partiallyExcluded(goal) && !!goal.all_excluded === !!confirmation.goal.all_excluded;
+}
+function startConfirm(action, goal) {
+  clearConfirm();
+  confirmation = {action, goal};
+  confirmTimer = setTimeout(() => { clearConfirm(); render(); }, CONFIRM_TIMEOUT_MS);
+  render();
 }
 function clearConfirm() {
   if (confirmTimer !== null) {
     clearTimeout(confirmTimer);
     confirmTimer = null;
   }
-  confirmTask = null;
+  confirmation = null;
 }
-async function cancel(task) {
-  if (!sameRound(task, confirmTask)) {
-    clearConfirm();
-    confirmTask = task;
-    confirmTimer = setTimeout(() => { clearConfirm(); render(); }, CONFIRM_TIMEOUT_MS);
-    render();
-    return;
-  }
-  if (cancelling) return;
+async function cancel(goal) {
+  if (!isConfirming("cancel", goal)) return startConfirm("cancel", goal);
+
+  if (cancelling || !goal.active_round) return;
   clearConfirm();
-  cancelling = task.task_id;
+  cancelling = goal.goal_id;
   render();
   try {
+    const {round_id, exec_generation} = goal.active_round;
     if (preview) {
-      const current = tasks.find(t => sameRound(t, task));
-      if (current && live(current)) {
-        current.elapsed_seconds = current.elapsed + (performance.now() - current.receivedAt) / 1000;
-        Object.assign(current, {status: "cancelled", alive: false, latest_activity: {kind: "status", text: "Task cancelled"},
-          total_duration_seconds: current.elapsed_seconds, finished_at: new Date().toISOString()});
-        count--;
-        analytics = demoAnalytics(tasks);
-      }
+      Object.assign(demoRound(round_id), {exec_status: "cancelled", finished_at: new Date().toISOString(),
+        duration_seconds: goal.elapsed + (performance.now() - goal.receivedAt) / 1000, latest_activity: "Cancelled"});
     } else {
-      const result = await call("codex_cancel", {task_id: task.task_id});
-      if (result.isError || toolPayload(result)?.cancelled === false) {
-        throw new Error(toolPayload(result)?.message || "Cancellation failed");
-      }
+      const result = await call("codex_cancel", {round_id, exec_generation});
+      if (result.isError || !toolPayload(result)?.cancelled) throw new Error(result.content?.[0]?.text || "Cancellation failed");
     }
     generation++;
     await refresh();
@@ -755,207 +1131,174 @@ async function cancel(task) {
   finally { cancelling = null; render(); }
 }
 
-function feedbackForm(task, full = false) {
-  const id = task.task_id;
-  let feedback = task.feedback || {};
-  const draft = feedbackDrafts.get(id) || feedback;
-  let rating = draft.rating;
-  const form = node("form", "feedback-form");
-  form.setAttribute("aria-label", "Evaluation for " + (task.task_title || id));
-  form.addEventListener("click", event => event.stopPropagation());
-  if (!full) form.addEventListener("keydown", event => {
-    if (event.key === "Escape" && confirmTask) { clearConfirm(); render(); }
-    event.stopPropagation();
-  });
-  const top = node("div", "feedback-row");
-  const stars = node("div", "stars");
-  stars.setAttribute("role", "group");
-  stars.setAttribute("aria-label", "Rating");
-  const label = node("span", "muted");
-  const verdict = node("select");
-  verdict.setAttribute("aria-label", "Verdict");
-  verdict.add(new Option("Undecided", ""));
-  for (const v of feedbackVerdicts) verdict.add(new Option(cap(v), v));
-  verdict.value = draft.verdict || "";
-  if (feedback.verdict) verdict.options[0].disabled = true;
-  top.append(stars);
-  if (full) top.append(label);
-  top.append(verdict);
-  const bottom = node("div", "feedback-row");
-  const notes = node("input");
-  notes.placeholder = full ? "Evaluation notes…" : "Quick note…";
-  notes.setAttribute("aria-label", "Feedback note");
-  notes.value = draft.notes || "";
-  const save = node("button", "save");
-  save.type = "submit";
-  const status = node("span", "muted");
-  status.setAttribute("role", "status");
-  function edit() {
-    feedbackMessages.delete(id);
-    feedbackDrafts.set(id, {rating, verdict: verdict.value, notes: notes.value});
-    update();
-  }
-  function update(current = task) {
-    task = current;
-    feedback = task.feedback || {};
-    const values = feedbackDrafts.get(id) || feedback;
-    rating = values.rating;
-    if (verdict.value !== (values.verdict || "")) verdict.value = values.verdict || "";
-    if (notes.value !== (values.notes || "")) notes.value = values.notes || "";
-    verdict.options[0].disabled = !!feedback.verdict;
-    const msg = feedbackMessages.get(id);
-    const busy = savingFeedback.has(id);
-    save.disabled = busy;
-    save.className = "save " + (msg?.error ? "error" : msg ? "saved" : "");
-    save.textContent = busy ? "Saving…" : msg?.error ? "Retry" : msg ? "Saved" : "Save";
-    if (msg && !msg.error && !busy) save.prepend(icon("check-small", 12));
-    save.title = msg?.text || "Save feedback";
-    status.textContent = busy ? "Saving…" : msg?.text || "";
-    label.textContent = rating ? rating + " / 5" : "Unrated";
-    for (const star of stars.children) {
-      const value = Number(star.dataset.rating);
-      star.classList.toggle("filled", value <= rating);
-      pressed(star, value === rating);
-      star.replaceChildren(icon(value <= rating ? "star-filled" : "star", 17));
-    }
-  }
-  for (let n = 1; n <= 5; n++) {
-    const star = button("", () => { rating = n; edit(); }, "star");
-    star.dataset.rating = n;
-    star.setAttribute("aria-label", n + " of 5 stars");
-    stars.append(star);
-  }
-  notes.addEventListener("input", edit);
-  verdict.addEventListener("change", edit);
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    if (savingFeedback.has(id)) return;
-    const sent = {rating, verdict: verdict.value, notes: notes.value};
-    feedbackDrafts.set(id, sent);
-    const args = {task_id: id, notes: sent.notes};
-    if (rating) args.rating = rating;
-    if (sent.verdict) args.verdict = sent.verdict;
-    savingFeedback.add(id);
-    update();
+function saveFeedback(goal, args) {
+  const id = goal.goal_id;
+  feedbackQueue = feedbackQueue.then(async () => {
     try {
-      let saved = {...feedback, ...sent};
-      if (!preview) {
+      if (preview) demoFeedback(args);
+      else {
         const result = await call("codex_feedback", args);
-        saved = toolPayload(result)?.feedback;
-        if (result.isError || !saved) throw new Error(toolPayload(result)?.error || "Save failed");
+        const data = toolPayload(result);
+        if (result.isError || data?.goal_summary?.goal_id !== id) {
+          throw new Error(result.content?.[0]?.text || "Feedback failed");
+        }
+        const index = goals.findIndex(g => g.goal_id === id);
+        if (index >= 0) goals[index] = {...data.goal_summary, elapsed: data.goal_summary.elapsed_seconds, receivedAt: performance.now()};
+        if (detail?.goal_id === id) {
+          const updates = new Map(data.goal.rounds.map(r => [r.round_id, r]));
+          detail.rounds = detail.rounds.map(r => ({...r, ...updates.get(r.round_id)}));
+        }
+        analytics = data.analytics;
       }
-      tasks = tasks.map(t => t.task_id === id ? {...t, feedback: saved} : t);
-      if (feedbackDrafts.get(id) === sent) {
-        feedbackDrafts.delete(id);
-        const message = {text: "Feedback saved."};
-        feedbackMessages.set(id, message);
-        setTimeout(() => {
-          if (feedbackMessages.get(id) === message) { feedbackMessages.delete(id); render(); }
-        }, 3000);
-      }
-      if (preview) analytics = demoAnalytics(tasks);
+      if ("note" in args && feedbackDrafts.get(args.round_id) === args.note) feedbackDrafts.delete(args.round_id);
+      feedbackMessage(id, "Saved ✓");
       generation++;
-      if (!preview) refresh();
-    } catch (error) { feedbackMessages.set(id, {text: error.message, error: true}); }
-    finally { savingFeedback.delete(id); update(); render(); }
+      refresh();
+    } catch (error) {
+      feedbackMessage(id, error.message);
+      if (selected === id || goal.all_excluded || goal.head_deliverable?.human_quality === "fail") showNotice(error.message);
+    }
   });
-  bottom.append(notes, save);
-  form.append(top, bottom);
-  if (full) form.append(status);
-  form.update = update;
-  update();
-  return form;
 }
-function projectName(task) {
-  const workspace = task.requested_workdir || task.worktree?.repo_root || task.workdir || task.effective_workdir;
-  return task.project || workspace?.split(/[\\/]/).filter(Boolean).pop() || "Unassigned";
+function feedbackMessage(id, message) {
+  const entry = {message};
+  feedbackMessages.set(id, entry);
+  render();
+  setTimeout(() => {
+    if (feedbackMessages.get(id) === entry) { feedbackMessages.delete(id); render(); }
+  }, 1800);
 }
-function taskTokens(task) {
-  const previous = task.total_usage;
-  const current = live(task) || !previous ? task.round_usage || task.usage : null;
-  if (!previous && !current) return null;
-  return (previous ? totalTokens(previous) : 0) + (current ? totalTokens(current) : 0);
+function axisGroup(goal, round, axis, compact, disabled) {
+  const quality = axis === "quality";
+  const values = quality ? [["pass", compact ? "✓ Pass" : "Pass"], ["fail", compact ? "✗ Fail" : "Fail"]] :
+    [["underpowered", compact ? "Under" : "Underpowered"], ["right_sized", compact ? "Right" : "Right-sized"], ["overkill", "Overkill"]];
+  const active = quality ? round?.human_quality : round?.effective_fit;
+  const hint = quality && !["pass", "fail"].includes(active) &&
+    ({passed: "pass", rejected: "fail"})[round?.effective_acceptance];
+  const group = choiceGroup(quality ? "Quality" : "Tier Fit", values, active, value => {
+    const change = value === active ? "clear" : value;
+    saveFeedback(goal, {round_id: round.round_id, ...(quality ? {quality: change} : {fit: change})});
+  });
+  [...group.children].forEach((b, index) => {
+    b.disabled = disabled;
+    const value = b.dataset.value = values[index][0];
+    if (!quality) b.title = "Optional feedback for Gemini on similar tasks";
+    if (value === active) b.dataset.source = "human";
+    if (value === hint) {
+      b.dataset.source = "orchestrator";
+      b.title = (hint === "pass" ? "Accepted" : "Rejected") + " by Gemini — click to confirm or override";
+    }
+  });
+  return group;
 }
-function cardSeconds(task) {
-  if (live(task)) return (task.total_duration_seconds ?? 0) + task.elapsed;
-  return task.total_duration_seconds ?? task.elapsed_seconds;
+function causeSelector(goal, delivery) {
+  const el = node("div", "row cause");
+  el.append("Cause:", choiceGroup("Cause", ["codex", "spec", "other"].map(value => [value, formatFailCause(value)]),
+    delivery.human_fail_cause, value => {
+      const args = {round_id: delivery.round_id, quality: "fail"};
+      if (value !== delivery.human_fail_cause) args.fail_cause = value;
+      saveFeedback(goal, args);
+    }));
+  return el;
 }
-function cardMetadata(task) {
-  const strip = node("div", "card-meta");
-  function metric(symbol, label, value, cls) {
-    const part = node("span", cls);
-    part.title = label;
-    part.append(icon(symbol, 12), value);
-    strip.append(part);
-  }
-  const project = projectName(task);
-  const tokens = taskTokens(task);
-  metric("folder", project, node("span", "", project), "project-meta");
-  metric("layers", "Total tokens", tokens == null ? "—" : number(tokens) + " tok");
-  const seconds = cardSeconds(task);
-  metric("clock", live(task) ? "Elapsed time" : "Duration", live(task) ? clockFor(task, seconds) : readableDuration(seconds));
-  return strip;
-}
-function cardModel(task, row = node("div", "card-model")) {
-  const control = row.querySelector(".cancel");
-  while (row.firstElementChild !== control) row.firstElementChild.remove();
-  const model = task.effective_model || task.model;
-  const effort = task.effective_reasoning_effort || task.reasoning_effort;
-  if (model) {
-    const pill = node("span", "pill mono model-pill", model);
-    pill.title = "Model: " + model;
-    row.insertBefore(pill, control);
-  }
-  if (effort) {
-    const pill = node("span", "pill", effort);
-    pill.title = "Reasoning effort: " + effort;
-    row.insertBefore(pill, control);
-  }
-  if (!model && !effort) row.insertBefore(node("span", "muted", "Model —"), control);
-  if (fastMode(task)) row.insertBefore(node("span", "pill fast-pill", "Fast"), control);
-  return row;
-}
-function taskCard(task, card) {
-  const id = task.task_id;
-  if (!card) {
-    card = node("article", "task-card");
-    card.dataset.task = id;
-    card.tabIndex = 0;
-    card.addEventListener("click", () => switchView("detail", id));
-    card.addEventListener("keydown", event => {
-      if (event.target === card && ["Enter", " "].includes(event.key)) {
-        event.preventDefault(); switchView("detail", id);
-      }
-    });
-    card.append(feedbackForm(task));
-  }
-  card.setAttribute("aria-label", "Open session " + (task.task_title || id));
-  const header = node("div", "title-row");
-  const name = node("h3", "", task.task_title || id);
-  header.title = (task.task_title || id) + " · " + id;
-  header.append(node("i", "dot " + task.status), name);
-  if (task.round > 1) header.append(node("span", "pill", "r" + task.round));
-  const arrow = icon("chevron-right", 15);
-  arrow.classList.add("chevron");
-  header.append(arrow);
-  const activity = task.latest_activity || {kind: "status", text: cap(task.status)};
-  const strip = node("div", "activity");
-  const chip = live(task) ? "Live" : cap(task.status);
-  strip.title = activity.text;
-  strip.append(icon(activityIcons[activity.kind] || "clock", 13), node("span", "activity-text", activity.text),
-    node("span", "pill " + task.status, chip));
-  const metadata = cardMetadata(task);
-  const prompt = node("p", "preview-text", task.prompt_preview || task.task_summary || "No prompt recorded.");
-  const [oldHeader, oldMetadata, model, oldPrompt, oldStrip] = card.children;
-  if (model) {
-    oldHeader.replaceWith(header);
-    oldMetadata.replaceWith(metadata);
-    cardModel(task, model);
-    oldPrompt.replaceWith(prompt);
-    oldStrip.replaceWith(strip);
+const partiallyExcluded = goal => goal.any_excluded && !goal.all_excluded;
+function feedbackFooter(goal) {
+  const footer = node("div", "feedback-footer");
+  footer.addEventListener("click", event => event.stopPropagation());
+  const delivery = goal.head_deliverable;
+  const fitTarget = delivery || goal.latest_round;
+  const first = node("div", "feedback-row"), second = node("div", "feedback-row");
+  first.append(axisGroup(goal, delivery, "quality", true, !delivery || goal.alive),
+    axisGroup(goal, fitTarget, "fit", true, !fitTarget || goal.alive));
+  if (delivery?.human_quality === "fail") {
+    const causes = causeSelector(goal, delivery);
+    if (goal.alive) causes.querySelectorAll("button").forEach(b => b.disabled = true);
+    second.append(causes);
   } else {
-    card.prepend(header, metadata, cardModel(task), prompt, strip);
+    const text = goal.all_excluded ? "Excluded from stats and examples" : feedbackMessages.get(goal.goal_id)?.message ||
+      (delivery?.has_conflict ? "Conflict · You vs Gemini" : delivery?.human_note ||
+       (!delivery ? "No deliverable" : (delivery.orchestrator_review ? "Reviewed by Gemini" :
+         delivery.review_status === "waived" ? "Review waived" :
+         delivery.review_status === "pending" ? "No review recorded" : "Reviewed by you") +
+         (delivery.effective_fit === "unknown" ? " · Fit unrated" : "")));
+    const summary = node("span", "muted", text);
+    summary.title = text;
+    second.append(summary);
   }
+  const partial = partiallyExcluded(goal);
+  const label = partial ? `${goal.excluded_count}/${goal.round_count} excl` : goal.all_excluded ? "Excluded" : "Exclude";
+  const exclude = button(label, () => {
+    if (partial) switchView("detail", goal.goal_id);
+    else if (!isConfirming("exclude", goal)) {
+      exclude.focus({preventScroll: true});
+      startConfirm("exclude", goal);
+    } else {
+      clearConfirm();
+      render();
+      saveFeedback(goal, {goal_id: goal.goal_id, batch_excluded: !goal.all_excluded});
+    }
+  }, partial ? "exclude partial" : "exclude");
+  exclude.dataset.focus = "exclude";
+  exclude.update = () => {
+    const confirm = isConfirming("exclude", goal);
+    const text = confirm ? "Confirm" : label;
+    if (exclude.textContent === text) return;
+    exclude.textContent = text;
+    exclude.classList.toggle("confirm", confirm);
+    if (confirm) exclude.setAttribute("aria-label", goal.all_excluded ? "Confirm include" : "Confirm exclude");
+    else exclude.removeAttribute("aria-label");
+  };
+  exclude.title = partial ? "Manage exclusions by attempt" :
+    goal.all_excluded ? "Include in statistics and future examples" : "Exclude from statistics and future examples";
+  pressed(exclude, goal.all_excluded);
+  second.append(exclude);
+  footer.append(first, second);
+  return footer;
+}
+function pill(label, title, cls = "") {
+  const el = node("span", "pill " + cls, label);
+  if (title) el.title = title;
+  return el;
+}
+function goalCard(goal) {
+  const card = node("article", "goal-card" + (goal.all_excluded ? " excluded-card" : ""));
+  card.tabIndex = 0;
+  card.dataset.goal = goal.goal_id;
+  const open = () => switchView("detail", goal.goal_id);
+  card.addEventListener("click", open);
+  card.addEventListener("keydown", event => {
+    if (event.target === card && ["Enter", " "].includes(event.key)) { event.preventDefault(); open(); }
+  });
+  const latest = goal.latest_round, status = statusKey(goal);
+  const title = node("div", "title-row");
+  const name = node("h3", "", goal.title || goal.goal_id);
+  name.title = name.textContent;
+  title.append(node("i", "dot " + status), name);
+  if (goal.round_count > 1) title.append(pill(goal.round_count + "r"));
+  const arrow = icon("chevron-right"); arrow.classList.add("chevron");
+  title.append(arrow);
+  const meta = node("div", "card-meta");
+  const metric = (symbol, value, cls = "") => {
+    const el = node("span", cls);
+    el.append(icon(symbol, 13), value);
+    meta.append(el);
+  };
+  metric("folder", node("span", "", projectName(goal)), "project-meta");
+  metric("layers", goalTokens(goal) == null ? "—" : compactNumber.format(goalTokens(goal)));
+  metric("clock", goal.alive ? clockFor(goal) : readableDuration(goal.known_duration_seconds));
+  if (goal.shared_session_goals.length) meta.append(pill("Shared session", `Shared session · ${new Set(goal.shared_session_goals.map(p => p.goal_id)).size + 1} goals`));
+  if (goal.crosses_sessions) meta.append(pill(goal.session_ids.length + "s", `Spans ${goal.session_ids.length} sessions`));
+  const model = node("div", "card-model");
+  const route = [latest.effective_model || "—", latest.effective_effort || "—"].join(" · ");
+  model.append(pill(route, goal.model_trajectory.length > 1 ? goal.model_trajectory.map(step => step.join(" · ")).join(" → ") : route, "model-pill"));
+  if (latest.fast_mode) model.append(pill("Fast", "", "fast-pill"));
+  if (goal.risk_level === "high") model.append(pill("High risk"));
+  const activity = node("div", "activity");
+  activity.append(icon(goal.alive ? "terminal" : "message", 14), node("span", "activity-text", goal.latest_activity || "—"),
+    pill(statusNames[status], enumLabel(goal.status_reason)));
+  activity.title = goal.latest_activity || "";
+  card.append(title, meta, model, node("p", "preview-text", goal.scope_summary || goal.prompt_preview || "No scope recorded."),
+    activity, feedbackFooter(goal));
   return card;
 }
 function groupTitle(name, count) {
@@ -963,35 +1306,40 @@ function groupTitle(name, count) {
   heading.append(node("h2", "", name), node("span", "pill", String(count)));
   return heading;
 }
+
 function renderCards(grid, members) {
-  const cards = new Map([...grid.children].map(card => [card.dataset.task, card]));
-  members.forEach((task, index) => {
-    let card = cards.get(task.task_id);
-    cards.delete(task.task_id);
-    const key = JSON.stringify([task.task_title, task.prompt_preview, task.task_summary, task.status,
-      task.round, task.latest_activity, projectName(task), task.effective_model || task.model,
-      task.effective_reasoning_effort || task.reasoning_effort, fastMode(task),
-      taskTokens(task), !live(task) && cardSeconds(task)]);
+  const cards = new Map([...grid.children].map(card => [card.dataset.goal, card]));
+  members.forEach((goal, index) => {
+    let card = cards.get(goal.goal_id);
+    cards.delete(goal.goal_id);
+    const key = JSON.stringify([goal, feedbackMessages.get(goal.goal_id)], (k, v) =>
+      ["elapsed_seconds", "elapsed", "receivedAt", "last_activity_at"].includes(k) ? undefined : v);
+    const focused = card?.contains(document.activeElement) ? document.activeElement : null;
     if (!card || card.renderKey !== key) {
-      card = taskCard(task, card);
-      card.renderKey = key;
+      const updated = goalCard(goal);
+      updated.renderKey = key;
+      card?.replaceWith(updated);
+      card = updated;
     }
-    card.querySelector("form").update(task);
-    syncCancel(card.querySelector(".card-model"), task, true);
+    syncCancel(card.querySelector(".card-model"), goal, true);
+    card.querySelector('[data-focus="exclude"]').update();
     const clock = card.querySelector("[data-clock]");
-    if (clock) clock.dataset.clock = cardSeconds(task) - task.receivedAt / 1000;
+    if (clock) clock.dataset.clock = goal.elapsed - goal.receivedAt / 1000;
     if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+    if (focused && focused !== document.activeElement) {
+      ([...card.querySelectorAll("[data-focus]")].find(b => b.dataset.focus === focused.dataset.focus) || card).focus({preventScroll: true});
+    }
   });
   for (const card of cards.values()) card.remove();
 }
 const compactNumber = new Intl.NumberFormat(undefined, {notation: "compact", maximumFractionDigits: 1});
 const projectDate = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
-const lastFinished = task => Date.parse(task.last_round_finished_at || task.finished_at) || 0;
-const taskStarted = task => Date.parse(task.round_started_at || task.created_at) || 0;
-const compareActiveTasks = (a, b) =>
-  (taskStarted(b) - taskStarted(a)) || String(b.task_id || "").localeCompare(String(a.task_id || ""));
-const compareProjectTasks = (a, b) =>
-  (lastFinished(b) - lastFinished(a)) || compareActiveTasks(a, b);
+const lastFinished = goal => Date.parse(goal.latest_round.finished_at || goal.created_at) || 0;
+const goalStarted = goal => Date.parse(goal.latest_round.started_at || goal.created_at) || 0;
+const compareActiveGoals = (a, b) =>
+  (goalStarted(b) - goalStarted(a)) || String(b.goal_id || "").localeCompare(String(a.goal_id || ""));
+const compareProjectGoals = (a, b) =>
+  (lastFinished(b) - lastFinished(a)) || compareActiveGoals(a, b);
 function projectGroup(name) {
   const section = node("section", "project-group");
   section.dataset.project = name;
@@ -1008,9 +1356,9 @@ function projectGroup(name) {
   section.append(toggle, node("div", "card-grid"));
   return section;
 }
-function renderTasks() {
-  const showActive = filter === "all" || filter === "active-only";
-  const active = showActive ? tasks.filter(live).sort(compareActiveTasks) : [];
+function renderGoals() {
+  const visible = goals.filter(goal => matches(goal, filter));
+  const active = visible.filter(live).sort(compareActiveGoals);
   const activeSection = byId("live-section");
   activeSection.hidden = !active.length;
   activeSection.firstChild.replaceChildren(groupTitle("Active", active.length));
@@ -1018,16 +1366,12 @@ function renderTasks() {
 
   const projectSection = byId("project-section");
   const groups = new Map();
-  if (filter !== "active-only") {
-    const projectTasks = tasks.filter(task => {
-      if (filter === "rated") return isRated(task);
-      if (filter === "unrated") return !isRated(task);
-      return !live(task);
-    }).sort(compareProjectTasks);
-    for (const task of projectTasks) {
-      const name = projectName(task);
+  if (filter !== "active") {
+    const projectGoals = visible.filter(goal => !goal.alive).sort(compareProjectGoals);
+    for (const goal of projectGoals) {
+      const name = projectName(goal);
       if (!groups.has(name)) groups.set(name, []);
-      groups.get(name).push(task);
+      groups.get(name).push(goal);
     }
     const container = byId("projects");
     const previous = new Map([...container.children].map(el => [el.dataset.project, el]));
@@ -1039,7 +1383,7 @@ function renderTasks() {
       const open = expandedProjects.has(name);
       toggle.setAttribute("aria-expanded", String(open));
       toggle.querySelector(".pill").textContent = members.length;
-      const known = members.map(taskTokens).filter(n => n != null);
+      const known = members.map(goalTokens).filter(n => n != null);
       const tokens = known.length ? compactNumber.format(known.reduce((a,b) => a + b, 0)) + " tok" : "— tok";
       const latest = lastFinished(members[0]);
       toggle.lastChild.textContent = latest > 0 ? tokens + " · " + projectDate.format(latest) : tokens;
@@ -1052,13 +1396,14 @@ function renderTasks() {
     for (const section of previous.values()) section.remove();
   }
   projectSection.hidden = !groups.size;
-  const empty = byId("task-empty");
+  const empty = byId("goal-empty");
   empty.hidden = !activeSection.hidden || !projectSection.hidden;
   if (!empty.hidden) empty.textContent = !receivedResult ? "Connecting to Codex Castor…" :
-    filter === "active-only" ? "No active tasks." :
-    filter === "rated" ? "No rated tasks." :
-    filter === "unrated" ? "No unrated tasks." :
-    "No sessions yet. Dispatched tasks will appear here.";
+    filter === "active" ? "No active goals." :
+    filter === "needs-review" ? "No goals match this filter." :
+    filter === "unrated" ? "No unrated goals." :
+    filter === "excluded" ? "No excluded goals." :
+    "No goals yet.";
 }
 // Markdown stays text throughout. Only these block and inline elements are constructed.
 function inline(parent, text) {
@@ -1145,112 +1490,248 @@ function dataTable(labels, rows) {
   const body = table.createTBody();
   for (const values of rows) {
     const row = body.insertRow();
-    values.forEach(v => row.append(node("td", "", v ?? "—")));
+    values.forEach(v => { const cell = node("td"); cell.append(v ?? "—"); row.append(cell); });
   }
   wrap.append(table);
   return wrap;
 }
-function detailHeader(task) {
-  const header = node("header", "detail-bar");
-  const back = button("Back", () => switchView("tasks"), "icon-button");
-  back.dataset.focus = "back";
-  back.id = "back"; back.prepend(icon("arrow-left", 14));
-  header.append(back);
-  if (!task) {
-    header.append(node("p", "muted", missingSelected ? "Session not found · " + selected : "Loading session…"));
-    return header;
-  }
+
+function detailHeader(goal) {
+  const bar = node("div", "detail-bar");
+  const back = button("Back", () => switchView("goals"), "icon-button");
+  back.id = back.dataset.focus = "back";
+  back.prepend(icon("arrow-left", 14));
   const name = node("div", "detail-name");
-  const sub = node("div", "row");
-  sub.append(node("code", "muted", task.task_id), statusBadge(task.status));
-  name.append(node("h2", "", task.task_title || task.task_id), sub);
-  header.append(name);
-  if (live(task)) header.append(cancelButton(task, false));
-  return header;
+  name.append(node("h2", "", goal?.title || (missingSelected ? "Goal unavailable" : selected)));
+  if (goal) {
+    const chips = node("div", "chips");
+    chips.append(pill(enumLabel(goal.goal_status) + " · " + enumLabel(goal.status_reason)),
+      pill(enumLabel(goal.work_kind)), pill(enumLabel(goal.complexity)));
+    if (goal.risk_level === "high") chips.append(pill("High risk"));
+    name.append(chips);
+  }
+  bar.append(back, name);
+  return bar;
 }
-function configuration(c) {
+function ranges(numbers) {
+  const runs = [];
+  for (const n of numbers) {
+    const last = runs.at(-1);
+    if (last && last[1] + 1 === n) last[1] = n;
+    else runs.push([n, n]);
+  }
+  return runs.map(([a,b]) => a === b ? "r" + a : `r${a}–r${b}`).join(", ");
+}
+function sharedSessions(goal) {
+  const container = node("div");
+  const peers = detail.shared_session_goals;
+  for (const stream of new Set(peers.map(peer => peer.stream_key))) {
+    const shared = peers.filter(peer => peer.stream_key === stream);
+    const own = detail.rounds.filter(r => r.stream_key === stream);
+    const bar = node("div", "shared-session");
+    bar.append(node("strong", "", "Shared session " + (shared[0].session_id || stream).slice(0, 10)),
+      pill(`● ${goal.title || goal.goal_id} (${ranges(own.map(r => r.task_seq))})`));
+    for (const peer of shared) {
+      const chip = button(`${peer.title || peer.goal_id} (${ranges(peer.task_seqs)})`, () => switchView("detail", peer.goal_id));
+      chip.dataset.focus = peer.goal_id;
+      bar.append(chip);
+    }
+    container.append(bar);
+  }
+  return container;
+}
+function configuration(goal, round) {
   const section = panel("Configuration");
-  const table = node("dl", "config");
-  function pair(label, value, cls) {
-    const dd = node("dd", cls);
-    dd.append(value || "—");
-    table.append(node("dt", "", label), dd);
+  const config = detail.config;
+  const fields = node("dl", "config");
+  const pair = (label, value) => fields.append(node("dt", "", label), node("dd", "", value || "—"));
+  pair("Goal ID", goal.goal_id);
+  pair("Project / Repo", goal.project + " · " + goal.repo_key);
+  pair("Profile", [enumLabel(goal.work_kind), enumLabel(goal.complexity),
+    enumLabel(goal.risk_level) + " risk", ...goal.specialty.map(enumLabel)].join(" · "));
+  pair("Session ID", config.session_id);
+  pair("Workspace", config.effective_workdir || config.requested_workdir);
+  pair("Worktree", config.worktree_info?.branch || (config.worktree_info?.enabled ? config.base_commit : "Direct workspace"));
+  pair("Schedule", [localTime(goal.created_at), goal.alive ? "Live" : localTime(goal.latest_round.finished_at)].join(" → "));
+  pair("Permissions", enumLabel(config.effective_permission_mode || config.permission_mode));
+  section.append(fields, node("h3", "", "Routing Decision · Attempt " + round.goal_seq));
+  const d = round.decision;
+  const routes = node("dl", "config");
+  for (const [label, source, badges] of [["Baseline", d, []], ["Recommended", d, [d.history_level, d.exploration_kind]],
+      ["Selected", round, [round.selection_origin]]]) {
+    const key = label.toLowerCase(), value = node("dd", "chips");
+    value.append(node("span", "mono", [source[key + "_model"] || "—", source[key + "_effort"] || "—"].join(" · ")));
+    for (const tag of badges.filter(Boolean)) value.append(pill(enumLabel(tag)));
+    if (label === "Selected" && round.override_reason) value.append(node("span", "secondary", round.override_reason));
+    routes.append(node("dt", "", label), value);
   }
-  function sourced(field) {
-    const row = node("div", "chips");
-    const value = c["effective_" + field] || c[field];
-    row.append(value || "—");
-    if (c[field + "_source"]) row.append(node("span", "pill", sourceLabel(c[field + "_source"])));
-    return row;
-  }
-  pair("Task ID", c.task_id, "mono"); pair("Session ID", c.session_id, "mono");
-  pair("Model", sourced("model")); pair("Reasoning effort", sourced("reasoning_effort"));
-  if (c.effective_service_tier || c.fast_mode != null) {
-    const effective = String(c.effective_service_tier || "default");
-    const tier = fastMode(c) ? "Fast" : effective.charAt(0).toUpperCase() + effective.slice(1);
-    const source = c.service_tier_source;
-    pair("Service tier", source && tier !== "Default" ? `${tier} (${sourceLabel(source)})` : tier);
-  }
-  const mode = c.effective_permission_mode || c.permission_mode;
-  if (mode) {
-    const label = ({ full_access: "Full access", approve_for_me: "Approve for me",
-      workspace_write: "Workspace write", read_only: "Read only" })[mode] || mode;
-    const source = c.permission_mode_source;
-    pair("Permissions", source ? `${label} (${sourceLabel(source)})` : label);
-  }
-  const workspace = node("div");
-  const dir = c.effective_workdir || c.requested_workdir || c.workdir || "";
-  workspace.append(c.project || dir.split(/[\\/]/).filter(Boolean).pop() || "—", node("div", "muted mono", dir));
-  if (c.requested_workdir && c.requested_workdir !== dir) workspace.append(node("div", "muted", "Requested · " + c.requested_workdir));
-  pair("Workspace", workspace);
-  const branch = node("div", "chips");
-  if (c.worktree_enabled || c.worktree?.enabled || c.worktree_branch) {
-    branch.append(node("span", "pill mono", c.worktree_branch || "Worktree"));
-    if (c.worktree_base_commit) branch.append(node("code", "muted", c.worktree_base_commit));
-  } else branch.append("Direct workspace");
-  pair("Worktree", branch);
-  const n = c.round_count || c.round || 1;
-  pair("Rounds", n === 1 ? "1 round" : n + " rounds (" + (n - 1) + (n === 2 ? " rework)" : " reworks)"));
-  const times = node("div", "muted");
-  for (const [label, key] of [["Created", "created_at"], ["Started", "round_started_at"], ["Updated", "updated_at"], ["Finished", "finished_at"]]) {
-    if (c[key]) { const row = node("div", "", label + " "); row.append(node("time", "", localTime(c[key]))); times.append(row); }
-  }
-  pair("Schedule", times);
-  section.append(table);
+  section.append(routes);
   return section;
 }
-function runtimePanel(task, rt) {
-  const section = panel("Runtime Status");
-  const metrics = node("div", "metrics");
-  function tile(label, value, sub) {
-    const box = node("dl", "metric");
-    const dd = node("dd", "metric-value");
-    dd.append(value);
-    box.append(node("dt", "", label), dd, node("dd", "muted", sub));
-    metrics.append(box);
+function metricGrid(cls, tiles) {
+  const grid = node("dl", cls);
+  for (const [label, value, sub] of tiles) {
+    const tile = node("div", "metric"), metric = node("dd", "metric-value");
+    metric.append(value);
+    tile.append(node("dt", "", label), metric);
+    if (sub) tile.append(node("dd", "muted", sub));
+    grid.append(tile);
   }
-  const usage = (rt === task && !live(task) ? task.total_usage || task.usage : rt.usage) || {};
-  tile("Status", statusBadge(rt.status), rt.exit_code != null ? "exit " + rt.exit_code : "—");
-  const seconds = rt.total_duration_seconds ?? rt.elapsed_seconds;
-  tile("Duration", live(task) ? clockFor(task, seconds) : readableDuration(seconds),
-    live(task) ? "Live elapsed time" : duration(seconds));
-  const cached = usage.input_tokens && usage.cached_input_tokens ? percent(usage.cached_input_tokens / usage.input_tokens) + " cached" : "";
-  tile("Total tokens", number(usage.total_tokens ?? (Object.keys(usage).length ? totalTokens(usage) : null)), cached);
-  tile("Activity", number(rt.event_count), "events · Round " + (task.round || 1));
-  const tokens = node("dl", "breakdown");
-  for (const [key, label] of [["input_tokens", "Input"], ["cached_input_tokens", "Cached input"],
-    ["output_tokens", "Output"], ["reasoning_output_tokens", "Reasoning output"]]) {
-    const item = node("div"); item.append(node("dt", "", label), node("dd", "", number(usage[key]))); tokens.append(item);
+  return grid;
+}
+function attemptLabel(r) {
+  return "Attempt " + r.goal_seq + (detail.shared_session_goals.length ? ` (Session r${r.task_seq})` : "");
+}
+function runtimePanel(goal) {
+  const section = panel("Runtime & Attempts");
+  const u = goal.known_usage;
+  const cached = u.input_tokens && u.cached_input_tokens != null ? percent(u.cached_input_tokens / u.input_tokens) + " cached" : "";
+  section.append(metricGrid("metrics", [
+    ["Goal Status", enumLabel(goal.goal_status), enumLabel(goal.stop_kind || goal.status_reason)],
+    ["Duration", goal.alive ? clockFor(goal) : readableDuration(goal.known_duration_seconds), goal.cost_complete ? "" : "Partial"],
+    ["Total Tokens", number(u.total_tokens), cached],
+    ["Attempts", goal.round_count + (goal.round_count === 1 ? " attempt" : " attempts"), goal.quality_rework_count + " quality reworks"]
+  ]));
+  const breakdown = node("dl", "breakdown");
+  for (const [name, key] of [["Input", "input_tokens"], ["Cached input", "cached_input_tokens"],
+      ["Output", "output_tokens"], ["Reasoning output", "reasoning_output_tokens"]]) {
+    const item = node("div");
+    item.append(node("dt", "", name), node("dd", "", number(u[key])));
+    breakdown.append(item);
   }
-  section.append(metrics, tokens);
-  if (live(task)) {
-    const banner = node("div", "row banner");
-    banner.append(node("i", "dot running"), rt.latest_activity?.text || "Running");
-    section.append(banner);
-  }
-  if (rt.rounds?.length > 1) section.append(dataTable(["Round", "Kind", "Model", "Effort", "Duration", "Tokens", "Status"],
-    rt.rounds.map(r => [r.round, cap(r.kind), r.model, r.reasoning_effort, duration(r.duration_seconds), number(r.usage?.total_tokens), cap(r.status)])));
+  const session = value => goal.crosses_sessions ? [value] : [];
+  const rows = detail.rounds.map(r => {
+    const intent = node("span", "", enumLabel(r.intent));
+    if (r.retry_of_round_id) intent.append(" ", pill("Retry"));
+    return [attemptLabel(r), ...session(r.session_id), intent, r.effective_model + " · " + r.effective_effort,
+      readableDuration(r.duration_seconds), number(r.usage?.total_tokens), enumLabel(r.exec_status),
+      enumLabel(r.effective_acceptance === "unknown" ? r.review_status : r.effective_acceptance), fitLabel(r.effective_fit),
+      r.excluded || r.mixed_scope ? pill("Excluded") : ["reserved", "running"].includes(r.exec_status) ? "Live" :
+      goal.goal_status === "open" || goal.stop_kind === "abandoned" ? "Usage & fit" : "Included"];
+  });
+  section.append(breakdown, dataTable(["Attempt", ...session("Session"), "Intent", "Model · Effort",
+    "Duration", "Tokens", "Exec", "Review", "Fit", "Stats"], rows));
   return section;
+}
+const reviewActions = {
+  accept_final: ["Accepted final", "accepted final delivery"],
+  accept_phase: ["Accepted phase", "accepted phase"],
+  reject: ["Rejected", "rejected delivery"],
+  block: ["Blocked", "marked blocked"]
+};
+function formatReview(r) {
+  return [
+    [reviewActions[r.action]?.[0] || enumLabel(r.action), enumLabel(r.verification_result)].join(" · "),
+    ["Minor fix: " + (r.minor_fix_applied ? r.minor_fix_summary || "Applied" : "None"),
+      r.root_cause && "Root cause: " + enumLabel(r.root_cause),
+      r.severity && "Severity: " + enumLabel(r.severity)].filter(Boolean).join(" · ")
+  ];
+}
+function formatAuditEvent(e) {
+  const actor = e.actor === "orchestrator" ? "Gemini" : e.actor === "human" ? "You" : enumLabel(e.actor);
+  let text;
+  switch (e.axis) {
+    case "orchestrator_review": {
+      const action = reviewActions[e.action]?.[1] || pretty(e.action);
+      const severity = [e.severity, e.root_cause].filter(Boolean).map(value => enumLabel(value).toLowerCase()).join(", ");
+      const fix = e.minor_fix_summary ? "minor fix: " + e.minor_fix_summary : e.minor_fix_applied ? "minor fix applied" : "";
+      const details = [e.verification_result && enumLabel(e.verification_result).toLowerCase(), fix, severity]
+        .filter(Boolean).join("; ");
+      text = actor + (e.revision > 1 ? " updated review: " : " ") + action + (details ? ` (${details})` : "");
+      if (e.lesson) text += " · Lesson — " + e.lesson;
+      break;
+    }
+    case "goal_stop":
+      text = `Gemini stopped goal (${e.stop_kind || "abandoned"}): ${e.stop_reason}`;
+      break;
+    case "human_quality":
+      text = e.quality === "clear" ? "You cleared quality rating" : `You marked quality as ${enumLabel(e.quality)}`;
+      if (e.quality === "fail" && e.fail_cause) text += ` (cause: ${formatFailCause(e.fail_cause)})`;
+      break;
+    case "human_fit":
+      text = e.fit === "clear" ? "You cleared tier fit rating" : `You rated tier fit as ${fitLabel(e.fit)}`;
+      break;
+    case "human_exclude":
+      text = e.excluded ? "You excluded this attempt from stats and examples" : "You included this attempt in stats and examples";
+      break;
+    case "human_note":
+      text = e.note === "" ? "You cleared the note" : `You ${e.revision > 1 ? "updated" : "added"} a note: "${e.note}"`;
+      break;
+    default: {
+      const {actor: _, axis, revision, recorded_at, event_id, goal_id, round_id, supersedes, channel, ...fields} = e;
+      const details = Object.entries(fields).filter(([, value]) => value != null && typeof value !== "object")
+        .map(([key, value]) => `${enumLabel(key)}: ${value === "" ? "Cleared" : enumLabel(String(value))}`).join(", ");
+      text = `${actor} recorded ${pretty(axis)}` + (details ? ` (${details})` : "");
+    }
+  }
+  return `${text} · ${localTime(e.recorded_at)}`;
+}
+function auditHistory(round) {
+  const audit = node("details", "audit");
+  rememberOpen(audit, "audit-" + round.round_id);
+  const summary = node("summary", "", "Audit History (" + round.assessment_history.length + ")");
+  summary.dataset.focus = "audit";
+  const list = node("ol", "secondary");
+  for (const e of round.assessment_history) {
+    list.append(node("li", "", formatAuditEvent(e)));
+  }
+  audit.append(summary, list);
+  return audit;
+}
+function evaluationControls(goal, round) {
+  const box = node("div");
+  if (detail.rounds.length > 1) box.append(choiceGroup("Evaluation attempt",
+    detail.rounds.map(r => [r.round_id, "Attempt " + r.goal_seq]), round.round_id, id => setOption("evalRoundId", id)));
+  const review = node("div", "review");
+  review.append(node("h3", "", "Gemini Independent Review"));
+  const r = round.orchestrator_review;
+  if (r) {
+    const [headline, details] = formatReview(r);
+    review.append(node("p", "secondary", headline), node("p", "muted", details));
+    if (r.lesson) review.append(node("h3", "", "Lesson"), node("p", "secondary", r.lesson));
+  } else review.append(node("p", "muted", !round.has_deliverable ? "Not applicable (no deliverable)" :
+    goal.goal_status === "stopped" ? "Review waived" : "No review recorded"));
+  if (round.has_conflict) review.append(node("p", "banner", "Disagreement: You vs Gemini"));
+  box.append(review, node("h3", "", "Your Feedback"));
+  const line = (name, ...controls) => {
+    const row = node("div", "evaluation-row");
+    row.append(node("strong", "", name), ...controls);
+    box.append(row);
+  };
+  const active = ["reserved", "running"].includes(round.exec_status);
+  line("Quality", axisGroup(goal, round, "quality", false, active || !round.has_deliverable),
+    ...(round.human_quality === "fail" ? [causeSelector(goal, round)] : []));
+  line("Tier Fit", axisGroup(goal, round, "fit", false, active),
+    node("span", "muted", "Gemini can consider this feedback on similar tasks."));
+  const toggle = button((round.excluded ? "✓ " : "") + "Exclude this round", () =>
+    saveFeedback(goal, {round_id: round.round_id, excluded: !round.excluded}));
+  toggle.dataset.focus = "exclude-round";
+  pressed(toggle, round.excluded);
+  line("Statistics", toggle, node("span", "muted", "Omit this round from statistics and future examples."));
+  return box;
+}
+function noteEditor(goal, round) {
+  const row = node("form", "note-row");
+  const input = node("input");
+  input.id = "note";
+  const label = node("label", "", "Note");
+  label.htmlFor = input.id;
+  const id = round.round_id;
+  input.value = feedbackDrafts.get(id) ?? round.human_note ?? "";
+  input.placeholder = "Optional note for Gemini";
+  input.addEventListener("input", () => feedbackDrafts.set(id, input.value));
+  input.addEventListener("compositionstart", () => input.dataset.composing = "true");
+  input.addEventListener("compositionend", () => {
+    delete input.dataset.composing;
+    feedbackDrafts.set(id, input.value);
+  });
+  const save = node("button", "", "Save");
+  row.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!input.dataset.composing) saveFeedback(goal, {round_id: id, note: input.value});
+  });
+  row.append(label, input, save, node("span", "muted"));
+  return row;
 }
 function loading(section, label) {
   const skeleton = node("div", "skeleton");
@@ -1268,15 +1749,17 @@ function choiceGroup(label, values, current, choose) {
   }
   return group;
 }
+
 function setOption(key, value) {
   detailState[key] = value;
-  if (key === "streamRound" || key === "round") {
-    const stream = key === "streamRound";
-    const viewport = document.querySelector(stream ? "#stream .stream-viewport" : "#prompt .prompt-surface");
+  if (key === "round" || key === "filter" || key === "streamScope") {
+    const prompt = key === "round";
+    const viewport = document.querySelector(prompt ? ".prompt-surface" : ".stream-viewport");
     if (viewport) viewport.scrollTop = 0;
-    if (subView === (stream ? "stream" : "prompt")) byId("sub-body").scrollTop = 0;
+    if (subView) byId("sub-body").scrollTop = 0;
   }
-  renderDetail(selectedTask());
+  if (key === "streamScope") { generation++; refresh(); }
+  render();
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); }
@@ -1291,7 +1774,7 @@ async function copyText(text) {
 }
 function currentPrompt() {
   const prompts = detail?.prompts || [];
-  return prompts.find(p => p.round === detailState.round) || prompts[0];
+  return prompts.find(p => p.round_id === detailState.round) || prompts[0];
 }
 function fullViewButton(kind) {
   const label = kind === "prompt" ? "prompt" : "message stream";
@@ -1318,11 +1801,17 @@ function promptControls() {
   copy.prepend(icon("copy", 13)); controls.append(modes, copy);
   return controls;
 }
+
 function appendRoundTabs(parent) {
-  const prompts = detail?.prompts;
-  if (prompts?.length > 1) {
-    const tabs = choiceGroup("Prompt round", prompts.map(p => [p.round, "Round " + p.round + " · " + p.filename]),
-      currentPrompt().round, v => setOption("round", v));
+  const prompts = detail.prompts;
+  if (prompts.length > 1 || (prompts.length && detail.shared_session_goals.length)) {
+    const tabs = choiceGroup("Prompt attempt", prompts.map(p => [p.round_id, attemptLabel(p)]),
+      currentPrompt().round_id, v => setOption("round", v));
+    if (detail.crosses_sessions) prompts.forEach((p, i) => {
+      const index = detail.rounds.findIndex(r => r.round_id === p.round_id);
+      if (index > 0 && detail.rounds[index - 1].stream_key !== detail.rounds[index].stream_key)
+        tabs.children[i].append(" ", pill("New session"));
+    });
     tabs.classList.add("prompt-tabs"); parent.append(tabs);
   }
 }
@@ -1347,6 +1836,9 @@ function promptPanel() {
 }
 function streamRow(item, key) {
   const meta = item.meta || {};
+  if (item.kind === "session_reset") return node("div", "milestone", "New Codex session");
+  if (item.kind === "round_start" && item.other_goal) return node("div", "milestone other",
+    `Session r${item.task_seq} · Other goal: ${item.other_goal.title || item.other_goal.goal_id}`);
   if (["round_start", "turn_status"].includes(item.kind)) {
     const text = item.title + (meta.usage ? " · " + number(meta.usage.total_tokens) + " tokens" : "");
     return node("div", "milestone", text);
@@ -1412,49 +1904,25 @@ function streamRow(item, key) {
 }
 function rememberOpen(el, key) {
   el.dataset.openKey = key;
+  if (el.firstElementChild) el.firstElementChild.dataset.focus = key;
   el.open = detailState.opened.has(key);
 }
-function streamRounds() {
-  const rounds = detail?.runtime?.rounds;
-  if (rounds?.length) return rounds;
-  const numbers = new Set();
-  for (const prompt of detail?.prompts || []) if (Number.isInteger(prompt.round)) numbers.add(prompt.round);
-  for (const item of detail?.messages || []) if (Number.isInteger(item.round)) numbers.add(item.round);
-  return [...numbers].sort((a, b) => a - b).map(round => ({round, kind: round === 1 ? "dispatch" : "resume"}));
-}
-function currentStreamRound(rounds = streamRounds()) {
-  return rounds.find(r => r.round === detailState.streamRound) || rounds[rounds.length - 1] || null;
-}
-function streamMessagesForRound(activeRound, multiRound) {
-  const messages = detail?.messages || [];
-  return multiRound && activeRound ? messages.filter(item => item.round === activeRound.round && item.kind !== "round_start") : messages;
-}
-function streamItemCount(rounds = streamRounds()) {
-  if (rounds.length > 1) {
-    const activeRound = currentStreamRound(rounds);
-    return activeRound.stream_items ?? streamMessagesForRound(activeRound, true).length;
-  }
-  return detail?.total_stream_items ?? 0;
-}
-function appendStreamRoundTabs(parent) {
-  const rounds = streamRounds();
-  if (rounds.length < 2) return;
-  const tabs = choiceGroup("Stream round", rounds.map(r => [r.round,
-    "Round " + r.round + " · " + cap(r.kind || (r.round === 1 ? "dispatch" : "resume"))]),
-    currentStreamRound(rounds).round, v => setOption("streamRound", v));
-  tabs.classList.add("prompt-tabs"); parent.append(tabs);
-}
+
 function streamControls() {
-  const choices = ["All", "Messages", "Commands", "Files"];
-  return choiceGroup("Stream filter", choices.map(v => [v,v]), detailState.filter, v => setOption("filter", v));
+  const controls = node("div", "reading-controls");
+  controls.append(choiceGroup("Stream filter", ["All", "Messages", "Commands", "Files"].map(k => [k,k]),
+    detailState.filter, k => setOption("filter", k)));
+  if (detail.has_full_session_stream === true) controls.append(choiceGroup("Stream scope",
+    [["goal", "This goal"], ["session", "Full session"]], detailState.streamScope, k => setOption("streamScope", k)));
+  return controls;
 }
+const streamItemCount = () => detail.messages.filter(m => !["session_reset", "round_start"].includes(m.kind)).length;
 function streamPanel() {
   const section = panel("Message Stream");
   const controls = node("div", "reading-controls");
   controls.append(streamControls(), fullViewButton("stream"));
   if (detail) section.firstChild.replaceChildren(groupTitle("Message Stream", streamItemCount()));
   section.firstChild.append(controls);
-  appendStreamRoundTabs(section);
   section.append(streamContent());
   return section;
 }
@@ -1463,55 +1931,21 @@ function streamContent(full = false) {
   const section = node("div", full ? "full-stream" : "stream-viewport");
   if (!full) section.tabIndex = 0;
   if (!data) return loading(section, "messages");
-  const rounds = streamRounds();
-  const activeRound = currentStreamRound(rounds);
-  const multiRound = rounds.length > 1;
-  if (activeRound) section.dataset.streamRound = String(activeRound.round);
-  const roundItems = streamMessagesForRound(activeRound, multiRound);
-  const count = multiRound ? activeRound.stream_items ?? roundItems.length : data.total_stream_items;
-  const truncated = multiRound ? activeRound.stream_truncated || count > roundItems.length : data.messages_truncated;
-  if (data.summary_only) section.append(node("p", "muted history-hint",
-    "Showing recent activity. Restart the MCP server to load full session history."));
-  if (truncated) section.append(node("p", "muted",
-    "Showing latest " + roundItems.length + " of " + count + " stream items"));
+
+  if (data.messages_truncated) section.append(node("p", "muted", "Showing recent stream items"));
   const stream = node("div", "stream");
   const kinds = {Messages: ["message", "report", "error"], Commands: ["command"], Files: ["file_change"]};
-  const offset = count - roundItems.length;
-  roundItems.forEach((item, i) => {
-    if (detailState.filter === "All" || kinds[detailState.filter]?.includes(item.kind)) {
-      const key = item.stream_id ?? item.round + "-" + (offset + i);
-      const row = streamRow(item, key);
-      row.dataset.streamKey = key;
-      stream.append(row);
-    }
-  });
+  for (const item of data.messages) {
+    if (detailState.filter !== "All" && !["round_start", "session_reset", ...kinds[detailState.filter]].includes(item.kind)) continue;
+    const key = item.stream_id || item.round_id + "-" + item.kind;
+    const row = streamRow(item, key);
+    row.dataset.streamKey = key;
+    stream.append(row);
+  }
   if (!stream.childElementCount) stream.append(node("p", "muted", "No matching stream items."));
   section.append(stream);
-  if (data.stderr_tail && (!multiRound || activeRound.round === rounds[rounds.length - 1].round)) {
-    const stderr = node("details", "event");
-    stderr.append(node("summary", "", "Stderr output"), node("pre", "output", data.stderr_tail));
-    rememberOpen(stderr, "stderr"); section.append(stderr);
-  }
   return section;
 }
-function evaluation(task) {
-  const section = panel("Evaluation");
-  section.append(feedbackForm(task, true), node("div", "replies"));
-  return section;
-}
-function updateReplies(container, replies) {
-  const key = JSON.stringify(replies);
-  if (container.renderKey === key) return;
-  container.renderKey = key;
-  container.replaceChildren();
-  if (replies.length) container.append(node("h3", "", "First replies"));
-  for (const reply of replies) {
-    const row = node("div", "reply");
-    row.append(node("span", "pill", "Round " + reply.round), node("blockquote", "", reply.prompt));
-    container.append(row);
-  }
-}
-// Keep unchanged sections mounted so polling preserves selections, scroll positions and in-progress edits.
 function captureDisclosures(container) {
   for (const el of container.querySelectorAll("[data-open-key]")) {
     if (el.open) detailState.opened.add(el.dataset.openKey);
@@ -1522,7 +1956,8 @@ function detailSection(id, dependencies, build, parent = detailView) {
   const key = JSON.stringify(dependencies);
   const old = byId(id);
   if (old && sectionKeys.get(id) === key) return old;
-  const focusKey = old?.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const focused = old?.contains(document.activeElement) ? document.activeElement : null;
+  const focusKey = focused?.dataset.focus;
   const scrollable = ".prompt-surface, .stream-viewport";
   const full = parent.id === "sub-body";
   const viewport = full ? parent : old?.querySelector(scrollable);
@@ -1532,26 +1967,30 @@ function detailSection(id, dependencies, build, parent = detailView) {
   const anchor = scrollTop && Array.from(old?.querySelectorAll("[data-stream-key]") || [])
     .find(row => row.getBoundingClientRect().bottom > top);
   const anchorTop = anchor ? anchor.getBoundingClientRect().top - top : 0;
+  const positions = [...(old?.querySelectorAll(".table-scroll, .output, .prompt-tabs") || [])]
+    .map(n => [n.scrollLeft, n.scrollTop]);
   const el = build(); el.id = id;
   if (old) old.replaceWith(el); else parent.append(el);
   sectionKeys.set(id, key);
+  el.querySelectorAll(".table-scroll, .output, .prompt-tabs").forEach((n, i) => {
+    if (positions[i]) [n.scrollLeft, n.scrollTop] = positions[i];
+  });
   if (scrollTop) {
     const scroller = full ? parent : el.querySelector(scrollable);
     if (scroller) {
-      const previousRound = (full ? old : viewport)?.dataset.streamRound;
-      const nextRound = (full ? el : scroller).dataset.streamRound;
-      scroller.scrollTop = previousRound === nextRound ? scrollTop : 0;
-      if (previousRound === nextRound && anchor) {
+      scroller.scrollTop = scrollTop;
+      if (anchor) {
         const row = Array.from(el.querySelectorAll("[data-stream-key]"))
           .find(entry => entry.dataset.streamKey === anchor.dataset.streamKey);
         if (row) scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchorTop;
       }
     }
   }
+  if (focused === viewport && !full) el.querySelector(scrollable)?.focus({preventScroll: true});
   if (focusKey) [...el.querySelectorAll("[data-focus]")].find(n => n.dataset.focus === focusKey)?.focus({preventScroll: true});
   return el;
 }
-function subHeader(task) {
+function subHeader(goal) {
   const header = node("header");
   const bar = node("div", "detail-bar");
   const back = button("Back", () => setSubView(""), "icon-button");
@@ -1562,11 +2001,10 @@ function subHeader(task) {
   title.id = "sub-title";
   line.append(title);
   if (subView === "stream" && detail) line.append(node("span", "pill", number(streamItemCount())));
-  name.append(line, node("p", "muted", task?.task_title || selected));
+  name.append(line, node("p", "muted", goal?.title || selected));
   bar.append(back, name, subView === "prompt" ? promptControls() : streamControls());
   header.append(bar);
   if (subView === "prompt") appendRoundTabs(header);
-  if (subView === "stream") appendStreamRoundTabs(header);
   return header;
 }
 function setSubView(next) {
@@ -1584,114 +2022,116 @@ function setSubView(next) {
   render();
   (next ? byId("back-sub") : byId("expand-" + previous))?.focus({preventScroll: true});
 }
-function renderDetail(task) {
-  const promptKey = [detail?.prompts, detailState.round, detailState.raw];
-  const rounds = streamRounds();
-  const streamHeaderKey = [detailState.filter, detailState.streamRound, rounds, detail ? streamItemCount(rounds) : null];
-  const streamKey = [streamHeaderKey, detail?.messages, detail?.total_stream_items, detail?.messages_truncated,
-    detail?.stderr_tail, detail?.summary_only];
-  if (subView) {
+
+function renderDetail(goal) {
+  const promptKey = [detail?.prompts, detailState.round, detailState.raw, detail?.crosses_sessions, detail?.shared_session_goals];
+  const streamHeaderKey = [detailState.filter, detailState.streamScope, detail?.has_full_session_stream, detail?.messages.length];
+  const streamKey = [streamHeaderKey, detail?.messages, detail?.messages_truncated];
+  if (subView && !detail) {
+    subView = "";
+    subLayer.hidden = true;
+    detailLayer.inert = false;
+  }
+  if (subView && detail) {
     captureDisclosures(subLayer);
     const prompt = subView === "prompt";
-    detailSection("reading-header", [subView, task?.task_title, prompt ? promptKey : streamHeaderKey],
-      () => subHeader(task), byId("sub-heading"));
+    detailSection("reading-header", [subView, goal?.title, prompt ? promptKey : streamHeaderKey],
+      () => subHeader(goal), byId("sub-heading"));
     detailSection("reading-body", [subView, prompt ? promptKey : streamKey],
       () => prompt ? promptContent(true) : streamContent(true), byId("sub-body"));
     return;
   }
   captureDisclosures(detailView);
-  const header = detailSection("detail-header", [task?.task_id, task?.task_title, task?.status, missingSelected],
-    () => detailHeader(task), byId("detail-heading"));
-  syncCancel(header, task, false);
-  if (!task) {
+  const header = detailSection("detail-header", [goal?.goal_id, goal?.title, goal?.goal_status, goal?.status_reason, missingSelected],
+    () => detailHeader(goal), byId("detail-heading"));
+  syncCancel(header, goal, false);
+  if (!goal || !detail) {
     detailView.replaceChildren();
+    if (!missingSelected) loading(detailView, "goal");
     return;
   }
-  const c = detail?.config || task;
-  const rt = detail?.runtime || task;
-  detailSection("configuration", [c.task_id, c.session_id, c.effective_model, c.effective_reasoning_effort,
-    c.effective_service_tier, c.fast_mode, c.service_tier_source,
-    c.effective_permission_mode, c.permission_mode, c.permission_mode_source, detail?.config],
-    () => configuration(c));
-  detailSection("runtime", [rt, live(task) && task.receivedAt], () => runtimePanel(task, rt));
+  detailView.querySelector(":scope > .skeleton")?.remove();
+  const rows = detail.rounds;
+  const round = rows.find(r => r.round_id === detailState.evalRoundId) ||
+    rows.find(r => r.round_id === goal.head_deliverable?.round_id) || rows.at(-1);
+  detailState.evalRoundId = round.round_id;
+  if (detail.shared_session_goals.length) {
+    const bar = detailSection("shared-sessions", [detail.shared_session_goals, rows.length], () => sharedSessions(goal));
+    if (detailView.firstChild !== bar) detailView.prepend(bar);
+  } else byId("shared-sessions")?.remove();
+  detailSection("configuration", [detail.config, round.round_id, goal.status_reason, goal.latest_round.finished_at],
+    () => configuration(goal, round));
+  const runtime = detailSection("runtime", [goal.goal_status, goal.status_reason, goal.stop_kind, goal.known_usage, goal.known_duration_seconds,
+    goal.cost_complete, rows.map(r => [r.round_id, r.exec_status, r.duration_seconds, r.usage, r.revision_heads, r.effective_model, r.effective_effort])],
+    () => runtimePanel(goal));
+  const clock = runtime.querySelector("[data-clock]");
+  if (clock) clock.dataset.clock = goal.elapsed - goal.receivedAt / 1000;
+  const evaluation = detailSection("evaluation", goal.goal_id, () => panel("Evaluation"));
+  detailSection("evaluation-controls", [rows.length, round.round_id, round.exec_status, round.revision_heads, goal.stop_kind],
+    () => evaluationControls(goal, round), evaluation);
+  // The note form has its own lifetime. No snapshot replaces a composing input.
+  const form = detailSection("note-editor", round.round_id, () => noteEditor(goal, round), evaluation);
+  const input = form.querySelector("input");
+  if (document.activeElement !== input && !input.dataset.composing && !feedbackDrafts.has(round.round_id)) {
+    input.value = round.human_note ?? "";
+  }
+  form.lastChild.textContent = feedbackMessages.get(goal.goal_id)?.message || "";
+  detailSection("audit", [round.round_id, round.assessment_history], () => auditHistory(round), evaluation);
   detailSection("prompt", promptKey, promptPanel);
   detailSection("stream", streamKey, streamPanel);
-  const panel = detailSection("evaluation", task.task_id, () => evaluation(task));
-  panel.querySelector("form").update(task);
-  updateReplies(panel.querySelector(".replies"), task.feedback?.user_first_prompts || []);
 }
+
 function renderAnalytics() {
-  const previousScroll = analyticsView.querySelector(".table-scroll");
-  const scrollPosition = previousScroll?.scrollLeft ?? 0;
-  const restoreFocus = previousScroll && document.activeElement === previousScroll;
-  const overall = analytics?.overall;
-  if (!overall) {
-    analyticsView.replaceChildren(node("p", "empty", receivedResult ? "No analytics available." : "Connecting to Codex Castor…"));
-    return;
-  }
-  const kpis = node("dl", "kpis");
-  for (const [label, value] of [
-    ["Total tasks", number(overall.task_count)], ["Completion rate", percent(overall.completion_rate)],
-    ["First-pass rate", percent(overall.first_pass_rate)], ["Avg duration", duration(overall.avg_duration_seconds)],
-    ["Total tokens", number(overall.total_tokens)], ["Avg rating", number(overall.avg_rating, 2)],
-  ]) {
-    const metric = node("div");
-    metric.append(node("dt", "", label), node("dd", "", value));
-    kpis.append(metric);
-  }
-  const section = node("section", "section");
-  const heading = node("h2", "", "Model × Reasoning Effort");
-  heading.id = "matrix-heading";
-  section.append(heading);
-  const rows = analytics.by_model_effort ?? [];
-  if (rows.length) {
-    const table = node("table", "analytics-table");
-    table.setAttribute("aria-labelledby", heading.id);
-    const header = table.createTHead().insertRow();
-    for (const name of ["Model", "Effort", "Tasks", "Avg Time", "Avg Tokens", "Rework Rate", "Avg Rating"]) {
-      const cell = node("th", "", name);
-      cell.scope = "col";
-      header.append(cell);
-    }
-    const body = table.createTBody();
-    for (const row of rows) {
-      const line = body.insertRow();
-      for (const value of [row.model, row.reasoning_effort, number(row.task_count),
-        duration(row.avg_duration_seconds), number(row.avg_total_tokens), percent(row.rework_rate),
-        number(row.avg_rating, 2)]) {
-        line.append(node("td", "", value));
+  if (!analytics) return;
+  const o = analytics.overall;
+  detailSection("kpis", o, () => metricGrid("kpis", [
+    ["Goals delivered", number(o.delivered_count), o.open_count + " open · " + o.stopped_count + " stopped"],
+    ["Clean first-pass", percent(o.clean_first_pass_rate), o.first_pass_judged_count + " judged"],
+    ["Quality rework", percent(o.quality_rework_rate), o.rework_judged_count + " judged"],
+    ["Overkill rate", percent(o.overkill_rate), o.fit_rated_count + " rated"],
+    ["Known tokens", number(o.total_tokens_known), "Settled rounds"],
+    ["Median goal cost", number(o.median_goal_tokens), readableDuration(o.median_goal_duration_seconds)]
+  ]), analyticsView);
+  const matrix = detailSection("matrix", [complexity, analytics.by_bucket_route], () => {
+    const section = panel("Stratified Routing Matrix");
+    section.firstChild.append(choiceGroup("Complexity", ["all", "light", "standard", "heavy"].map(k => [k, cap(k)]),
+      complexity, value => { complexity = value; renderAnalytics(); }));
+    const rows = analytics.by_bucket_route.filter(r => complexity === "all" || r.complexity === complexity).map(r => [
+      enumLabel(r.work_kind) + " · " + enumLabel(r.complexity), r.effective_model + " · " + r.effective_effort,
+      r.judged_count + " / " + r.round_count,
+      percent(r.pass_rate) + " / " + percent(r.rework_rate),
+      [r.fit_counts.underpowered, r.fit_counts.right_sized, r.fit_counts.overkill].join(" / "),
+      readableDuration(r.p50_duration_seconds), number(r.p50_tokens) + " (" + percent(r.p50_reasoning_ratio) + ")",
+      enumLabel(r.active_signal)]);
+    section.append(dataTable(["Profile", "Model · Effort", "Judged / All", "Pass / Rework", "Fit (U/R/O)",
+      "p50 Time", "p50 Tokens (Reas %)", "Observation"], rows));
+    section.append(node("p", "export-hint", rows.length ?
+      "Quality metrics omit open and abandoned goals. Usage and fit include their settled rounds." :
+      "No settled rounds for this profile."));
+    return section;
+  }, analyticsView);
+  const observations = analytics.observations;
+  if (observations.length) {
+    const block = detailSection("observations", observations, () => {
+      const section = panel("Observations");
+      for (const s of observations) {
+        const line = node("div", "evaluation-row");
+        line.append(pill(enumLabel(s.kind)), node("span", "", [s.model, s.effort, ...Object.values(s.bucket).map(enumLabel)].join(" · ")),
+          node("span", "muted", s.summary));
+        section.append(line);
       }
-    }
-    const scroll = node("div", "table-scroll");
-    scroll.tabIndex = 0;
-    scroll.setAttribute("role", "region");
-    scroll.setAttribute("aria-labelledby", heading.id);
-    scroll.append(table);
-    section.append(scroll);
-  } else {
-    section.append(node("p", "empty", "No task telemetry yet."));
-  }
-  const hint = node("p", "export-hint", "Local exports · ");
-  for (const [index, file] of ["telemetry.jsonl", "report.md", "telemetry.csv"].entries()) {
-    if (index) hint.append(" · ");
-    hint.append(node("code", "", `${telemetryDir.replace(/\/$/, "")}/${file}`));
-  }
-  analyticsView.replaceChildren(kpis, section, hint);
-  const scroll = analyticsView.querySelector(".table-scroll");
-  if (scroll) {
-    scroll.scrollLeft = scrollPosition;
-    if (restoreFocus) scroll.focus({preventScroll: true});
-  }
+      return section;
+    }, analyticsView);
+    if (matrix.nextSibling !== block) matrix.after(block);
+  } else byId("observations")?.remove();
+  detailSection("source-path", telemetryDir, () => node("p", "export-hint mono", telemetryDir + "/castor.db"), analyticsView);
 }
-
 function renderFilterCounts() {
-  const ratedCount = tasks.filter(isRated).length;
-  const unratedCount = tasks.filter(task => !isRated(task)).length;
   byId("all").textContent = `All (${total})`;
-  byId("rated").textContent = `Rated (${ratedCount})`;
-  byId("unrated").textContent = `Unrated (${unratedCount})`;
-
-  const active = byId("active-only");
+  byId("needs-review").textContent = `Needs review (${goals.filter(g => matches(g, "needs-review")).length})`;
+  byId("unrated").textContent = `Unrated (${goals.filter(g => matches(g, "unrated")).length})`;
+  byId("excluded").textContent = `Excluded (${goals.filter(g => matches(g, "excluded")).length})`;
+  const active = byId("active");
   active.lastElementChild.textContent = `Active (${count})`;
   const hasDot = active.childElementCount > 1;
   if (count > 0 && !hasDot) {
@@ -1703,22 +2143,27 @@ function renderFilterCounts() {
   }
 }
 
+function syncLayers() {
+  const detailOpen = view === "detail", settingsOpen = !settingsLayer.hidden;
+  homeLayer.inert = detailOpen || settingsOpen;
+  detailLayer.inert = !!subView || settingsOpen;
+  subLayer.inert = settingsOpen;
+  detailLayer.hidden = !detailOpen;
+  subLayer.hidden = !subView;
+  document.body.classList.toggle("overlay-open", detailOpen || settingsOpen);
+}
 function render() {
   renderQuota();
   renderFilterCounts();
-  const overlay = view === "detail";
-  homeLayer.inert = overlay;
-  detailLayer.inert = !!subView;
-  detailLayer.hidden = !overlay;
-  subLayer.hidden = !subView;
-  document.body.classList.toggle("overlay-open", overlay);
+  syncLayers();
   byId("filters").hidden = view === "analytics";
-  for (const name of taskFilters) pressed(byId(name), filter === name);
-  pressed(byId("show-tasks"), view !== "analytics"); pressed(byId("show-analytics"), view === "analytics");
-  tasksView.hidden = view === "analytics"; analyticsView.hidden = view !== "analytics";
-  if (view === "tasks") renderTasks();
+  for (const name of goalFilters) pressed(byId(name), filter === name);
+  pressed(byId("show-goals"), view !== "analytics"); pressed(byId("show-analytics"), view === "analytics");
+  goalsView.hidden = view === "analytics"; analyticsView.hidden = view !== "analytics";
+  if (view === "goals") renderGoals();
   else if (view === "analytics") renderAnalytics();
-  else renderDetail(selectedTask());
+  else renderDetail(selectedGoal());
+  renderSettings();
   tick();
 }
 
@@ -1745,17 +2190,18 @@ window.addEventListener("message", event => {
   } else if (msg.method === "ui/notifications/host-context-changed") {
     hostContext(msg.params);
   } else if (msg.method === "ui/notifications/tool-input") {
-    const candidate = msg.params?.arguments?.task_id;
+    const candidate = msg.params?.arguments?.goal_id;
     const next = typeof candidate === "string" ? candidate : "";
-    if (next !== selected) switchView(next ? "detail" : "tasks", next);
+    if (next !== selected) switchView(next ? "detail" : "goals", next);
   } else if (msg.method === "ui/notifications/tool-result") {
     const data = toolPayload(msg.params);
-    const detailOnly = !!data?.selected_task && data.tasks?.length === 0;
+    const detailOnly = !!data?.selected_goal && data.goals?.length === 0;
     if (msg.params?.isError || !setSnapshot(data, {detailOnly})) {
       showNotice(msg.params?.content?.[0]?.text || "Could not load the monitor result.");
     } else {
       showNotice("");
-      if (!selected && data.tasks.length < Math.min(data.total || 0, 200)) refresh();
+      if (selected && !detail) refresh();
+      else if (!selected && data.goals.length < Math.min(data.total || 0, 200)) refresh();
       else schedule();
     }
   } else if (msg.method === "ui/notifications/tool-cancelled") {
@@ -1795,143 +2241,254 @@ function demoQuota(mode) {
     windows: mode === "weekly" ? [weekly] : [hourly, weekly]};
 }
 
-function demoAnalytics(sample) {
-  const settled = sample.filter(task => !live(task) && task.status !== "failed");
-  const mean = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-  const rates = (numerator, denominator) => denominator ? numerator / denominator : 0;
-  const groupStats = tasks => ({
-    task_count: tasks.length,
-    avg_duration_seconds: mean(tasks.map(task => task.total_duration_seconds ?? task.elapsed_seconds)),
-    avg_total_tokens: mean(tasks.map(task => task.total_usage ?? task.usage).filter(Boolean).map(totalTokens)),
-    rework_rate: rates(tasks.filter(task => task.rework_count > 0).length, tasks.length),
-    avg_rating: mean(tasks.map(task => task.feedback?.rating).filter(value => value != null)),
-  });
-  const completed = settled.filter(task => task.status === "completed");
-  const groups = new Map();
-  for (const task of settled) {
-    const key = JSON.stringify([task.effective_model, task.effective_reasoning_effort]);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(task);
-  }
-  return {
-    overall: {
-      ...groupStats(settled),
-      completion_rate: rates(completed.length, settled.length),
-      first_pass_rate: rates(completed.filter(task => !task.rework_count).length, completed.length),
-      total_tokens: settled.reduce((sum, task) => sum + totalTokens(task.total_usage ?? task.usage ?? {}), 0),
-    },
-    by_model_effort: Array.from(groups.values(), group => ({
-      model: group[0].effective_model, reasoning_effort: group[0].effective_reasoning_effort, ...groupStats(group),
-    })),
-  };
-}
 
-function demoTasks() {
-  const ago = seconds => new Date(Date.now() - seconds * 1000).toISOString();
-  const entries = [
-    ["live-observability", "Trace live task activity", "Surface the current command and elapsed time while a session is running, including work started in an isolated worktree.",
-      "running", 102, 66000, 57000, 1380, "command", "python3 -m unittest discover -s tests -v"],
-    ["installer-validation", "Verify installer upgrades", "Exercise upgrades against an existing installation. Preserve user settings and check that the bundled monitor stays available after the upgrade.",
-      "completed", 407.18, 1380000, 1251660, 4173, "report", "Upgrade and rollback checks passed with existing settings preserved."],
-    ["statusline-cleanup", "Make the status line easier to scan", "Show the session name and elapsed time together. Keep the terminal output readable when the workspace path is long.",
-      "completed", 36, 23800, 9200, 460, "report", "The status line now keeps the session name visible in narrow terminals."],
-    ["export-validation", "Check the telemetry export", "Compare the exported task ledger with the monthly report and identify any missing records.",
-      "failed", 19, 12000, 3100, 300, "error", "The monthly export fixture is missing."]
-  ];
-  return entries.map(([id, title, prompt, status, seconds, input, cached, output, kind, activity], i) => {
-    const start = ago(seconds + i * 570);
-    const project = ["codex-castor", "codex-castor", "HikariDaily", "telemetry-lab"][i];
-    const usage = {input_tokens: input, cached_input_tokens: cached, output_tokens: output,
-      reasoning_output_tokens: Math.floor(output / 3), total_tokens: input + output};
-    return {task_id: id, task_title: title, prompt_preview: prompt, task_summary: prompt,
-      round: i === 1 ? 2 : 1, rework_count: i === 1 ? 1 : 0, status, alive: status === "running",
-      current_activity: activity, latest_activity: {kind, text: activity}, session_id: "castor-demo-0" + (i + 1),
-      effective_model: "gpt-6.2-sol", effective_reasoning_effort: i === 1 ? "xhigh" : "high",
-      model_source: "runtime_rollout", reasoning_effort_source: i === 1 ? "override" : "config",
-      config_model: "gpt-6.2-sol", config_reasoning_effort: "high", project, requested_workdir: "/workspace/" + project, workdir: "/workspace/" + project,
-      worktree_branch: i < 2 ? "codex/" + id : null, created_at: start, round_started_at: i === 1 ? ago(650) : start,
-      updated_at: ago(i * 570), finished_at: i ? ago(i * 570) : null,
-      elapsed_seconds: i === 1 ? 80 : seconds, total_duration_seconds: i ? seconds : null,
-      total_usage: i ? usage : null, usage, event_count: [12, 69, 18, 7][i], exit_code: i ? (i === 3 ? 1 : 0) : null,
-      feedback: i === 1 ? {rating: 4, verdict: "accepted", notes: "Verified the upgrade on an existing install.",
-        user_first_prompts: [{round: 1, prompt: "Please also cover rollback when the installer is interrupted."},
-          {round: 2, prompt: "The upgrade works on my machine too."}]} : {}};
-  });
-}
-function demoDetail(task) {
-  const id = task.task_id;
-  const multi = task.round > 1;
-  const firstPrompt = "# " + task.task_title + "\n\n" + task.prompt_preview + "\n\n## Verification\n\n" +
-    "- Run the focused checks in the project workspace.\n- Record the results in the **final report**.";
-  const prompts = [{round: 1, kind: "dispatch", filename: "spec.md", text: firstPrompt, truncated: false}];
-  if (multi) prompts[0].text += [
-    "", "## Existing installations", "Start with a workspace that already contains a customized configuration. " +
-    "Record the settings before the upgrade so the test can compare individual values afterward.",
-    "", "### Upgrade checks", "1. Install the earlier release in a temporary home directory.",
-    "2. Add a project-specific setting and an unrelated server entry.",
-    "3. Run the upgrade twice and compare the generated configuration after each run.",
-    "", "### Resource checks", "Read the bundled monitor through the local MCP server and verify the resource type.",
-    "", "```sh", "python3 scripts/doctor.py --repo-only", "```", "", "---",
-    "> Keep all installation fixtures inside the temporary workspace.", "",
-    "## Acceptance", "The second upgrade must preserve the same settings as the first. " +
-    "Record the checks in the report and list any files that need manual recovery."
-  ].join("\n");
-  if (multi) prompts.push({round: 2, kind: "resume", filename: "feedback-r2.md", truncated: false,
-    text: "## Verify rollback\n\n> Please also cover rollback when the installer is interrupted.\n\n1. Start with an existing install.\n2. Interrupt the upgrade.\n3. Check that the original settings remain intact.\n\n```sh\npython3 scripts/doctor.py --repo-only\n```"});
-  const messages = [];
-  const add = (round, kind, title, body = "", meta = {}, status = "completed") =>
-    messages.push({round, kind, title, body, meta, status});
-  const rounds = [];
-  for (const p of prompts) {
-    const last = p.round === task.round;
-    const usage = Object.fromEntries(Object.entries(task.usage).map(([k,v]) =>
-      [k, multi ? (last ? Math.ceil(v / 2) : Math.floor(v / 2)) : v]));
-    usage.total_tokens = usage.input_tokens + usage.output_tokens;
-    if (multi) add(p.round, "round_start", "Round " + p.round + " · " + cap(p.kind));
-    const streamStart = messages.length;
-    if (multi && !last) {
-      add(p.round, "reasoning", "Reasoning", "Compare the settings before and after a second installation.");
-      add(p.round, "tool", "read_resource", "", {server: "workspace", tool: "read_resource"});
-      add(p.round, "search", "Installer rollback semantics", "", {queries: ["Installer rollback semantics"]});
-    }
-    add(p.round, "message", "Assistant", last && multi ? "I’ll check rollback against the existing installation." :
-      "I’ll start by checking the relevant fixtures and the current implementation.");
-    if (multi) add(p.round, "file_change", "Changed 2 files", "", {files: [
-      {kind: "update", path: "scripts/install.py"}, {kind: "update", path: "tests/test_install_and_doctor.py"}]});
-    const cmd = multi ? "python3 scripts/doctor.py --repo-only" : task.alive ?
-      task.latest_activity.text : "python3 -m unittest discover -s tests";
-    add(p.round, "command", cmd, task.alive ? "" : task.status === "failed" ? "FileNotFoundError: monthly.jsonl" :
-      "Checking task artifacts…\nAll checks passed.", {command: cmd, exit_code: last ? task.exit_code : 0}, last ? task.status : "completed");
-    if (task.status === "failed") add(p.round, "error", "Error", task.latest_activity.text, {}, "failed");
-    if (task.status === "completed") {
-      if (last) add(p.round, "report", "Final Report", task.latest_activity.text,
-        {status: "completed", summary: task.latest_activity.text, files_changed: multi ? ["scripts/install.py", "tests/test_install_and_doctor.py"] :
-          ["scripts/statusline.py"], commands_run: [cmd], tests_summary: "All targeted checks passed.", open_issues: []});
-      add(p.round, "turn_status", "Turn completed", "", {usage});
-    }
-    rounds.push({round: p.round, kind: p.kind, prompt_file: p.filename, model: task.effective_model,
-      reasoning_effort: task.effective_reasoning_effort, duration_seconds: multi ? (last ? 80 : 327.18) : task.elapsed_seconds,
-      status: last ? task.status : "completed", usage, started_at: p.round === 1 ? task.created_at : task.round_started_at,
-      finished_at: last ? task.finished_at : task.round_started_at,
-      stream_items: messages.length - streamStart, stream_truncated: false});
+let sample;
+const demoRound = id => sample.flatMap(g => g.rounds).find(r => r.round_id === id);
+function demoGoals() {
+  const stamp = seconds => new Date(Date.now() - seconds * 1000).toISOString();
+  function attempt(id, seq, session, step, age, duration, tokens, action, fit, options = {}) {
+    const model = options.model || "gpt-6.2-sol", effort = options.effort || "medium";
+    const review = action && {action, verification_result: action === "reject" ? "verified_fail" : "verified_pass",
+      lesson: options.lesson};
+    const r = {goal_id: id, round_id: id + "-" + seq, exec_generation: "preview-" + id, goal_seq: seq, task_seq: step,
+      session_id: session, stream_key: session, started_at: stamp(age), finished_at: duration == null ? null : stamp(age-duration),
+      exec_status: duration == null ? "running" : "completed", duration_seconds: duration, has_deliverable: duration != null,
+      usage: tokens == null ? null : {total_tokens: tokens, input_tokens: tokens * .8, output_tokens: tokens * .2,
+        cached_input_tokens: tokens * .6, reasoning_output_tokens: tokens * .1},
+      intent: seq === 1 ? "new_goal" : "continue", effective_model: model, effective_effort: effort,
+      selected_model: model, selected_effort: effort, selection_origin: "recommended",
+      decision: {baseline_model: model, baseline_effort: effort, recommended_model: model, recommended_effort: effort,
+        history_level: options.intent === "repair" ? "repair" : "baseline"},
+      assessment_history: [], revision_heads: {}, excluded: false, ...options};
+    if (review) assess(r, "orchestrator_review", review);
+    if (fit) assess(r, "human_fit", {fit});
+    if (options.human_quality) assess(r, "human_quality", {quality: options.human_quality});
+    if (options.excluded) assess(r, "human_exclude", {excluded: true});
+    return r;
   }
-  const config = {...task, effective_workdir: task.workdir, requested_workdir: task.workdir,
-    worktree_enabled: !!task.worktree_branch, round_count: task.round};
-  return {task_id: id, task_title: task.task_title, config, runtime: {...task, rounds,
-    total_duration_seconds: task.total_duration_seconds ?? task.elapsed_seconds}, prompts, messages,
-    total_stream_items: messages.length, messages_truncated: false,
-    stderr_tail: task.status === "failed" ? "FileNotFoundError: fixtures/monthly.jsonl\nExport check exited with code 1." : ""};
+  function goal(goal_id, title, scope_summary, work_kind, complexity, rounds, project = "Atlas") {
+    return {goal_id, title, scope_summary, project, work_kind, complexity, rounds, created_at: rounds[0].started_at,
+      repo_key: "git:/workspace/" + project, risk_level: complexity === "heavy" ? "high" : "normal", specialty: []};
+  }
+  return [
+    goal("live", "Preserve filters across workspace changes",
+      "Restore the last search and folder selection when switching projects. Cover keyboard navigation and refresh.",
+      "implement", "standard", [attempt("live", 1, "78b2b092", 1, 102, null, null, null, null,
+        {fast_mode: true, latest_activity: "Running integration tests for saved views"})]),
+    goal("shortcuts", "Document the new keyboard shortcuts",
+      "Add examples for multi-select, focus restoration and opening a result in a new pane.", "test_chore", "light",
+      [attempt("shortcuts", 1, "c97d8031", 3, 600, 64, 18300, "accept_final", "overkill",
+        {human_quality: "pass", model: "gpt-6-luna", effort: "max"})]),
+    goal("search", "Add fuzzy search to the command palette",
+      "Rank results by filename and path, with matched characters highlighted in the results list.", "implement", "standard",
+      [attempt("search", 1, "c97d8031", 1, 1400, 250, 36700, "accept_phase", "right_sized"),
+       attempt("search", 2, "c97d8031", 2, 1050, 134, 21500, "accept_final", null,
+        {lesson: "Include a test for identical filenames in different folders."})]),
+    goal("repair", "Recover interrupted batch imports",
+      "Resume each import at the last committed record. The duplicate-row regression still needs a fix.", "fix", "heavy",
+      [attempt("repair", 1, "a57ce181", 1, 3400, 420, 98300, "reject", "underpowered",
+        {model: "gpt-6.3-astra", effort: "high"}),
+       attempt("repair", 2, "71beea23", 1, 2400, 288, 52600, "reject", null, {intent: "repair",
+        model: "gpt-6.3-astra", effort: "high", latest_activity: "Duplicate rows found on retry",
+        lesson: "Interrupt an import after the commit and check for duplicate rows on retry."})], "Harbor"),
+    goal("excluded", "Compare two fixture generators",
+      "Measure cold-start time on a disposable dataset before updating the import benchmark.", "analysis_review", "light",
+      [attempt("excluded", 1, "8dab3812", 1, 7300, 93, 12300, "accept_final", null,
+        {model: "gpt-6-luna", effort: "max", excluded: true})], "Harbor")
+  ];
+}
+function assess(r, axis, fields) {
+  const revision = (r.revision_heads[axis] || 0) + 1;
+  r.revision_heads[axis] = revision;
+  r.assessment_history.push({axis, revision, actor: axis === "orchestrator_review" ? "orchestrator" : "human",
+    recorded_at: sample ? new Date().toISOString() : r.finished_at, ...fields});
+  if (axis === "orchestrator_review") r.orchestrator_review = fields;
+  if (axis === "human_quality") { r.human_quality = fields.quality; r.human_fail_cause = fields.fail_cause; }
+  if (axis === "human_fit") r.effective_fit = fields.fit === "clear" ? "unknown" : fields.fit;
+  if (axis === "human_exclude") r.excluded = fields.excluded;
+  if (axis === "human_note") r.human_note = fields.note;
+}
+function demoFeedback(args) {
+  if (args.goal_id) {
+    for (const r of sample.find(g => g.goal_id === args.goal_id).rounds)
+      if (r.excluded !== args.batch_excluded) assess(r, "human_exclude", {excluded: args.batch_excluded});
+    return;
+  }
+  const r = demoRound(args.round_id);
+  const {quality, fail_cause, fit, excluded, note} = args;
+  if (quality) assess(r, "human_quality", {quality, fail_cause});
+  if (fit) assess(r, "human_fit", {fit});
+  if (excluded != null) assess(r, "human_exclude", {excluded});
+  if (note != null) assess(r, "human_note", {note});
+}
+function demoSummary(g) {
+  const rows = g.rounds, last = rows.at(-1);
+  const head = rows.filter(r => r.has_deliverable).at(-1);
+  const alive = last.exec_status === "running";
+  for (const r of rows) {
+    const action = r.orchestrator_review?.action;
+    const reviewed = action === "reject" ? "rejected" : action ? "passed" : "unknown";
+    const human = ({pass: "passed", fail: "rejected"})[r.human_quality];
+    r.effective_acceptance = human || reviewed;
+    r.has_conflict = !!human && reviewed !== "unknown" && human !== reviewed;
+    r.review_status = !r.has_deliverable ? "not_applicable" : r.effective_acceptance === "unknown" ? "pending" : "reviewed";
+    r.effective_fit ||= "unknown";
+  }
+  const reason = alive ? "running" : !head ? "no_deliverable" : head.effective_acceptance === "rejected" ?
+    "needs_repair" : head.effective_acceptance === "passed" ? "accepted" : "pending_review";
+  const excluded = rows.filter(r => r.excluded).length;
+  const known = {};
+  for (const key of ["total_tokens", "input_tokens", "output_tokens", "cached_input_tokens", "reasoning_output_tokens"]) {
+    const values = rows.map(r => r.usage?.[key]).filter(v => v != null);
+    known[key] = values.length ? values.reduce((a,b) => a+b) : null;
+  }
+  const session_ids = [...new Set(rows.map(r => r.session_id))];
+  const peers = sample.filter(p => p !== g && p.rounds.some(r => session_ids.includes(r.session_id)));
+  return {...g, latest_round: last, head_deliverable: head, active_round: alive ? last : null, alive,
+    status_reason: reason, goal_status: reason === "accepted" ? "delivered" : "open",
+    needs_attention: ["needs_repair", "pending_review"].includes(reason) || rows.some(r => r.has_conflict),
+    latest_activity: last.latest_activity || "Verification complete", round_count: rows.length, known_usage: known,
+    quality_rework_count: rows.filter(r => r.intent === "repair").length, excluded_count: excluded,
+    all_excluded: excluded === rows.length, any_excluded: !!excluded, cost_complete: !!known.total_tokens,
+    elapsed_seconds: (Date.now() - Date.parse(last.started_at)) / 1000,
+    known_duration_seconds: rows.reduce((n,r) => n + r.duration_seconds, 0),
+    session_ids, crosses_sessions: session_ids.length > 1, model_trajectory: rows.map(r => [r.effective_model, r.effective_effort]),
+    shared_session_goals: peers.map(p => ({goal_id: p.goal_id, title: p.title, stream_key: last.stream_key,
+      session_id: last.session_id, task_seqs: p.rounds.map(r => r.task_seq)}))};
+}
+function demoDetail(g) {
+  const last = g.latest_round, scope = detailState.streamScope;
+  const timeline = scope === "session" ? sample.flatMap(p => p.rounds).filter(r => r.stream_key === last.stream_key)
+    .sort((a,b) => a.task_seq - b.task_seq) : g.rounds;
+  const messages = [];
+  let previous;
+  for (const r of timeline) {
+    const owner = sample.find(p => p.goal_id === r.goal_id);
+    const item = (kind, title, body = "", meta = {}) => messages.push({kind, title, body, meta,
+      stream_id: r.round_id + "-" + kind, round_id: r.round_id, task_seq: r.task_seq,
+      other_goal: owner.goal_id !== g.goal_id ? owner : null, status: "completed", ts: r.started_at});
+    if (previous && previous !== r.stream_key) item("session_reset", "New Codex session");
+    previous = r.stream_key;
+    item("round_start", "Attempt " + r.goal_seq + " · " + r.intent);
+    item("message", "Assistant", "I’ll check the existing tests for **" + owner.title + "**.");
+    item("command", "python3 -m unittest discover", "Ran 32 tests in 1.2s · OK", {exit_code: 0});
+    item("file_change", "Changed 2 files", "", {files: [{path: "src/workspace.py", kind: "update"}, {path: "tests/test_workspace.py", kind: "update"}]});
+    if (r.has_deliverable) item("report", "Final Report", r.latest_activity || "Changes verified.", {status: "completed"});
+  }
+  return {...g, messages, config: {session_id: last.session_id, effective_workdir: "/workspace/" + g.project,
+    permission_mode: "workspace_write"}, stream_scope: scope, has_full_session_stream: !!g.shared_session_goals.length,
+    prompts: g.rounds.map(r => ({...r, text: "# " + g.title + "\n\n" + g.scope_summary +
+      (r.goal_seq > 1 ? "\n\n## Follow-up\nCover the regression with a focused test." : "")}))};
+}
+function demoAnalytics(all, models = []) {
+  const ratio = (n,d) => d ? n/d : null;
+  const median = values => {
+    const sorted = values.filter(v => v != null).sort((a,b) => a-b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length ? (sorted[mid] + sorted[Math.ceil(sorted.length / 2) - 1]) / 2 : null;
+  };
+  const delivered = all.filter(g => g.goal_status === "delivered");
+  const judged = delivered.filter(g => !g.any_excluded);
+  const routes = new Map(), observations = [];
+  for (const g of all) for (const r of g.rounds) {
+    if (r.excluded || r.exec_status === "running") continue;
+    const key = [g.work_kind, g.complexity, r.effective_model, r.effective_effort].join("/");
+    if (!routes.has(key)) routes.set(key, []);
+    routes.get(key).push({...r, work_kind: g.work_kind, complexity: g.complexity, delivered: g.goal_status === "delivered",
+      reworked: g.rounds[r.goal_seq]?.intent === "repair" && !g.rounds[r.goal_seq].excluded});
+  }
+  const routesList = [...routes.values()], rows = routesList.flat();
+  const rated = rows.filter(r => r.effective_fit !== "unknown");
+  const overall = {goal_count: all.length, delivered_count: delivered.length, first_pass_judged_count: judged.length,
+    clean_first_pass_rate: ratio(judged.filter(g => !g.quality_rework_count && g.rounds[0].effective_acceptance === "passed").length, judged.length),
+    quality_rework_rate: ratio(judged.filter(g => g.quality_rework_count).length, judged.length), rework_judged_count: judged.length,
+    fit_rated_count: rated.length, overkill_rate: ratio(rated.filter(r => r.effective_fit === "overkill").length, rated.length),
+    open_count: all.length - delivered.length, stopped_count: 0,
+    total_tokens_known: rows.reduce((sum, r) => sum + (r.usage?.total_tokens ?? 0), 0),
+    median_goal_tokens: median(judged.map(g => g.known_usage.total_tokens)),
+    median_goal_duration_seconds: median(judged.map(g => g.known_duration_seconds))};
+  const by_bucket_route = routesList.map(group => {
+    const {work_kind, complexity, effective_model, effective_effort} = group[0];
+    const opinions = group.filter(r => r.delivered && ["passed", "rejected"].includes(r.effective_acceptance));
+    const fit_counts = {underpowered: 0, right_sized: 0, overkill: 0};
+    for (const r of group) if (r.effective_fit !== "unknown") fit_counts[r.effective_fit]++;
+    return {work_kind, complexity, effective_model, effective_effort, active_signal: null, fit_counts,
+      round_count: group.length, judged_count: opinions.length,
+      pass_rate: ratio(opinions.filter(r => r.effective_acceptance === "passed").length, opinions.length),
+      rework_rate: ratio(opinions.filter(r => r.reworked).length, opinions.length),
+      p50_duration_seconds: median(group.map(r => r.duration_seconds)), p50_tokens: median(group.map(r => r.usage?.total_tokens)),
+      p50_reasoning_ratio: median(group.map(r => r.usage ? r.usage.reasoning_output_tokens / r.usage.output_tokens : null))};
+  });
+  const executed = new Set(all.flatMap(g => g.rounds.map(r => r.effective_model)));
+  for (const m of models) {
+    if (m.enabled && !executed.has(m.slug)) observations.push({kind: "untried_model", bucket: {tier: m.tier},
+      model: m.slug, effort: m.allowed_efforts.join(", "), summary: "No recorded executions"});
+  }
+  return {overall, by_bucket_route, observations};
+}
+function demoCatalog(models, policy) {
+  const entries = models.map(model => {
+    const allowed_efforts = allowedEfforts(model, policy);
+    return {...model, allowed_efforts, enabled: !!allowed_efforts.length};
+  });
+  const families = entries.map(model => ({family: model.family, tier: model.tier, models: [model.slug],
+    supported_reasoning_levels: model.supported_reasoning_levels, allowed_efforts: model.allowed_efforts,
+    enabled: model.enabled}));
+  for (const family of Object.keys(policy.families).sort()) {
+    if (!families.some(f => f.family === family)) families.push({family, tier: null, models: [],
+      supported_reasoning_levels: [], allowed_efforts: [], enabled: false});
+  }
+  const ordered_ladder = policyLadder(policy, entries);
+  return {models: entries, families, ordered_ladder, allowed_pair_count: ordered_ladder.length, catalog_available: true};
+}
+function demoData() {
+  const settings = {fast_mode: false, permission_mode: "full_access",
+    routing_policy: {mode: "allowlist", families: {
+      luna: ["max"], sol: ["medium", "high", "xhigh"], astra: ["medium", "high", "xhigh", "max", "ultra"],
+    }, models: {}}};
+  const models = [
+    ["gpt-6-luna", "luna", "fast", "Fast and affordable", ["medium", "high", "max"]],
+    ["gpt-6.2-sol", "sol", "everyday", "Everyday coding", ["low", "medium", "high", "xhigh", "max"]],
+    ["gpt-6.3-astra", "astra", "flagship", "Most capable", ["low", "medium", "high", "xhigh", "max", "ultra"]],
+    ["gpt-6.1-terra", "terra", "visual", "Visual and computer use", ["medium", "high", "xhigh"]],
+  ].map(([slug, family, tier, description, supported_reasoning_levels]) =>
+    ({slug, family, tier, description, supported_reasoning_levels}));
+  return {settings, catalog: demoCatalog(models, settings.routing_policy)};
+}
+function demoSettingsCall(updates) {
+  const settings = {...demoSettingsData.settings, ...updates};
+  const catalog = demoCatalog(demoSettingsData.catalog.models, settings.routing_policy);
+  if (settings.routing_policy.mode === "allowlist" && !catalog.allowed_pair_count) {
+    return {isError: true, structuredContent: {error: "Routing allowlist must enable at least one supported model and reasoning effort"}};
+  }
+  demoSettingsData = {settings, catalog};
+  return {isError: false, structuredContent: demoSettingsData};
+}
+function demoRefresh() {
+  const all = sample.map(demoSummary);
+  const current = all.find(g => g.goal_id === selected);
+  setSnapshot({schema_version: 2, goals: all, selected_goal: current, goal_detail: current && demoDetail(current),
+    telemetry_dir: "~/.gemini/codex-castor/v2", analytics: demoAnalytics(all, demoSettingsData.catalog.models), ...demoSettingsData});
 }
 
 byId("quota-chip").addEventListener("click", refreshQuota);
-for (const name of ["tasks", "analytics"]) byId("show-" + name).addEventListener("click", () => switchView(name));
-for (const name of taskFilters) byId(name).addEventListener("click", () => {
-  filter = name; render();
+byId("settings-btn").addEventListener("click", () => setSettingsOpen(true));
+byId("settings-back").addEventListener("click", () => setSettingsOpen(false));
+byId("save-policy").addEventListener("click", () => updateSettings({
+  routing_policy: copyPolicy(settingsDraft), expected_policy_version: settingsBaseVersion
+}));
+byId("reset-policy").addEventListener("click", () => settingsChanged(copyPolicy(settings.routing_policy)));
+for (const name of ["goals", "analytics"]) byId("show-" + name).addEventListener("click", () => switchView(name));
+for (const name of goalFilters) byId(name).addEventListener("click", () => {
+  clearConfirm();
+  filter = name;
+  render();
 });
 document.addEventListener("keydown", event => {
-  if (event.key === "Tab" && selected) {
-    const layer = subView ? subLayer : detailLayer;
-    const controls = [...layer.querySelectorAll("button, input, select, textarea, summary, [tabindex]")]
+  if (event.isComposing) return;
+  const layer = !settingsLayer.hidden ? settingsLayer : subView ? subLayer : selected ? detailLayer : null;
+  if (event.key === "Tab" && layer) {
+    const controls = [...layer.querySelectorAll("button, input, textarea, summary, [tabindex]")]
       .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
     const first = controls[0], last = controls.at(-1);
     if (event.shiftKey && document.activeElement === first || !event.shiftKey && document.activeElement === last) {
@@ -1940,16 +2497,20 @@ document.addEventListener("keydown", event => {
     }
     return;
   }
-  if (event.key !== "Escape" || event.target.closest("input, select, textarea")) return;
-  if (confirmTask) { clearConfirm(); render(); }
+  if (event.key !== "Escape" || event.target.closest?.("input, textarea")) return;
+  if (layer === settingsLayer) setSettingsOpen(false);
+  else if (confirmation) { clearConfirm(); render(); }
   else if (subView) setSubView("");
-  else if (view === "detail") switchView("tasks");
+  else if (view === "detail") switchView("goals");
 });
 detailLayer.addEventListener("click", event => {
-  if (event.target === detailLayer) switchView("tasks");
+  if (event.target === detailLayer) switchView("goals");
 });
 subLayer.addEventListener("click", event => {
   if (event.target === subLayer) setSubView("");
+});
+settingsLayer.addEventListener("click", event => {
+  if (event.target === settingsLayer) setSettingsOpen(false);
 });
 tickTimer = setInterval(tick, 1000);
 if (preview) {
@@ -1960,17 +2521,18 @@ if (preview) {
   const applyTheme = () => hostContext({theme: ["light", "dark"].includes(theme) ? theme : media.matches ? "dark" : "light"});
   media.addEventListener("change", applyTheme);
   applyTheme();
-  const sample = demoTasks();
-  setSnapshot({server_time: new Date().toISOString(), tasks: sample, analytics: demoAnalytics(sample),
-    quota: demoQuota(params.get("quota"))});
-  if (sample.some(t => t.task_id === params.get("task"))) {
-    switchView("detail", params.get("task"));
+  sample = demoGoals();
+  demoSettingsData = demoData();
+  quota = demoQuota(params.get("quota"));
+  demoRefresh();
+  if (sample.some(t => t.goal_id === params.get("goal"))) {
+    switchView("detail", params.get("goal"));
     if (["prompt", "stream"].includes(params.get("sub"))) setSubView(params.get("sub"));
   }
 } else {
   render();
   post({id: 1, method: "ui/initialize", params: {
-    appInfo: {name: "codex-castor-monitor", version: "1.5.2"},
+    appInfo: {name: "codex-castor-monitor", version: "2.0.0"},
     appCapabilities: {availableDisplayModes: ["inline"]}, protocolVersion: protocol,
   }});
 }

@@ -2,6 +2,7 @@
 """Install, update, or remove the Codex Castor Gemini integration."""
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -27,10 +28,23 @@ LEGACY_REPLY_RULE = (
     "verbatim with `codex_feedback` using the completed `task_id` and `round`. Include any rating, verdict, tags, "
     "or notes the user expresses. Record the reply even when the user asks a follow-up question or starts a new task."
 )
+# SHA-256 of each complete unmarked template after line ending normalization.
+# A prefix match could erase user edits or mistake a partial copy for stock rules.
+LEGACY_RULE_DIGESTS = {
+    "fdd13ed1fcea977a79acc643d699f4513074c7b6a89b5f401805b51a6a12a2e8",  # v1
+    "adb909938b9b935450a007b3f12c14389fcd81e0b443ca648d5cb44e3882a0ed",  # v1 wakeup hook
+    "285bdb0568057d6fac47c40a0eff4c54d88fdf218dc150d6a128ca37542fe171",  # v2
+    "ec3de1257f5084d0dcab17bff7c03e45af1709b77add8c8e64ff5fb15b29634f",  # v2 allowlist
+    "3f2b4f82b1141115e8a088a5cf6e9083e5f8257570a8c221f6cd9cdfd0054aa1",  # v2 phase and retry
+    "30b853e68a7f978d15f6a18ec370ef5dd39a86c07aabd6474858c60ee8827ba4",  # v2 stop rules
+}
 TOOL_BACKGROUNDS = {
+    "codex_route": "off",
     "codex_dispatch": "always",
     "codex_resume": "always",
+    "codex_review": "off",
     "codex_feedback": "off",
+    "codex_settings": "off",
     "codex_status": "off",
     "codex_cancel": "off",
     "codex_cleanup_worktree": "off",
@@ -202,9 +216,8 @@ def rules_update(path, uninstall):
         start, end = span
         return original, original[:start] + block + original[end:]
     source_text = source.replace("\r\n", "\n").strip()
-    if original is None or original.replace("\r\n", "\n").strip() in (
-        source_text, f"{source_text}\n{LEGACY_REPLY_RULE}",
-    ):
+    unmarked = (original or "").replace("\r\n", "\n").strip().removesuffix(f"\n{LEGACY_REPLY_RULE}")
+    if not unmarked or unmarked == source_text or hashlib.sha256(unmarked.encode()).hexdigest() in LEGACY_RULE_DIGESTS:
         return original, block + "\n"
     return original, original + "\n\n" + block + "\n"
 
@@ -319,6 +332,9 @@ def run(args):
             ("mcp/server.py", install_dir / "server.py", 0o755),
             ("mcp/composer_bridge.py", install_dir / "composer_bridge.py", 0o644),
             ("mcp/composer_widget.js", install_dir / "composer_widget.js", 0o644),
+            ("mcp/v2_store.py", install_dir / "v2_store.py", 0o644),
+            ("mcp/v2_projection.py", install_dir / "v2_projection.py", 0o644),
+            ("mcp/v2_routing.py", install_dir / "v2_routing.py", 0o644),
             ("mcp/telemetry.py", install_dir / "telemetry.py", 0o644),
             ("mcp/agy_conversations.py", install_dir / "agy_conversations.py", 0o644),
             ("mcp/castor_platform.py", install_dir / "castor_platform.py", 0o644),

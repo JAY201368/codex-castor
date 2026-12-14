@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Inspect and maintain Codex Castor task telemetry."""
+"""Inspect and maintain Codex Castor v2 goal analytics."""
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
+import os
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -15,6 +18,9 @@ if str(MODULE_DIR) not in sys.path:
     sys.path.insert(0, str(MODULE_DIR))
 
 import telemetry
+import v2_store as store
+import v2_projection as projection
+import v2_routing as routing
 from castor_platform import configure_stdio
 
 
@@ -44,7 +50,7 @@ def print_json(value):
 def print_table(title, columns, rows, limits=None):
     print(title)
     if not rows:
-        print("  No matching tasks.\n")
+        print("  No matching goals.\n")
         return
 
     def cell(value, index):
@@ -61,108 +67,142 @@ def print_table(title, columns, rows, limits=None):
     print()
 
 
-def summary(args, state_root):
-    records = telemetry.filter_records(
-        telemetry.load_or_build_records(state_root),
-        model=args.model, effort=args.effort, project=args.project, since=args.since,
-    )
-    result = telemetry.compute_analytics(records)
-    recent = records[:args.limit]
+def percent(value):
+    return "—" if value is None else f"{value:.1%}"
+
+
+def tokens(value):
+    return "—" if value is None else f"{value:,}".removesuffix(".0")
+
+
+def duration(value):
+    return "—" if value is None else f"{value:g}s"
+
+
+def kpi_rows(o):
+    return [
+        ("Goals delivered", f"{o['delivered_count']} · {o['open_count']} open · {o['stopped_count']} stopped"),
+        ("Clean first-pass", f"{percent(o['clean_first_pass_rate'])} · {o['first_pass_judged_count']} judged"),
+        ("Quality rework", f"{percent(o['quality_rework_rate'])} · {o['rework_judged_count']} judged"),
+        ("Overkill rate", f"{percent(o['overkill_rate'])} · {o['fit_rated_count']} rated"),
+        ("Known tokens", tokens(o["total_tokens_known"])),
+        ("Median goal cost", f"{tokens(o['median_goal_tokens'])} tokens · {duration(o['median_goal_duration_seconds'])}"),
+    ]
+
+
+QUALITY_SCOPE = "Quality metrics omit open and abandoned goals. Usage and fit include their settled rounds."
+MATRIX_COLUMNS = ("Profile", "Model · Effort", "Judged / All", "Pass / Rework", "Fit U/R/O", "p50 Time",
+                  "p50 Tokens (Reas %)", "Observation")
+
+
+def observation_name(kind):
+    return kind.replace("_", " ").capitalize() if kind else "—"
+
+
+def matrix_rows(routes):
+    return [(f"{r['work_kind']} · {r['complexity']}", f"{r['effective_model']} · {r['effective_effort']}",
+             f"{r['judged_count']} / {r['round_count']}", f"{percent(r['pass_rate'])} / {percent(r['rework_rate'])}",
+             "/".join(str(r["fit_counts"][key]) for key in projection.FIT), duration(r["p50_duration_seconds"]),
+             f"{tokens(r['p50_tokens'])} ({percent(r['p50_reasoning_ratio'])})", observation_name(r["active_signal"]))
+            for r in routes]
+
+
+def observation_rows(observations):
+    return [(observation_name(s["kind"]), " · ".join(s["bucket"].values()),
+             f"{s['model']} · {s['effort']}", s["summary"]) for s in observations]
+
+
+def summary(conn, args, root):
+    policy = routing.read_settings(root / "settings.json")["routing_policy"]
+    catalog = routing.load_live_catalog(Path(os.environ.get("CODEX_HOME", "~/.codex")).expanduser(),
+                                        routing_policy=policy)
+    goals, result = projection.analytics_snapshot(
+        conn, repo_key=args.repo_key, project=args.project, complexity=args.complexity,
+        work_kind=args.work_kind, since=args.since, catalog=catalog)
+    recent = sorted(reversed(goals), key=lambda g: g["latest_round"]["created_at"], reverse=True)[:args.limit]
     if args.json:
-        print_json({**result, "recent_tasks": recent})
+        print_json(dict(result, schema_version=2, recent_goals=recent))
         return
-    print_table("Overall KPIs", ("Metric", "Value"), telemetry.kpi_rows(result["overall"]))
-    print_table(
-        "Model × Reasoning Effort Performance Matrix", telemetry.MATRIX_COLUMNS,
-        telemetry.matrix_rows(result["by_model_effort"]),
-    )
-    print_table(
-        "Recent Tasks", telemetry.RECENT_COLUMNS, telemetry.recent_rows(recent),
-        (24, 18, 40, 27, 16, 12, 12, 18, 35),
-    )
+    print_table("Overview", ("Metric", "Value"), kpi_rows(result["overall"]))
+    print(QUALITY_SCOPE)
+    print_table("Stratified Routing Matrix", MATRIX_COLUMNS, matrix_rows(result["by_bucket_route"]))
+    if result["observations"]:
+        print_table("Observations", ("Topic", "Profile", "Model · Effort", "Evidence"),
+                    observation_rows(result["observations"]))
+    print_table("Recent Goals", ("Project", "Goal", "Status", "Attempts", "Tokens", "Latest round ID", "Goal ID"),
+                [(g["project"], g["title"] or "—", g["status_reason"] if g["goal_status"] == "open" else
+                  f"stopped · {g['stop_kind']}" if g["stop_kind"] else g["goal_status"],
+                  g["round_count"], tokens(g["known_usage"]["total_tokens"]), g["latest_round"]["round_id"],
+                  g["goal_id"]) for g in recent], (22, 48, 22, 8, 16, 32, 32))
 
 
-def backfill(args, state_root):
-    records = telemetry.backfill(state_root)
-    result = {
-        "task_count": len(records),
-        "round_count": sum(item["round_count"] for item in records),
-        "state_dir": str(state_root),
-    }
-    if args.json:
-        print_json(result)
+def feedback(conn, args):
+    updates = {key: getattr(args, key) for key in ("quality", "fail_cause", "fit", "excluded", "note")
+               if getattr(args, key) is not None}
+    if args.goal_id is not None or args.batch_excluded is not None:
+        if not args.goal_id or args.batch_excluded is None or args.round_id or updates:
+            raise ValueError("Use --goal-id and --batch-excluded together without round feedback")
+        gid = args.goal_id
+        events = store.batch_set_goal_excluded(conn, goal_id=gid, excluded=args.batch_excluded == "true", channel="cli")
     else:
-        print(f"Backfill complete. {result['task_count']} tasks and {result['round_count']} rounds in {state_root}.")
-
-
-def feedback(args, state_root):
-    updates = {
-        key: getattr(args, key) for key in (*telemetry.FEEDBACK_FIELDS, "round", "user_first_prompt")
-        if getattr(args, key) is not None
-    }
-    if "tags" in updates:
-        updates["tags"] = [tag.strip() for tag in updates["tags"].split(",") if tag.strip()]
-    print_json(telemetry.record_feedback(state_root, args.task_id, updates))
-
-
-def export(args, state_root):
-    md_path, csv_path = args.md, args.csv
-    if md_path is None and csv_path is None:
-        md_path, csv_path = state_root / "report.md", state_root / "telemetry.csv"
-    destinations = ((telemetry.export_markdown, md_path), (telemetry.export_csv, csv_path))
-    paths = [path.expanduser().resolve() for _, path in destinations if path is not None]
-    reserved = {(state_root / name).resolve() for name in ("telemetry.jsonl", ".telemetry.lock")}
-    if reserved.intersection(paths) or len(paths) != len(set(paths)):
-        raise ValueError("Reports need distinct output paths separate from the ledger and its lock")
-    with telemetry.transaction(state_root):
-        records = telemetry.load_or_build_records(state_root)
-        for exporter, path in destinations:
-            if path is not None:
-                path = path.expanduser()
-                exporter(records, path)
-                print(f"Wrote {path}")
+        if not args.round_id:
+            raise ValueError("Round feedback requires a round_id")
+        if args.fail_cause and args.quality != "fail":
+            raise ValueError("--cause requires --quality fail")
+        events = store.record_human_feedback(conn, round_id=args.round_id, channel="cli", **updates)
+        gid = next(iter(events.values()))["goal_id"]
+    goal = projection.get_projected_goal(conn, gid)
+    result = dict(events=events, goal=goal)
+    if args.round_id:
+        result["round"] = next(r for r in goal["rounds"] if r["round_id"] == args.round_id)
+    print_json(result)
 
 
 def main():
     configure_stdio()
     parser = argparse.ArgumentParser(description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--state-dir", type=Path, help="Override the Codex Castor state directory")
+    common.add_argument("--state-dir", type=Path)
     sub = parser.add_subparsers(dest="command", required=True)
-
-    command = sub.add_parser("summary", parents=[common], help="Show task and model effectiveness")
-    command.add_argument("--model")
-    command.add_argument("--effort")
+    command = sub.add_parser("summary", parents=[common], help="Show goal outcomes, usage and feedback")
+    command.add_argument("--repo-key")
     command.add_argument("--project")
+    command.add_argument("--complexity", choices=store.COMPLEXITIES)
+    command.add_argument("--work-kind", choices=store.WORK_KINDS)
     command.add_argument("--since", type=iso_date, metavar="YYYY-MM-DD")
     command.add_argument("--limit", type=bounded_int(0), default=15)
     command.add_argument("--json", action="store_true")
-    command.set_defaults(run=summary)
 
-    command = sub.add_parser("backfill", parents=[common], help="Reconstruct the ledger from task artifacts")
+    command = sub.add_parser("feedback", parents=[common], help="Assess a round or change goal exclusions")
+    command.add_argument("round_id", nargs="?")
+    command.add_argument("--goal-id")
+    command.add_argument("--batch-excluded", choices=("true", "false"))
+    command.add_argument("--quality", choices=store.HUMAN_QUALITY_VALUES)
+    command.add_argument("--cause", dest="fail_cause", choices=store.HUMAN_FAIL_CAUSES)
+    command.add_argument("--fit", choices=store.HUMAN_FIT_VALUES, help="Give Gemini feedback on model and effort")
+    stats = command.add_mutually_exclusive_group()
+    stats.add_argument("--exclude", dest="excluded", action="store_true", default=None,
+                       help="Omit this round from statistics and future routing examples")
+    stats.add_argument("--include", dest="excluded", action="store_false")
+    command.add_argument("--note", help="Leave a note Gemini can consult on similar tasks")
+    command = sub.add_parser("export", parents=[common], help="Regenerate v2 JSONL, CSV and Markdown")
     command.add_argument("--json", action="store_true")
-    command.set_defaults(run=backfill)
-
-    command = sub.add_parser("feedback", parents=[common], help="Record ratings and first replies")
-    command.add_argument("task_id")
-    command.add_argument("--rating", type=bounded_int(1, 5))
-    command.add_argument("--verdict", choices=telemetry.VERDICTS)
-    command.add_argument("--tags", help="Comma-separated tags")
-    command.add_argument("--notes")
-    command.add_argument("--user-prompt", dest="user_first_prompt")
-    command.add_argument("--round", type=bounded_int(1))
-    command.set_defaults(run=feedback)
-
-    command = sub.add_parser("export", parents=[common], help="Regenerate Markdown and CSV reports")
-    command.add_argument("--md", type=Path, metavar="PATH")
-    command.add_argument("--csv", type=Path, metavar="PATH")
-    command.set_defaults(run=export)
-
     args = parser.parse_args()
-    state_root = (args.state_dir or telemetry.default_state_root()).expanduser()
+    root = (args.state_dir or telemetry.default_state_root()).expanduser()
     try:
-        args.run(args, state_root)
-    except (OSError, ValueError) as exc:
+        with closing(store.open_db(root)) as conn:
+            if args.command == "export":
+                paths = projection.export_v2_artifacts(conn, root)
+                if args.json:
+                    print_json(paths)
+                else:
+                    for path in paths.values():
+                        print(f"Wrote {path}")
+            elif args.command == "feedback":
+                feedback(conn, args)
+            else:
+                summary(conn, args, root)
+    except (OSError, ValueError, sqlite3.Error) as exc:
         parser.exit(1, f"analytics: {exc}\n")
 
 

@@ -182,9 +182,9 @@
             <tbody>
               <tr><th scope="row">界面和文档充斥术语与免责套话</th><td>Gemini 负责梳理需求、把关界面和文案、独立验收。Codex 按规格实现并交回结构化报告。</td></tr>
               <tr><th scope="row">轮询状态和 <code>sleep</code> 白烧 Token</th><td>Antigravity 以 <code>background: "always"</code> 派发和续接。等待期间零 Token，完成后自动唤醒 Gemini。</td></tr>
-              <tr><th scope="row">同一工作区的并行任务互相覆盖</th><td>托管 Git 工作树为每个任务分配独立工作目录和 <code>codex/&lt;task_id&gt;</code> 分支，验收后再合并。</td></tr>
-              <tr><th scope="row">返工时得重新熟悉仓库</th><td><code>codex_resume</code> 将审查意见交回原会话。省略模型或推理强度时，自动沿用上一轮的对应设置。</td></tr>
-              <tr><th scope="row">推理强度全靠猜</th><td>用模型 × 推理强度矩阵对照耗时、Token、返工情况和评分，并参考 <code>PreInvocation</code> 钩子记录的首条用户回复。</td></tr>
+              <tr><th scope="row">同一工作区的并行任务互相覆盖</th><td>托管 Git 工作树为每个任务分配独立工作目录和 <code>codex/&lt;task_id&gt;-r1</code> 分支，验收后再合并。</td></tr>
+              <tr><th scope="row">返工时得重新熟悉仓库</th><td><code>codex_resume</code> 可复用会话上下文来返修或处理新需求。每一轮都重新咨询可用档位。</td></tr>
+              <tr><th scope="row">推理强度全靠猜</th><td>定稿规格前，Gemini 通过 <code>codex_route</code> 参考本仓库相似工作的选档、返修经过、经验和用户反馈。</td></tr>
               <tr><th scope="row">查限额、切换模式和权限要离开对话</th><td>在 Antigravity 输入栏组件里查看实时 5h/7d Codex 限额，切换 Fast 模式和默认权限策略。</td></tr>
             </tbody>
           </table>
@@ -269,12 +269,12 @@ py -3 scripts/install.py --install-statusline</code></pre>
           <article>
             <h3>Codex Monitor 监控面板</h3>
             <p>通过 <code>codex_monitor</code> 在 Antigravity 侧栏或整页打开 <code>ui://codex-castor/monitor.html</code>。面板通过 <code>tools/call</code> 刷新，任务运行时每秒一次，空闲时每 8 秒一次。</p>
-            <p><strong>Tasks（任务）</strong>列出运行中的任务，历史记录归入可折叠的 <strong>By Project（按项目）</strong>分组。筛选项显示全部、运行中、已评分和未评分的任务数。任务卡片显示模型、推理强度、Fast 标签和失败摘要。打开任务详情可查看权限策略、按轮次阅读提示词和分类活动流，也可直接打 1–5 星并填写备注。取消运行中的任务需要二次确认。</p>
-            <p><strong>Analytics（分析）</strong>展示总体指标与模型 × 推理强度矩阵，汇总时剔除失败的任务。</p>
+            <p><strong>Goals（目标）</strong>按需求归集执行轮次。可按项目、活动或反馈筛选，查看提示词、活动流与验收记录，取消运行中的任务，评价交付质量或档位是否合适，添加备注或排除某轮。</p>
+            <p><strong>Analytics（分析）</strong>按任务、模型和推理强度对照已知 Token 用量、验收结果与档位评价。开放和已放弃的目标不参与质量比较。</p>
           </article>
           <article>
             <h3>零 Token 唤醒钩子</h3>
-            <p>Antigravity 的 <code>PreInvocation</code> 钩子通过 <code>metadata.user_markdown</code> 在会话中显示已完成轮次的模型、推理强度、耗时和 Token 数，并自动记录你在该轮后的首条回复原文。</p>
+            <p><code>PreInvocation</code> 钩子在会话中显示已完成轮次的模型、推理强度、耗时与 Token，不采集用户回复。</p>
             <p class="catalog-links"><code>scripts/hook.py</code></p>
           </article>
           <article>
@@ -286,11 +286,11 @@ py -3 scripts/install.py --install-statusline</code></pre>
         <div class="monitor-gallery">
           <figure class="plate-frame">
             <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1198" alt="Antigravity 中的 Codex Monitor 实时任务视图" loading="lazy">
-            <figcaption><strong>Tasks 视图</strong>——实时查看任务进度、5h/7d Codex 限额、模型与推理强度标签、分类活动流，并支持内嵌 1–5 星评分。</figcaption>
+            <figcaption><strong>Goals 视图</strong>展示进度、限额、活动、验收记录与可选的人工反馈。</figcaption>
           </figure>
           <figure class="plate-frame">
             <img class="screenshot-frame" src="assets/monitor-analytics-light.png" width="1920" height="1080" alt="Codex Monitor Analytics 视图中的模型 × 推理强度矩阵" loading="lazy">
-            <figcaption><strong>Analytics 视图</strong>——模型 × 推理强度实证表现矩阵，自动同步本地 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 与 <code>report.md</code>。</figcaption>
+            <figcaption><strong>Analytics 视图</strong>对照不同任务和模型配置下的交付结果与资源消耗。</figcaption>
           </figure>
         </div>
       </section>
@@ -441,11 +441,11 @@ py -3 scripts/install.py --install-statusline</code></pre>
             <figcaption class="hand-note">不用反复催问，任务做完自动唤醒。</figcaption>
           </figure>
           <ol class="cycle-steps">
-            <li><h3>撰写规格</h3><p>Gemini 先通读仓库，再撰写包含目标、上下文、详细规格、约束、验证命令与验收标准的六段式 Markdown 规格书。</p></li>
-            <li><h3>后台派发</h3><p>会话首次派发前，查阅 <code>~/.codex/models_cache.json</code> 中的可用模型与推理强度，缓存不可用时查阅 <code>~/.codex/config.toml</code>。参考同类任务的表现和反馈，选择 <code>model</code> 和 <code>reasoning_effort</code>，传入后台运行的 <code>codex_dispatch</code>（<code>background: "always"</code>）。可用 <code>fast_mode</code> 和 <code>permission_mode</code> 覆盖本轮默认值。每次派发或续接的 <code>toolSummary</code> 都以 <code>[&lt;model&gt;·&lt;effort&gt;]</code> 开头。同一仓库有并行任务时，设置 <code>use_worktree: true</code>。向用户同步任务 ID，以及启用工作树时的分支名。</p></li>
+            <li><h3>查阅历史</h3><p>每轮派发或续接前，Gemini 阅读仓库代码并调用 <code>codex_route</code>，参考相关案例后确定任务边界、验收方法和模型档位。</p></li>
+            <li><h3>后台派发</h3><p>将完整规格与 <code>decision_id</code> 和 <code>operation_key</code> 一并传入。改选档位时填写 <code>override_reason</code>。同仓库并行任务均设置 <code>use_worktree: true</code>。</p></li>
             <li><h3>零 token 等待</h3><p>Codex 在后台自主编码并执行验证；Gemini 结束本轮等待，不轮询状态、不设休眠也不开定时检查。</p></li>
             <li><h3>完成即唤醒</h3><p>工具返回 JSON 报告、<code>git.diff_stat</code>、<code>git.status_short</code> 和运行指标后，Antigravity 自动唤醒 Gemini。</p></li>
-            <li><h3>独立验收</h3><p>审查 <code>git diff</code> 并独立运行检查。通过后先合并改动，再调用 <code>codex_cleanup_worktree</code> 清理。需要返工时，用 <code>codex_resume</code> 把具体意见交回原会话，保留上下文。省略模型或推理强度时，自动沿用上一轮记录的对应值。</p><p><code>PreInvocation</code> 钩子（<code>scripts/hook.py</code>）在会话中显示本轮指标，并自动保存用户的首条回复原文。用户也可以在 Codex Monitor 评分或填写备注，为后续派发提供依据。</p></li>
+            <li><h3>独立验收</h3><p>检查实际改动，独立运行验证并用 <code>codex_review</code> 记录结论。如有可复用的发现，附一条简短的 <code>lesson</code>。交付被拒后可派发返修，需求改变时则新开目标。旧目标可以保持开放。</p></li>
           </ol>
         </div>
       </section>
@@ -453,20 +453,68 @@ py -3 scripts/install.py --install-statusline</code></pre>
       <section class="folio" id="instruments" aria-labelledby="instruments-heading">
         <header class="folio-heading">
           <p class="rubric"><span aria-hidden="true">§</span>卷八 · 图版叁</p>
-          <h2 id="instruments-heading">七个 MCP 工具</h2>
-          <p>七项工具在 Antigravity 中均配置 <code>eager: true</code> 和 <code>timeoutSeconds: -1</code>。服务端通过 stdio 逐行交换 JSON-RPC 2.0 消息，每次调用由独立线程执行。选择工具即可查看参数、调用示例和返回片段。</p>
+          <h2 id="instruments-heading">十个 MCP 工具</h2>
+          <p>十项工具在 Antigravity 中均配置 <code>eager: true</code> 和 <code>timeoutSeconds: -1</code>。服务端通过 stdio 逐行交换 JSON-RPC 2.0 消息，每次调用由独立线程执行。选择工具即可查看参数、调用示例和返回片段。</p>
           <p>传入 <code>_meta.progressToken</code> 可接收 <code>notifications/progress</code>。通过 <code>logging/setLevel</code> 设为 <code>info</code> 或 <code>debug</code>，可接收 <code>notifications/message</code>。</p>
         </header>
         <div data-instrument-ledger>
           <div class="tab-index" data-instrument-index aria-label="选择 MCP 工具">
+            <a id="tab-route" href="#tool-route"><code>codex_route</code><span class="mode off">background: off</span></a>
             <a id="tab-dispatch" href="#tool-dispatch"><code>codex_dispatch</code><span class="mode always">background: always</span></a>
             <a id="tab-resume" href="#tool-resume"><code>codex_resume</code><span class="mode always">background: always</span></a>
+            <a id="tab-review" href="#tool-review"><code>codex_review</code><span class="mode off">background: off</span></a>
             <a id="tab-feedback" href="#tool-feedback"><code>codex_feedback</code><span class="mode off">background: off</span></a>
+            <a id="tab-settings" href="#tool-settings"><code>codex_settings</code><span class="mode off">background: off</span></a>
             <a id="tab-status" href="#tool-status"><code>codex_status</code><span class="mode off">background: off</span></a>
             <a id="tab-cancel" href="#tool-cancel"><code>codex_cancel</code><span class="mode off">background: off</span></a>
             <a id="tab-cleanup_worktree" href="#tool-cleanup_worktree"><code>codex_cleanup_<wbr>worktree</code><span class="mode off">background: off</span></a>
             <a id="tab-monitor" href="#tool-monitor"><code>codex_monitor</code><span class="mode off">background: off</span></a>
           </div>
+          <article class="ledger-panel" id="tool-route">
+            <header class="instrument-title"><h3>codex_route</h3><span class="mode off">background: off</span></header>
+            <p>每次执行前先咨询。可用 <code>scope_summary</code> 描述工作范围。<code>history</code> 按目标归集本仓库的相似案例，历史文字只作参考。<code>available_routes</code> 受白名单和高风险下限约束。每次新操作使用新键。</p>
+            <div class="ledger-content">
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-route-call">调用示例</strong><button type="button" class="copy-button" aria-describedby="sample-title-route-call" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
+                <pre><code>{
+  "name": "codex_route",
+  "arguments": {
+    "workdir": "/home/dev/project",
+    "kind": "dispatch",
+    "intent": "new_goal",
+    "work_kind": "test_chore",
+    "complexity": "standard",
+    "risk_level": "normal",
+    "scope_summary": "编写 CLI 配置说明",
+    "operation_key": "docs-a"
+  }
+}</code></pre></div>
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-route-return">返回摘录</strong><button type="button" class="copy-button" aria-describedby="sample-title-route-return" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
+                <pre><code>{
+  "decision_id": "decision-a",
+  "operation_key": "docs-a",
+  "baseline_route": {"model": "gpt-6.2-sol", "effort": "medium"},
+  "recommended_route": {"model": "gpt-6.2-sol", "effort": "medium"},
+  "available_routes": [
+    {"model": "gpt-6.2-sol", "tier": "everyday", "efforts": ["medium", "high"], "untried": false}
+  ],
+  "history": [{
+    "goal_id": "goal-docs",
+    "scope_summary": "更新 CLI 路径和配置文档",
+    "outcome": "delivered",
+    "rounds": [{
+      "round_id": "round-docs",
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "review": "accept_final",
+      "minor_fix": true,
+      "lesson": "补充 CLI 说明时，用户目录路径与安装器默认值不一致。"
+    }]
+  }]
+}</code></pre></div>
+            </div>
+          </article>
           <article class="ledger-panel" id="tool-dispatch">
             <header class="instrument-title"><h3>codex_dispatch</h3><span class="mode always">background: always</span></header>
             <p>将一份自洽完整的 Markdown 任务规格派发给本地 Codex 执行，默认直接修改当前工作目录。</p>
@@ -479,7 +527,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <tr><th scope="row"><code>title</code></th><td>可选，简短易读的任务标题。</td></tr>
                   <tr><th scope="row"><code>task_id</code></th><td>可选，任务唯一标识；省略时由服务端自动生成。</td></tr>
                   <tr><th scope="row"><code>use_worktree / base_ref</code></th><td>是否创建独立 Git worktree（默认 false）及其基准引用（默认 HEAD）。</td></tr>
-                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>工具层面可选。编排技能会从实时更新的 <code>~/.codex/models_cache.json</code> 显式选择模型和推理强度。</td></tr>
+                  <tr><th scope="row"><code>decision_id / operation_key</code></th><td>必填，原样传入本轮路由咨询返回的两个值。</td></tr>
+                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>省略时使用本轮推荐值。改选时提供 <code>override_reason</code>。</td></tr>
                   <tr><th scope="row"><code>fast_mode</code></th><td>可选布尔值。设为 <code>true</code> 启用 Fast 模式（<code>service_tier="fast"</code>），设为 <code>false</code> 关闭。省略时使用 Castor 的 <code>settings.json</code> 默认值。</td></tr>
                   <tr><th scope="row"><code>permission_mode</code></th><td>可选，覆盖本轮权限策略。可选 <code>full_access</code>、<code>approve_for_me</code>、<code>workspace_write</code> 或 <code>read_only</code>。省略时使用 Castor 的 <code>settings.json</code> 默认值。</td></tr>
                   <tr><th scope="row"><code>extra_writable_dirs</code></th><td>可选，透传给 Codex --add-dir 的额外可写目录。</td></tr>
@@ -491,12 +540,12 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <pre><code>{
   "name": "codex_dispatch",
   "arguments": {
+    "decision_id": "decision-a",
+    "operation_key": "docs-a",
     "workdir": "/home/dev/project",
     "spec_file": "/home/dev/specs/task-a.md",
     "title": "补充 CLI 文档",
     "task_id": "task-a",
-    "model": "gpt-6.2-sol",
-    "reasoning_effort": "high",
     "use_worktree": true
   }
 }</code></pre></div>
@@ -504,14 +553,14 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <div class="sample-heading"><strong id="sample-title-2">返回摘录</strong><button type="button" class="copy-button" aria-describedby="sample-title-2" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
                   <pre><code>{
   "task_id": "task-a",
-  "round": 1,
+  "goal_id": "goal-a",
+  "round_id": "round-1",
+  "goal_seq": 1,
   "status": "completed",
   "duration_seconds": 38.5,
   "effective_model": "gpt-6.2-sol",
-  "effective_reasoning_effort": "high",
-  "rework_count": 0,
-  "total_duration_seconds": 38.5,
-  "total_usage": {"input_tokens": 3600, "output_tokens": 900, "total_tokens": 4500},
+  "effective_reasoning_effort": "medium",
+  "usage": {"input_tokens": 3600, "output_tokens": 900, "total_tokens": 4500},
   "report": {
     "status": "completed",
     "summary": "补充了 CLI 文档。",
@@ -525,7 +574,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
     "open_issues": []
   },
   "git": {
-    "branch": "codex/task-a",
+    "branch": "codex/task-a-r1",
     "diff_stat": "README.md | 2 ++"
   }
 }</code></pre></div>
@@ -535,7 +584,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article class="ledger-panel" id="tool-resume">
             <header class="instrument-title"><h3>codex_resume</h3><span class="mode always">background: always</span></header>
-            <p>携带具体审查意见续接原 Codex 会话，保留上下文记忆并在原工作目录继续修改。</p>
+            <p>重新调用 <code>codex_route</code> 后复用已有会话。下例先拒绝不完整的交付，再用 <code>kind="resume"</code>、<code>intent="repair"</code>、<code>goal_id</code> 和 <code>task_id</code> 请求返修。新需求用 <code>new_goal</code>。</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">参数</th><th scope="col">用途</th></tr></thead>
@@ -543,7 +592,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <tr><th scope="row"><code>task_id</code></th><td>复用先前任务的会话 ID 与工作目录。</td></tr>
                   <tr><th scope="row"><code>session_id / workdir</code></th><td>省略 task_id 时，显式指定会话 ID 与工作目录。</td></tr>
                   <tr><th scope="row"><code>feedback / feedback_file</code></th><td>具体的修改意见正文，或 Markdown 反馈文件路径（二选一）。</td></tr>
-                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>可选，覆盖本轮模型或推理强度。省略的字段各自沿用上一轮实际使用的值，无记录时使用 Codex CLI 默认值。</td></tr>
+                  <tr><th scope="row"><code>decision_id / operation_key</code></th><td>必填，原样传入本轮路由咨询返回的两个值。</td></tr>
+                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>省略时使用本轮推荐值。改选时提供 <code>override_reason</code>。</td></tr>
                   <tr><th scope="row"><code>fast_mode</code></th><td>可选布尔值。设为 <code>true</code> 启用 Fast 模式（<code>service_tier="fast"</code>），设为 <code>false</code> 关闭。省略时使用 Castor 的 <code>settings.json</code> 默认值。</td></tr>
                   <tr><th scope="row"><code>permission_mode</code></th><td>可选，覆盖本轮权限策略。可选 <code>full_access</code>、<code>approve_for_me</code>、<code>workspace_write</code> 或 <code>read_only</code>。省略时使用 Castor 的 <code>settings.json</code> 默认值。</td></tr>
                 </tbody>
@@ -554,6 +604,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <pre><code>{
   "name": "codex_resume",
   "arguments": {
+    "decision_id": "decision-b",
+    "operation_key": "docs-b",
     "task_id": "task-a",
     "feedback": "请在 README.md 中补充配置路径。"
   }
@@ -562,15 +614,14 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <div class="sample-heading"><strong id="sample-title-4">返回摘录</strong><button type="button" class="copy-button" aria-describedby="sample-title-4" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
                   <pre><code>{
   "task_id": "task-a",
-  "round": 2,
+  "goal_id": "goal-a",
+  "round_id": "round-2",
+  "goal_seq": 2,
   "status": "completed",
   "duration_seconds": 20.2,
   "usage": {"input_tokens": 2400, "output_tokens": 600},
-  "rework_count": 1,
-  "total_duration_seconds": 58.7,
-  "total_usage": {"input_tokens": 6000, "output_tokens": 1500, "total_tokens": 7500},
   "git": {
-    "branch": "codex/task-a",
+    "branch": "codex/task-a-r1",
     "diff_stat": "README.md | 3 +++"
   }
 }</code></pre></div>
@@ -578,80 +629,86 @@ py -3 scripts/install.py --install-statusline</code></pre>
             </div>
             <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>反馈直接写明文件与行号、失败测试输出及预期行为。</p>
           </article>
+          <article class="ledger-panel" id="tool-review">
+            <header class="instrument-title"><h3>codex_review</h3><span class="mode off">background: off</span></header>
+            <p>Gemini 独立验收并记录 <code>accept_final</code>、<code>accept_phase</code>、<code>reject</code> 或 <code>block</code>。可选的 <code>lesson</code> 最多 500 字符。明确终止未完成的目标时，对最近的非活跃轮次提交 <code>stop_goal</code> 和 <code>stop_reason</code>。</p>
+            <div class="ledger-content">
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-review-call">调用示例</strong><button type="button" class="copy-button" aria-describedby="sample-title-review-call" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
+                <pre><code>{
+  "name": "codex_review",
+  "arguments": {
+    "round_id": "round-1",
+    "action": "reject",
+    "verification_result": "review_only",
+    "lesson": "CLI 指南漏写了配置路径。验收文档时可与安装脚本核对。"
+  }
+}</code></pre></div>
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-review-return">返回摘录</strong><button type="button" class="copy-button" aria-describedby="sample-title-review-return" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
+                <pre><code>{
+  "goal_status": "open",
+  "status_reason": "needs_repair"
+}</code></pre></div>
+            </div>
+          </article>
           <article class="ledger-panel" id="tool-feedback">
             <header class="instrument-title"><h3>codex_feedback</h3><span class="mode off">background: off</span></header>
-            <p><code>PreInvocation</code> 钩子自动记录用户首条回复原文。Gemini 或 Codex Monitor 可调用 <code>codex_feedback</code> 记录或更新评分、评审结论、标签和备注，也可手动更正已记录的回复。工具更新 <code>meta.json</code>，并同步 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 与 <code>report.md</code>。</p>
+            <p>用户可在监控面板评价质量和档位、添加备注，或把某一轮排除在统计和经验检索之外。Gemini 不调用该工具。档位反馈仅供后续决策参考，不会自动改档。</p>
             <div class="ledger-content">
-              <table class="parameters">
-                <thead><tr><th scope="col">参数</th><th scope="col">用途</th></tr></thead>
-                <tbody>
-                  <tr><th scope="row"><code>task_id</code></th><td>必填，任务 ID。</td></tr>
-                  <tr><th scope="row"><code>rating</code></th><td>可选，1 至 5 的整数。</td></tr>
-                  <tr><th scope="row"><code>verdict</code></th><td>可选，可取 <code>accepted</code>、<code>rework</code>、<code>partial</code>、<code>rejected</code>、<code>abandoned</code>。</td></tr>
-                  <tr><th scope="row"><code>tags</code></th><td>可选，字符串数组。</td></tr>
-                  <tr><th scope="row"><code>notes</code></th><td>可选，自由填写的评审备注。</td></tr>
-                  <tr><th scope="row"><code>user_first_prompt</code></th><td>可选，补录或替换指定轮次的用户首条回复原文。</td></tr>
-                  <tr><th scope="row"><code>round</code></th><td>可选，正整数，默认为当前轮。</td></tr>
-                </tbody>
-              </table>
-              <div>
-                <div class="sample" data-copy-block>
-                  <div class="sample-heading"><strong id="sample-title-feedback-call">调用示例</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-call" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
-                  <pre><code>{
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-feedback-call">调用示例</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-call" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
+                <pre><code>{
   "name": "codex_feedback",
   "arguments": {
-    "task_id": "task-a",
-    "round": 2,
-    "rating": 5,
-    "verdict": "accepted",
-    "tags": [
-      "docs"
-    ],
-    "notes": "配置路径现在写清楚了。",
-    "user_first_prompt": "可以验收，5 分。配置路径现在写清楚了。"
+    "round_id": "round-2",
+    "quality": "pass",
+    "fit": "right_sized"
   }
 }</code></pre></div>
-                <div class="sample" data-copy-block>
-                  <div class="sample-heading"><strong id="sample-title-feedback-return">返回摘录</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-return" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
-                  <pre><code>{
-  "task_id": "task-a",
-  "feedback": {
-    "rating": 5,
-    "verdict": "accepted",
-    "tags": [
-      "docs"
-    ],
-    "notes": "配置路径现在写清楚了。",
-    "updated_at": "2026-11-27T08:22:09Z",
-    "user_first_prompts": [
-      {
-        "round": 2,
-        "prompt": "可以验收，5 分。配置路径现在写清楚了。",
-        "recorded_at": "2026-11-27T08:22:09Z"
-      }
-    ]
-  },
-  "rework_count": 1,
-  "total_duration_seconds": 58.7,
-  "total_usage": {
-    "input_tokens": 6000,
-    "output_tokens": 1500,
-    "total_tokens": 7500
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-feedback-return">返回摘录</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-return" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
+                <pre><code>{
+  "round": {
+    "round_id": "round-2",
+    "effective_acceptance": "passed",
+    "effective_fit": "right_sized"
   }
 }</code></pre></div>
-              </div>
             </div>
-            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>首条回复由钩子自动保存。可在 Codex Monitor 评分或填写备注，给后续派发补充参考。</p>
+          </article>
+          <article class="ledger-panel" id="tool-settings">
+            <header class="instrument-title"><h3>codex_settings</h3><span class="mode off">background: off</span></header>
+            <p>只有用户能在监控面板更改 Fast 模式、权限和路由策略。下例读取当前设置。</p>
+            <div class="ledger-content">
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-settings-call">调用示例</strong><button type="button" class="copy-button" aria-describedby="sample-title-settings-call" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
+                <pre><code>{
+  "name": "codex_settings",
+  "arguments": {}
+}</code></pre></div>
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-settings-return">返回摘录</strong><button type="button" class="copy-button" aria-describedby="sample-title-settings-return" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
+                <pre><code>{
+  "settings": {
+    "fast_mode": false,
+    "permission_mode": "full_access",
+    "routing_policy": {
+      "mode": "all"
+    }
+  }
+}</code></pre></div>
+            </div>
           </article>
           <article class="ledger-panel" id="tool-status">
             <header class="instrument-title"><h3>codex_status</h3><span class="mode off">background: off</span></header>
-            <p>查看单个任务详情或列出近期任务，仅在用户明确询问进度或事后排查时单次调用。</p>
+            <p>按需查看某个目标或列出最近的目标。</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">参数</th><th scope="col">用途</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row"><code>task_id</code></th><td>查看指定任务状态、近期事件与 stderr 末尾日志。</td></tr>
-                  <tr><th scope="row"><code>limit</code></th><td>省略 task_id 时限制返回条数，默认 20 条。</td></tr>
+                  <tr><th scope="row"><code>goal_id / round_id / task_id</code></th><td>按目标、轮次或任务查询目标。</td></tr>
+                  <tr><th scope="row"><code>limit</code></th><td>目标数量上限，默认为 20。</td></tr>
                 </tbody>
               </table>
               <div>
@@ -666,11 +723,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
                 <div class="sample" data-copy-block>
                   <div class="sample-heading"><strong id="sample-title-6">返回摘录</strong><button type="button" class="copy-button" aria-describedby="sample-title-6" data-copy-command data-copied-label="已复制 ✓" data-manual-label="已选中，请手动复制" hidden>复制</button></div>
                   <pre><code>{
-  "task_id": "task-a",
-  "status": "running",
-  "alive": true,
-  "round": 1,
-  "last_event": "turn.started"
+  "goal": {"goal_id": "goal-a", "goal_status": "open", "alive": true},
+  "round": {"task_id": "task-a", "round_id": "round-1", "exec_status": "running"}
 }</code></pre></div>
               </div>
             </div>
@@ -683,7 +737,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
               <table class="parameters">
                 <thead><tr><th scope="col">参数</th><th scope="col">用途</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row"><code>task_id</code></th><td>必填，需要终止的运行中任务 ID。</td></tr>
+                  <tr><th scope="row"><code>round_id / task_id</code></th><td>指定正在运行的轮次。可传入 <code>exec_generation</code> 防止误取消其他执行。</td></tr>
                 </tbody>
               </table>
               <div>
@@ -700,7 +754,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <pre><code>{
   "task_id": "task-b",
   "cancelled": true,
-  "message": "Terminated running Codex process."
+  "round_id": "round-b"
 }</code></pre></div>
               </div>
             </div>
@@ -741,16 +795,15 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article class="ledger-panel" id="tool-monitor">
             <header class="instrument-title"><h3>codex_monitor</h3><span class="mode off">background: off</span></header>
-            <p>在 Antigravity 中打开 Codex Monitor，或直接读取结构化快照。返回中包含缓存或实时刷新的 <code>quota</code>，以及当前 <code>settings</code>（<code>fast_mode</code> 和 <code>permission_mode</code>）。任务卡片显示模型、推理强度和 Fast 标签，任务详情的 Configuration 区显示生效的权限策略。服务端将失败原因写入 <code>error_summary</code>，并通过 <code>latest_activity</code> 返回。任务详情还包含运行信息、提示词历史和活动流。</p>
-            <p><strong>Analytics（分析）</strong> 展示总体关键指标与模型 × 推理强度矩阵。参考历史派发的实际结果和评分，比较不同配置在真实任务中的表现，为下一次任务选择配置。两种统计均排除失败任务。</p>
-            <p>服务端逐项确定实际值，依次查找当前轮 rollout 的 <code>turn_context</code>、派发或续接时显式传入的值、上一轮的值、项目的 <code>.codex/config.toml</code> 和用户的 <code>~/.codex/config.toml</code>（或 <code>$CODEX_HOME/config.toml</code>）。</p>
+            <p>打开 Codex Monitor 或读取目标、设置、限额、模型目录与分析快照。也可以查看某一目标或完整共享会话。</p>
+            <p><strong>Analytics（分析）</strong>按任务类型、复杂度、模型和推理强度展示执行结果。观察项列出规格缺口、返修和尚未使用的型号，仅供参考。</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">参数</th><th scope="col">用途</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row"><code>task_id</code></th><td>可选，指定要查看的任务。</td></tr>
-                  <tr><th scope="row"><code>limit</code></th><td>可选，限制返回的任务数。须为非负整数，默认 20。</td></tr>
-                  <tr><th scope="row"><code>include_detail</code></th><td>可选布尔值，默认 <code>false</code>。提供 <code>task_id</code> 时，设为 <code>true</code> 可返回 <code>task_detail</code>，其中包含各轮提示词历史和活动流，内容按响应大小限制截取。</td></tr>
+                  <tr><th scope="row"><code>goal_id / task_id</code></th><td>可选，指定目标。</td></tr>
+                  <tr><th scope="row"><code>limit</code></th><td>目标数量上限，默认为 20。</td></tr>
+                  <tr><th scope="row"><code>include_detail</code></th><td>为所选目标返回 <code>goal_detail</code>。<code>stream_scope</code> 可选 <code>goal</code> 或 <code>session</code>。</td></tr>
                   <tr><th scope="row"><code>refresh_quota</code></th><td>可选布尔值，默认 <code>false</code>。设为 <code>true</code> 可实时刷新 5h/7d Codex 限额。</td></tr>
                 </tbody>
               </table>
@@ -771,32 +824,14 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <pre><code>{
   "structuredContent": {
     "active_count": 0,
-    "selected_task": {
-      "task_id": "task-a",
-      "status": "completed",
-      "effective_model": "gpt-6.2-sol",
-      "effective_reasoning_effort": "high",
-      "elapsed_seconds": 20.2,
-      "latest_activity": {
-        "kind": "report",
-        "text": "补充了 CLI 文档与配置路径。"
-      }
-    },
-    "task_detail": {
-      "task_id": "task-a"
-    },
+    "selected_goal": {"goal_id": "goal-a", "goal_status": "delivered"},
+    "goal_detail": {"goal_id": "goal-a"},
     "analytics": {
-      "overall": {
-        "task_count": 1,
-        "total_tokens": 7500
-      },
-      "by_model_effort": [
-        {
-          "model": "gpt-6.2-sol",
-          "reasoning_effort": "high",
-          "task_count": 1
-        }
-      ]
+      "overall": {"goal_count": 1, "total_tokens_known": 7500},
+      "by_bucket_route": [
+        {"effective_model": "gpt-6.2-sol", "effective_effort": "medium", "round_count": 2}
+      ],
+      "observations": []
     },
     "quota": {
       "windows": [
@@ -808,7 +843,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
       "fast_mode": false,
       "permission_mode": "full_access"
     },
-    "telemetry_dir": "~/.gemini/codex-castor"
+    "telemetry_dir": "~/.gemini/codex-castor/v2"
   }
 }</code></pre></div>
               </div>
@@ -822,12 +857,12 @@ py -3 scripts/install.py --install-statusline</code></pre>
         <header class="folio-heading">
           <p class="rubric"><span aria-hidden="true">✦</span>卷九 · 图版肆</p>
           <h2 id="worktrees-heading">运行状态与仓库组件</h2>
-          <p>启用托管工作树后，每项任务在独立的 Git 工作树与分支中执行。账本按轮次保存规格、反馈、事件、stderr 与报告。Castor 将派发历史和用户反馈同步到 <code>telemetry.jsonl</code>、<code>telemetry.csv</code> 和 <code>report.md</code>，为后续选择模型与推理强度提供依据，也让协作流程随使用不断改进。</p>
+            <p>托管工作树隔离并行改动。Castor 将执行事实、验收和反馈写入 <code>v2/castor.db</code>，按轮次保存提示词、日志与报告，可按需导出 JSONL、CSV 和 Markdown。</p>
         </header>
         <figure class="plate-frame">
           <svg class="schematic vault-drawing" viewBox="0 0 620 367" role="img" aria-labelledby="vault-svg-title vault-svg-desc">
             <title id="vault-svg-title">任务记录与托管 Git 工作树</title>
-            <desc id="vault-svg-desc">Castor 状态根目录存放 telemetry.jsonl、telemetry.csv、report.md、settings.json 和 hook_state。tasks 下的每项任务保留规格、元数据、事件、日志、报告和反馈。worktrees 下的各工作树使用带 codex 前缀和任务 ID 的独立分支。</desc>
+            <desc id="vault-svg-desc">Castor 状态根目录保存设置和限额，v2 子目录保存 SQLite 账本、唤醒记录、轮次文件与托管工作树。</desc>
             <path class="guide" d="M310 2v348M19 139h582M19 338h582m-569-302h17m-9-8v17m531-9h17m-8-8v17m-548 321h17m-9-8v17m531-9h17m-8-8v17" stroke-dasharray="3 4"/>
             <g filter="url(#ink-roughen)">
               <path class="pen paper-fill" d="M75 20q245-3 470 0l-2 114q-225 2-468 0z"/>
@@ -847,31 +882,31 @@ py -3 scripts/install.py --install-statusline</code></pre>
             <g text-anchor="middle">
               <text class="label" x="310" y="44">运行状态目录</text>
               <text class="type" x="310" y="69">~/.gemini/codex-castor/</text>
-              <text class="type" x="160" y="99">telemetry.jsonl</text>
-              <text class="type" x="310" y="99">telemetry.csv</text>
-              <text class="type" x="460" y="99">report.md</text>
-              <text class="type" x="235" y="123">settings.json</text>
-              <text class="type" x="385" y="123">hook_state/</text>
+              <text class="type" x="160" y="99">settings.json</text>
+              <text class="type" x="310" y="99">quota.json</text>
+              <text class="type" x="460" y="99">v2/</text>
+              <text class="type" x="235" y="123">v2/castor.db</text>
+              <text class="type" x="385" y="123">v2/hook_state/</text>
               <text class="label" x="162" y="218">任务记录</text>
               <text class="label blue-text" x="458" y="218">独立 Git worktree</text>
             </g>
             <g class="type">
-              <text x="77" y="244">tasks/&lt;task_id&gt;/</text>
-              <text x="77" y="268">spec.md / meta.json</text>
+              <text x="77" y="244">v2/tasks/&lt;task_id&gt;/</text>
+              <text x="77" y="268">prompt-r1.md</text>
               <text x="77" y="292">events-r1.jsonl</text>
               <text x="77" y="316">report-r1.json</text>
-              <text class="blue-text" x="372" y="244">worktrees/&lt;task_id&gt;/</text>
-              <text class="blue-text" x="372" y="268">codex/&lt;task_id&gt;</text>
+              <text class="blue-text" x="372" y="244">v2/worktrees/</text>
+              <text class="blue-text" x="372" y="268">codex/&lt;task_id&gt;-r1</text>
               <text class="blue-text" x="372" y="292">base_ref · 默认 HEAD</text>
               <text class="blue-text" x="372" y="316">独立工作目录与分支</text>
             </g>
           </svg>
-          <figcaption><code>settings.json</code> 保存默认 <code>fast_mode</code> 和 <code>permission_mode</code>，<code>hook_state/</code> 保存各会话的记录游标与待记录轮次。任务目录还保存 <code>stderr-r1.log</code> 和 <code>feedback-r2.md</code> 等返工文件。用 <code>CODEX_CASTOR_STATE_DIR</code> 指定状态根目录，用 <code>CODEX_BIN</code> 指定本地 Codex 可执行文件。验收或续接前，同时检查任务外层状态与 <code>report.status</code>。</figcaption>
+          <figcaption><code>settings.json</code> 保存默认 <code>fast_mode</code> 和 <code>permission_mode</code>，<code>hook_state/</code> 保存各会话的记录游标与待记录轮次。任务目录还保存 <code>stderr-r1.log</code> 和 <code>prompt-r2.md</code> 等返工文件。用 <code>CODEX_CASTOR_STATE_DIR</code> 指定状态根目录，用 <code>CODEX_BIN</code> 指定本地 Codex 可执行文件。验收或续接前，同时检查任务外层状态与 <code>report.status</code>。</figcaption>
         </figure>
         <div class="catalog">
           <article>
             <h3>MCP 服务端、监控面板与输入栏组件</h3>
-            <p>stdio 服务端管理 Codex 进程、工作树、限额与监控快照。指标模块将任务和反馈记录同步导出为 JSONL、CSV 和 Markdown，JSON Schema 定义六项交付字段。监控面板和输入栏组件在 Antigravity 内呈现运行状态。</p>
+            <p>stdio 服务端管理 Codex 进程、工作树、限额与监控快照，向 Gemini 提供本地历史和可选档位。JSON Schema 定义六项交付字段。</p>
             <div class="catalog-links">
               <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/server.py"><code>mcp/server.py</code></a>
               <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/telemetry.py"><code>mcp/telemetry.py</code></a>
@@ -883,7 +918,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article>
             <h3>编排技能与全局协议</h3>
-            <p>编排技能说明如何撰写规格、从实时缓存选档并独立验收。全局协议明确角色分工，配置示例接入七项 MCP 工具，其中派发和续接在后台运行。</p>
+            <p>编排技能说明如何查阅历史、选择模型、划分任务和独立验收。配置示例接入十项 MCP 工具，其中派发和续接在后台运行。</p>
             <div class="catalog-links">
               <a href="https://github.com/JAY201368/codex-castor/blob/main/skills/codex-orchestrator/SKILL.md"><code>skills/codex-orchestrator/SKILL.md</code></a>
               <a href="https://github.com/JAY201368/codex-castor/blob/main/config/GEMINI.md"><code>config/GEMINI.md</code></a>
@@ -892,8 +927,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article>
             <h3>钩子、分析命令与终端工具</h3>
-            <p>唤醒钩子显示本轮指标并记录首条回复。<code>scripts/analytics.py</code> 的 <code>summary</code> 查看指标和任务历史，<code>backfill</code> 保留反馈并重建账本，<code>feedback</code> 更新评分或回复，<code>export</code> 重新导出 Markdown 和 CSV。终端看板和状态栏用于查看活跃任务。</p>
-            <p><code>summary</code> 支持用 <code>--model</code>、<code>--effort</code>、<code>--project</code> 或 <code>--since</code> 筛选。每个子命令都支持 <code>--state-dir PATH</code>。</p>
+            <p>唤醒钩子显示执行指标。<code>scripts/analytics.py</code> 的 <code>summary</code> 展示分析与观察项，<code>feedback</code> 提交人工反馈，<code>export</code> 按需导出 JSONL、CSV 和 Markdown。</p>
+            <p><code>summary</code> 支持用 <code>--work-kind</code>、<code>--complexity</code>、<code>--project</code> 或 <code>--since</code> 筛选。每个子命令都支持 <code>--state-dir PATH</code>。</p>
             <div class="catalog-links">
               <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/hook.py"><code>scripts/hook.py</code></a>
               <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/analytics.py"><code>scripts/analytics.py</code></a>

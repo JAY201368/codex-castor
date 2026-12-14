@@ -8,17 +8,17 @@ import re
 import stat
 import threading
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, NamedTuple, Sequence
+
+from v2_store import v2_root
 
 CODEX_TOOLS = ("codex_dispatch", "codex_resume")
 LAUNCH = re.compile(r"Tool is running as a background task with task id:\s*(\S+)")
 WAKEUP = re.compile(r'Task id "([^"]+)"\s*$')
 SENDER = re.compile(r"(?:^|\s)sender=(\S+)")
-RESULT_FIELDS = {"task_id", "round", "status"}
+RESULT_FIELDS = {"schema_version", "round_id", "task_id", "task_seq", "status"}
 RESULT_SIGNATURE = ("artifacts", "workdir", "duration_seconds")
-RESULT_KEY = re.compile(r'"(task_id|round|status|artifacts|workdir|duration_seconds)"\s*:')
-RESULT_TASK = re.compile(r'"task_id"\s*:\s*"([^"]+)"')
-RESULT_ROUND = re.compile(r'"round"\s*:\s*(\d+)(?=\s*(?:[,}]|$))')
+RESULT_KEY = re.compile(r'"(schema_version|task_id|round_id|task_seq|status|artifacts|workdir|duration_seconds)"\s*:\s*')
 DECODER = json.JSONDecoder()
 # Keep quoted strings together so their contents cannot change the message depth.
 PBTXT_TOKEN = re.compile(
@@ -118,6 +118,12 @@ def call_task_id(call: dict) -> str | None:
     return sanitize_dispatch_task_id(args.get("task_id"))
 
 
+class RoundLink(NamedTuple):
+    task_id: str
+    task_seq: int
+    round_id: str
+
+
 def result_round(content, signature=()):
     start = content.find("{")
     if start == -1:
@@ -125,25 +131,26 @@ def result_round(content, signature=()):
     body = content[start:]
     try:
         result, _ = DECODER.raw_decode(body)
-        keys = result.keys()
-        task_id, number = result.get("task_id"), result.get("round")
     except json.JSONDecodeError:
-        # Antigravity may truncate the serialized result after its leading fields.
-        keys = set(RESULT_KEY.findall(body)) if signature else ()
-        task = RESULT_TASK.search(body)
-        number_match = RESULT_ROUND.search(body)
-        if not task or not number_match:
-            return None
-        try:
-            task_id, number = task[1], int(number_match[1])
-        except ValueError:
-            return None
+        # Antigravity may truncate a long result after its identifying fields.
+        result = {}
+        for match in RESULT_KEY.finditer(body):
+            key = match[1]
+            if key in result:
+                continue
+            try:
+                result[key], _ = DECODER.raw_decode(body, match.end())
+            except (ValueError, RecursionError):
+                break
     except (ValueError, RecursionError):
         return None
-    if signature and (not RESULT_FIELDS.issubset(keys) or not any(key in keys for key in signature)):
+    if not isinstance(result, dict) or not RESULT_FIELDS.issubset(result) or result["schema_version"] != 2:
         return None
-    if is_safe_task_id(task_id) and type(number) is int and number >= 1:
-        return task_id, number
+    if signature and not any(key in result for key in signature):
+        return None
+    task, seq, rid = result["task_id"], result["task_seq"], result["round_id"]
+    if is_safe_task_id(task) and is_safe_task_id(rid) and type(seq) is int and seq > 0:
+        return RoundLink(task, seq, rid)
     return None
 
 
@@ -204,8 +211,8 @@ def extract_transcript_task_links(transcript_path: Path) -> dict[str, tuple[int,
                 state["expect_sync_result"] = False
             elif isinstance(content := step.get("content"), str):
                 if completed := completed_round(kind, content, state, RESULT_SIGNATURE):
-                    task_id, number = completed
-                    add(task_id, 1 if number == 1 else 2, timestamp)
+                    add(completed.round_id, 0, timestamp)
+                    add(completed.task_id, 1 if completed.task_seq == 1 else 2, timestamp)
     return links
 
 
@@ -222,18 +229,14 @@ def _hook_state_links(path):
     dispatched = data.get("dispatched_tasks")
     if isinstance(dispatched, list):
         links.update((task, (0, timestamp)) for task in dispatched if is_safe_task_id(task))
-    for field in ("recorded", "announced", "pending"):
-        rounds_by_task = data.get(field)
-        if not isinstance(rounds_by_task, dict):
-            continue
-        for task, rounds in rounds_by_task.items():
-            if not is_safe_task_id(task):
-                continue
-            if field == "pending" and isinstance(rounds, dict):
-                rounds = [rounds.get("round")]
-            if isinstance(rounds, list):
-                priority = 1 if any(type(number) is int and number == 1 for number in rounds) else 2
-                links[task] = min(links.get(task, (priority, timestamp)), (priority, timestamp))
+    linked = data.get("linked_rounds")
+    if isinstance(linked, list):
+        links.update((rid, (0, timestamp)) for rid in linked if is_safe_task_id(rid))
+    announced = data.get("announced")
+    if isinstance(announced, dict):
+        for task, numbers in announced.items():
+            if is_safe_task_id(task) and isinstance(numbers, list):
+                links.setdefault(task, (1 if 1 in numbers else 2, timestamp))
     return cid, links
 
 
@@ -301,7 +304,7 @@ class ConversationLinkResolver:
 
         with self._lock:
             hook_paths = set()
-            for path in _glob(state_root / "hook_state", "*.json"):
+            for path in _glob(v2_root(state_root) / "hook_state", "*.json"):
                 try:
                     info = path.stat()
                     if not stat.S_ISREG(info.st_mode):

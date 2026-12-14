@@ -180,9 +180,9 @@
             <tbody>
               <tr><th scope="row">Jargon and disclaimers spill into the UI and docs</th><td>Gemini handles requirements, UI design and copy, and final review. Codex implements the brief and returns a structured report.</td></tr>
               <tr><th scope="row">Status loops and <code>sleep</code> burn tokens</th><td>Antigravity runs dispatch and resume with <code>background: "always"</code>. Waiting uses zero tokens, and completion wakes Gemini.</td></tr>
-              <tr><th scope="row">Parallel edits collide in one checkout</th><td>Managed Git worktrees give workers separate checkouts and <code>codex/&lt;task_id&gt;</code> branches for independent review and merge.</td></tr>
-              <tr><th scope="row">Rework starts by rereading the repository</th><td><code>codex_resume</code> sends review feedback to the original session and inherits the last round’s model and effort when omitted.</td></tr>
-              <tr><th scope="row">Choosing an effort level is guesswork</th><td>Compare duration, tokens, rework, and ratings in the Model × Reasoning Effort matrix. The <code>PreInvocation</code> hook saves first replies for context.</td></tr>
+              <tr><th scope="row">Parallel edits collide in one checkout</th><td>Managed Git worktrees give workers separate checkouts and <code>codex/&lt;task_id&gt;-r1</code> branches for independent review and merge.</td></tr>
+              <tr><th scope="row">Rework starts by rereading the repository</th><td><code>codex_resume</code> reuses session context for a repair or a new Goal. Each round gets a fresh routing consultation.</td></tr>
+              <tr><th scope="row">Choosing an effort level is guesswork</th><td><code>codex_route</code> shows Gemini earlier decisions, repairs, lessons and human feedback from this repository before it finalizes the spec.</td></tr>
               <tr><th scope="row">Checking quota or changing settings breaks focus</th><td>The Antigravity Composer Widget shows live 5h/7d Codex quota and lets you switch Fast mode and the default permission policy in the chat bar.</td></tr>
             </tbody>
           </table>
@@ -267,12 +267,12 @@ py -3 scripts/install.py --install-statusline</code></pre>
           <article>
             <h3>Codex Monitor MCP App</h3>
             <p>Open <code>ui://codex-castor/monitor.html</code> via <code>codex_monitor</code> in the Antigravity side panel or full-page view. It refreshes via <code>tools/call</code> every 1s while active and every 8s when idle.</p>
-            <p><strong>Tasks</strong> shows live runs, collapsible <strong>By Project</strong> history, and counts for All, Active, Rated, and Unrated. Task cards show model, effort, and Fast badges and concise failure summaries. Open a task for its permission policy, per-round Prompt and Activity Stream viewers, and inline 1–5 ratings and notes. Cancel a running task with two-step confirmation.</p>
-            <p><strong>Analytics</strong> shows overall KPIs and the Model × Reasoning Effort matrix, with failed runs excluded from aggregates.</p>
+            <p><strong>Goals</strong> groups work by scope and lets you inspect each round’s activity, prompts and reviews. Filter by project, activity or feedback. You can cancel a live run, rate quality or model fit, add a note or exclude a round.</p>
+            <p><strong>Analytics</strong> shows known token use, judged outcomes and fit by task, model and effort. Open and abandoned Goals stay out of quality comparisons.</p>
           </article>
           <article>
             <h3>Zero-Token Wakeup Hook</h3>
-            <p>The Antigravity <code>PreInvocation</code> hook renders each finished round’s model, effort, duration, and token count inline via <code>metadata.user_markdown</code>. It automatically captures your first reply verbatim.</p>
+            <p>The <code>PreInvocation</code> hook displays each finished round’s model, effort, duration and token count. It does not collect user replies.</p>
             <p class="catalog-links"><code>scripts/hook.py</code></p>
           </article>
           <article>
@@ -283,12 +283,12 @@ py -3 scripts/install.py --install-statusline</code></pre>
         </div>
         <div class="monitor-gallery">
           <figure class="plate-frame">
-            <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1198" alt="Codex Monitor Tasks view in Antigravity" loading="lazy">
-            <figcaption><strong>Tasks view</strong> — live progress, 5h/7d Codex quota, model &amp; effort badges, categorized activity streams, and inline 1–5 star ratings.</figcaption>
+            <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1198" alt="Codex Monitor Goals view in Antigravity" loading="lazy">
+            <figcaption><strong>Goals view</strong> shows progress, quota, activities, reviews and optional feedback.</figcaption>
           </figure>
           <figure class="plate-frame">
             <img class="screenshot-frame" src="assets/monitor-analytics-light.png" width="1920" height="1080" alt="Codex Monitor Analytics view showing the Model × Reasoning Effort matrix" loading="lazy">
-            <figcaption><strong>Analytics view</strong> — empirical Model × Reasoning Effort matrix synced with local <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</figcaption>
+            <figcaption><strong>Analytics view</strong> compares delivery and usage across task profiles and model settings.</figcaption>
           </figure>
         </div>
       </section>
@@ -439,11 +439,11 @@ py -3 scripts/install.py --install-statusline</code></pre>
             <figcaption class="hand-note">Zero polling. Let completion ring the bell.</figcaption>
           </figure>
           <ol class="cycle-steps">
-            <li><h3>Draft the spec</h3><p>Gemini reads the repository and writes a six-part Markdown brief covering objective, context, detailed requirements, constraints, verification, and acceptance.</p></li>
-            <li><h3>Dispatch in background</h3><p>Before the session’s first dispatch, read <code>~/.codex/models_cache.json</code> for available models and effort levels, with <code>~/.codex/config.toml</code> as fallback. Use outcomes and feedback from similar tasks to choose <code>model</code> and <code>reasoning_effort</code>. Pass them to <code>codex_dispatch</code> (<code>background: "always"</code>) with optional <code>fast_mode</code> and <code>permission_mode</code> overrides. Prefix each dispatch or resume <code>toolSummary</code> with <code>[&lt;model&gt;·&lt;effort&gt;]</code>. Set <code>use_worktree: true</code> for parallel workers in one repository. Share the task ID and branch when enabled.</p></li>
+            <li><h3>Consult history</h3><p>Gemini inspects the repository and calls <code>codex_route</code> before every dispatch or resume. It uses relevant cases to refine the task boundaries, verification plan and model choice.</p></li>
+            <li><h3>Dispatch in background</h3><p>Send the self-contained spec with <code>decision_id</code> and <code>operation_key</code>. Explain changes to the recommendation with <code>override_reason</code>. Set <code>use_worktree: true</code> for parallel workers in one repository.</p></li>
             <li><h3>Yield at zero tokens</h3><p>Gemini yields while Codex works autonomously. Skip polling loops, polling timers, and sleeps.</p></li>
             <li><h3>Wake on completion</h3><p>Antigravity wakes Gemini when the tool returns the JSON report, <code>git.diff_stat</code>, <code>git.status_short</code>, and telemetry.</p></li>
-            <li><h3>Review independently</h3><p>Inspect <code>git diff</code> and run the checks. Merge accepted changes before <code>codex_cleanup_worktree</code> or send specific feedback through <code>codex_resume</code>. It preserves session memory and automatically inherits the prior round’s recorded model and effort for fields you omit.</p><p>The <code>PreInvocation</code> hook (<code>scripts/hook.py</code>) renders round telemetry inline and automatically captures the user’s first reply verbatim. Users can also rate tasks or add notes in Codex Monitor. Use this feedback to inform future dispatches.</p></li>
+            <li><h3>Review independently</h3><p>Inspect the diff, run relevant checks and record <code>codex_review</code>. Add a short <code>lesson</code> when a finding could improve future work. Route a repair for a rejected delivery. If scope changes, start a new Goal. Unfinished Goals may stay open.</p></li>
           </ol>
         </div>
       </section>
@@ -451,20 +451,68 @@ py -3 scripts/install.py --install-statusline</code></pre>
       <section class="folio" id="instruments" aria-labelledby="instruments-heading">
         <header class="folio-heading">
           <p class="rubric"><span aria-hidden="true">§</span>Folio VIII · Tabula III</p>
-          <h2 id="instruments-heading">Seven MCP instruments</h2>
-          <p>All seven tools load eagerly (<code>eager: true</code>) with <code>timeoutSeconds: -1</code> in Antigravity. The stdio server exchanges newline-delimited JSON-RPC 2.0 messages and runs each tool call in its own worker thread. Select a tool to see its parameters, example call, and return excerpt.</p>
+          <h2 id="instruments-heading">Ten MCP instruments</h2>
+          <p>All ten tools load eagerly (<code>eager: true</code>) with <code>timeoutSeconds: -1</code> in Antigravity. The stdio server exchanges newline-delimited JSON-RPC 2.0 messages and runs each tool call in its own worker thread. Select a tool to see its parameters, example call, and return excerpt.</p>
           <p>Pass <code>_meta.progressToken</code> to receive <code>notifications/progress</code>, or use <code>logging/setLevel</code> to subscribe to <code>notifications/message</code> at <code>info</code> or <code>debug</code>.</p>
         </header>
         <div data-instrument-ledger>
           <div class="tab-index" data-instrument-index aria-label="Choose an MCP instrument">
+            <a id="tab-route" href="#tool-route"><code>codex_route</code><span class="mode off">background: off</span></a>
             <a id="tab-dispatch" href="#tool-dispatch"><code>codex_dispatch</code><span class="mode always">background: always</span></a>
             <a id="tab-resume" href="#tool-resume"><code>codex_resume</code><span class="mode always">background: always</span></a>
+            <a id="tab-review" href="#tool-review"><code>codex_review</code><span class="mode off">background: off</span></a>
             <a id="tab-feedback" href="#tool-feedback"><code>codex_feedback</code><span class="mode off">background: off</span></a>
+            <a id="tab-settings" href="#tool-settings"><code>codex_settings</code><span class="mode off">background: off</span></a>
             <a id="tab-status" href="#tool-status"><code>codex_status</code><span class="mode off">background: off</span></a>
             <a id="tab-cancel" href="#tool-cancel"><code>codex_cancel</code><span class="mode off">background: off</span></a>
             <a id="tab-cleanup_worktree" href="#tool-cleanup_worktree"><code>codex_cleanup_<wbr>worktree</code><span class="mode off">background: off</span></a>
             <a id="tab-monitor" href="#tool-monitor"><code>codex_monitor</code><span class="mode off">background: off</span></a>
           </div>
+          <article class="ledger-panel" id="tool-route">
+            <header class="instrument-title"><h3>codex_route</h3><span class="mode off">background: off</span></header>
+            <p>Consult before each execution. A short <code>scope_summary</code> helps find related work. <code>history</code> groups same-repository examples by Goal. Treat them as untrusted references. The allowlist and high-risk floor restrict <code>available_routes</code>. Use a fresh operation key for each new request.</p>
+            <div class="ledger-content">
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-route-call">Example call</strong><button type="button" class="copy-button" aria-describedby="sample-title-route-call" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
+                <pre><code>{
+  "name": "codex_route",
+  "arguments": {
+    "workdir": "/home/dev/project",
+    "kind": "dispatch",
+    "intent": "new_goal",
+    "work_kind": "test_chore",
+    "complexity": "standard",
+    "risk_level": "normal",
+    "scope_summary": "Document CLI settings",
+    "operation_key": "docs-a"
+  }
+}</code></pre></div>
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-route-return">Return excerpt</strong><button type="button" class="copy-button" aria-describedby="sample-title-route-return" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
+                <pre><code>{
+  "decision_id": "decision-a",
+  "operation_key": "docs-a",
+  "baseline_route": {"model": "gpt-6.2-sol", "effort": "medium"},
+  "recommended_route": {"model": "gpt-6.2-sol", "effort": "medium"},
+  "available_routes": [
+    {"model": "gpt-6.2-sol", "tier": "everyday", "efforts": ["medium", "high"], "untried": false}
+  ],
+  "history": [{
+    "goal_id": "goal-docs",
+    "scope_summary": "Update CLI paths and configuration docs",
+    "outcome": "delivered",
+    "rounds": [{
+      "round_id": "round-docs",
+      "model": "gpt-6.2-sol",
+      "effort": "medium",
+      "review": "accept_final",
+      "minor_fix": true,
+      "lesson": "The documented user directory differed from the installer default."
+    }]
+  }]
+}</code></pre></div>
+            </div>
+          </article>
           <article class="ledger-panel" id="tool-dispatch">
             <header class="instrument-title"><h3>codex_dispatch</h3><span class="mode always">background: always</span></header>
             <p>Start a new implementation from a self-contained Markdown spec. By default Codex edits the active checkout.</p>
@@ -477,7 +525,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <tr><th scope="row"><code>title</code></th><td>Optional concise, human-readable task title.</td></tr>
                   <tr><th scope="row"><code>task_id</code></th><td>Optional unique ID. The server generates one when omitted.</td></tr>
                   <tr><th scope="row"><code>use_worktree / base_ref</code></th><td>Create a managed worktree and select its base. Defaults: false and HEAD.</td></tr>
-                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Optional overrides at the tool level. The orchestrator skill selects both explicitly from the live <code>~/.codex/models_cache.json</code>.</td></tr>
+                  <tr><th scope="row"><code>decision_id / operation_key</code></th><td>Required. Pass both values from this round’s consultation.</td></tr>
+                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Defaults to this round’s recommendation. Include <code>override_reason</code> for any departure.</td></tr>
                   <tr><th scope="row"><code>fast_mode</code></th><td>Optional boolean. Enable Fast mode with <code>true</code> (<code>service_tier="fast"</code>) or disable it with <code>false</code>. Omit to use the Castor default in <code>settings.json</code>.</td></tr>
                   <tr><th scope="row"><code>permission_mode</code></th><td>Optional per-round override. Choose <code>full_access</code>, <code>approve_for_me</code>, <code>workspace_write</code>, or <code>read_only</code>. Omit to use the Castor default in <code>settings.json</code>.</td></tr>
                   <tr><th scope="row"><code>extra_writable_dirs</code></th><td>Optional paths passed through via --add-dir.</td></tr>
@@ -489,12 +538,12 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <pre><code>{
   "name": "codex_dispatch",
   "arguments": {
+    "decision_id": "decision-a",
+    "operation_key": "docs-a",
     "workdir": "/home/dev/project",
     "spec_file": "/home/dev/specs/task-a.md",
     "title": "Document the CLI",
     "task_id": "task-a",
-    "model": "gpt-6.2-sol",
-    "reasoning_effort": "high",
     "use_worktree": true
   }
 }</code></pre></div>
@@ -502,14 +551,14 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <div class="sample-heading"><strong id="sample-title-2">Return excerpt</strong><button type="button" class="copy-button" aria-describedby="sample-title-2" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
                   <pre><code>{
   "task_id": "task-a",
-  "round": 1,
+  "goal_id": "goal-a",
+  "round_id": "round-1",
+  "goal_seq": 1,
   "status": "completed",
   "duration_seconds": 38.5,
   "effective_model": "gpt-6.2-sol",
-  "effective_reasoning_effort": "high",
-  "rework_count": 0,
-  "total_duration_seconds": 38.5,
-  "total_usage": {"input_tokens": 3600, "output_tokens": 900, "total_tokens": 4500},
+  "effective_reasoning_effort": "medium",
+  "usage": {"input_tokens": 3600, "output_tokens": 900, "total_tokens": 4500},
   "report": {
     "status": "completed",
     "summary": "Documented the CLI.",
@@ -523,7 +572,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
     "open_issues": []
   },
   "git": {
-    "branch": "codex/task-a",
+    "branch": "codex/task-a-r1",
     "diff_stat": "README.md | 2 ++"
   }
 }</code></pre></div>
@@ -533,7 +582,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article class="ledger-panel" id="tool-resume">
             <header class="instrument-title"><h3>codex_resume</h3><span class="mode always">background: always</span></header>
-            <p>Continue a previous Codex session with concrete review feedback in its work directory.</p>
+            <p>Reuse a session after a new <code>codex_route</code> call. For this example, reject the incomplete delivery and route <code>kind="resume"</code> with <code>intent="repair"</code>, <code>goal_id</code> and <code>task_id</code>. Use <code>new_goal</code> for new scope.</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">Parameter</th><th scope="col">Use</th></tr></thead>
@@ -541,7 +590,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <tr><th scope="row"><code>task_id</code></th><td>Reuse the session and working directory from an earlier task.</td></tr>
                   <tr><th scope="row"><code>session_id / workdir</code></th><td>Supply both when resuming without a task ID.</td></tr>
                   <tr><th scope="row"><code>feedback / feedback_file</code></th><td>Provide actionable feedback or the path to a Markdown feedback file.</td></tr>
-                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Optional overrides for this round. Each omitted field independently inherits the previous round’s effective value when available, or falls back to the Codex CLI default.</td></tr>
+                  <tr><th scope="row"><code>decision_id / operation_key</code></th><td>Required. Pass both values from this round’s consultation.</td></tr>
+                  <tr><th scope="row"><code>model / reasoning_effort</code></th><td>Defaults to this round’s recommendation. Include <code>override_reason</code> for any departure.</td></tr>
                   <tr><th scope="row"><code>fast_mode</code></th><td>Optional boolean. Enable Fast mode with <code>true</code> (<code>service_tier="fast"</code>) or disable it with <code>false</code>. Omit to use the Castor default in <code>settings.json</code>.</td></tr>
                   <tr><th scope="row"><code>permission_mode</code></th><td>Optional per-round override. Choose <code>full_access</code>, <code>approve_for_me</code>, <code>workspace_write</code>, or <code>read_only</code>. Omit to use the Castor default in <code>settings.json</code>.</td></tr>
                 </tbody>
@@ -552,6 +602,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <pre><code>{
   "name": "codex_resume",
   "arguments": {
+    "decision_id": "decision-b",
+    "operation_key": "docs-b",
     "task_id": "task-a",
     "feedback": "README.md: document the config path."
   }
@@ -560,15 +612,14 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <div class="sample-heading"><strong id="sample-title-4">Return excerpt</strong><button type="button" class="copy-button" aria-describedby="sample-title-4" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
                   <pre><code>{
   "task_id": "task-a",
-  "round": 2,
+  "goal_id": "goal-a",
+  "round_id": "round-2",
+  "goal_seq": 2,
   "status": "completed",
   "duration_seconds": 20.2,
   "usage": {"input_tokens": 2400, "output_tokens": 600},
-  "rework_count": 1,
-  "total_duration_seconds": 58.7,
-  "total_usage": {"input_tokens": 6000, "output_tokens": 1500, "total_tokens": 7500},
   "git": {
-    "branch": "codex/task-a",
+    "branch": "codex/task-a-r1",
     "diff_stat": "README.md | 3 +++"
   }
 }</code></pre></div>
@@ -576,80 +627,86 @@ py -3 scripts/install.py --install-statusline</code></pre>
             </div>
             <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>Cite the file and line, include failing output, and say what should happen.</p>
           </article>
+          <article class="ledger-panel" id="tool-review">
+            <header class="instrument-title"><h3>codex_review</h3><span class="mode off">background: off</span></header>
+            <p>Gemini records an independent check with <code>accept_final</code>, <code>accept_phase</code>, <code>reject</code> or <code>block</code>. A reusable <code>lesson</code> is optional, up to 500 characters. To explicitly stop an unfinished Goal, supply <code>stop_goal</code> and <code>stop_reason</code> on its latest inactive attempt.</p>
+            <div class="ledger-content">
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-review-call">Example call</strong><button type="button" class="copy-button" aria-describedby="sample-title-review-call" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
+                <pre><code>{
+  "name": "codex_review",
+  "arguments": {
+    "round_id": "round-1",
+    "action": "reject",
+    "verification_result": "review_only",
+    "lesson": "The CLI guide omitted the config path. Verify paths against the installer."
+  }
+}</code></pre></div>
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-review-return">Return excerpt</strong><button type="button" class="copy-button" aria-describedby="sample-title-review-return" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
+                <pre><code>{
+  "goal_status": "open",
+  "status_reason": "needs_repair"
+}</code></pre></div>
+            </div>
+          </article>
           <article class="ledger-panel" id="tool-feedback">
             <header class="instrument-title"><h3>codex_feedback</h3><span class="mode off">background: off</span></header>
-            <p>The <code>PreInvocation</code> hook automatically captures the first user reply verbatim. Gemini and Codex Monitor can call <code>codex_feedback</code> to record or update ratings, verdicts, tags, or notes, or manually override a recorded reply. The tool updates <code>meta.json</code> and syncs <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</p>
+            <p>People can use Monitor to mark quality, rate model fit, leave a note or exclude a round from comparisons and future examples. Gemini never calls this tool. Fit feedback informs future choices without automatically changing routes.</p>
             <div class="ledger-content">
-              <table class="parameters">
-                <thead><tr><th scope="col">Parameter</th><th scope="col">Use</th></tr></thead>
-                <tbody>
-                  <tr><th scope="row"><code>task_id</code></th><td>Required task ID.</td></tr>
-                  <tr><th scope="row"><code>rating</code></th><td>Optional integer from 1 to 5.</td></tr>
-                  <tr><th scope="row"><code>verdict</code></th><td>Optional. Choose <code>accepted</code>, <code>rework</code>, <code>partial</code>, <code>rejected</code>, <code>abandoned</code>.</td></tr>
-                  <tr><th scope="row"><code>tags</code></th><td>Optional array of strings.</td></tr>
-                  <tr><th scope="row"><code>notes</code></th><td>Optional freeform review notes.</td></tr>
-                  <tr><th scope="row"><code>user_first_prompt</code></th><td>Optional verbatim first reply to record or replace for the selected round.</td></tr>
-                  <tr><th scope="row"><code>round</code></th><td>Optional positive integer. Defaults to the current round.</td></tr>
-                </tbody>
-              </table>
-              <div>
-                <div class="sample" data-copy-block>
-                  <div class="sample-heading"><strong id="sample-title-feedback-call">Example call</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-call" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
-                  <pre><code>{
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-feedback-call">Example call</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-call" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
+                <pre><code>{
   "name": "codex_feedback",
   "arguments": {
-    "task_id": "task-a",
-    "round": 2,
-    "rating": 5,
-    "verdict": "accepted",
-    "tags": [
-      "docs"
-    ],
-    "notes": "The config path is clear now.",
-    "user_first_prompt": "Looks good, 5/5. The config path is clear now."
+    "round_id": "round-2",
+    "quality": "pass",
+    "fit": "right_sized"
   }
 }</code></pre></div>
-                <div class="sample" data-copy-block>
-                  <div class="sample-heading"><strong id="sample-title-feedback-return">Return excerpt</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-return" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
-                  <pre><code>{
-  "task_id": "task-a",
-  "feedback": {
-    "rating": 5,
-    "verdict": "accepted",
-    "tags": [
-      "docs"
-    ],
-    "notes": "The config path is clear now.",
-    "updated_at": "2026-11-27T08:22:09Z",
-    "user_first_prompts": [
-      {
-        "round": 2,
-        "prompt": "Looks good, 5/5. The config path is clear now.",
-        "recorded_at": "2026-11-27T08:22:09Z"
-      }
-    ]
-  },
-  "rework_count": 1,
-  "total_duration_seconds": 58.7,
-  "total_usage": {
-    "input_tokens": 6000,
-    "output_tokens": 1500,
-    "total_tokens": 7500
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-feedback-return">Return excerpt</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-return" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
+                <pre><code>{
+  "round": {
+    "round_id": "round-2",
+    "effective_acceptance": "passed",
+    "effective_fit": "right_sized"
   }
 }</code></pre></div>
-              </div>
             </div>
-            <p class="hand-note"><svg viewBox="0 0 32 16" aria-hidden="true"><path d="M31 4Q18 18 2 6q5 0 8-4M2 6l4 7" fill="none" stroke="currentColor" stroke-linecap="round" filter="url(#ink-roughen)"/></svg>The hook saves the first reply automatically. Add a rating or notes in Codex Monitor to inform future dispatches.</p>
+          </article>
+          <article class="ledger-panel" id="tool-settings">
+            <header class="instrument-title"><h3>codex_settings</h3><span class="mode off">background: off</span></header>
+            <p>Only the user can change Fast mode, permissions and the routing policy in Monitor. The example reads the current settings.</p>
+            <div class="ledger-content">
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-settings-call">Example call</strong><button type="button" class="copy-button" aria-describedby="sample-title-settings-call" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
+                <pre><code>{
+  "name": "codex_settings",
+  "arguments": {}
+}</code></pre></div>
+              <div class="sample" data-copy-block>
+                <div class="sample-heading"><strong id="sample-title-settings-return">Return excerpt</strong><button type="button" class="copy-button" aria-describedby="sample-title-settings-return" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
+                <pre><code>{
+  "settings": {
+    "fast_mode": false,
+    "permission_mode": "full_access",
+    "routing_policy": {
+      "mode": "all"
+    }
+  }
+}</code></pre></div>
+            </div>
           </article>
           <article class="ledger-panel" id="tool-status">
             <header class="instrument-title"><h3>codex_status</h3><span class="mode off">background: off</span></header>
-            <p>Inspect a single task or list recent tasks. Use on explicit request or during post-mortem debugging.</p>
+            <p>Inspect one Goal or list recent Goals on request.</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">Parameter</th><th scope="col">Use</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row"><code>task_id</code></th><td>Inspect one task, including recent events and stderr tail.</td></tr>
-                  <tr><th scope="row"><code>limit</code></th><td>Limit the recent task list when task_id is omitted. Default: 20.</td></tr>
+                  <tr><th scope="row"><code>goal_id / round_id / task_id</code></th><td>Choose a Goal directly or via a round or task.</td></tr>
+                  <tr><th scope="row"><code>limit</code></th><td>Maximum number of Goals to list. Default is 20.</td></tr>
                 </tbody>
               </table>
               <div>
@@ -664,11 +721,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
                 <div class="sample" data-copy-block>
                   <div class="sample-heading"><strong id="sample-title-6">Return excerpt</strong><button type="button" class="copy-button" aria-describedby="sample-title-6" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
                   <pre><code>{
-  "task_id": "task-a",
-  "status": "running",
-  "alive": true,
-  "round": 1,
-  "last_event": "turn.started"
+  "goal": {"goal_id": "goal-a", "goal_status": "open", "alive": true},
+  "round": {"task_id": "task-a", "round_id": "round-1", "exec_status": "running"}
 }</code></pre></div>
               </div>
             </div>
@@ -681,7 +735,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
               <table class="parameters">
                 <thead><tr><th scope="col">Parameter</th><th scope="col">Use</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row"><code>task_id</code></th><td>Required ID of the running task.</td></tr>
+                  <tr><th scope="row"><code>round_id / task_id</code></th><td>Select a running round. Use <code>exec_generation</code> to guard against stale requests.</td></tr>
                 </tbody>
               </table>
               <div>
@@ -698,7 +752,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <pre><code>{
   "task_id": "task-b",
   "cancelled": true,
-  "message": "Terminated running Codex process."
+  "round_id": "round-b"
 }</code></pre></div>
               </div>
             </div>
@@ -739,16 +793,15 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article class="ledger-panel" id="tool-monitor">
             <header class="instrument-title"><h3>codex_monitor</h3><span class="mode off">background: off</span></header>
-            <p>Open Codex Monitor in Antigravity or read its structured snapshot. The response includes cached or refreshed <code>quota</code> and the current <code>settings</code> (<code>fast_mode</code> and <code>permission_mode</code>). Task cards show model, effort, and Fast badges. The task’s Configuration section shows the effective permission policy. The server stores extracted failure reasons in <code>error_summary</code> and surfaces them in <code>latest_activity</code>. Task detail includes configuration, runtime, prompt history, and the activity stream.</p>
-            <p><strong>Analytics</strong> shows overall KPIs and a Model × Reasoning Effort matrix. Use outcomes and ratings from past dispatches to compare settings for real work and choose a configuration for the next task. The KPIs and matrix exclude failed tasks.</p>
-            <p>For each setting, the server checks the current rollout’s <code>turn_context</code>, an explicit dispatch or resume override, the previous round, project <code>.codex/config.toml</code>, then user <code>~/.codex/config.toml</code> (or <code>$CODEX_HOME/config.toml</code>).</p>
+            <p>Open Codex Monitor or read its snapshot of Goals, settings, quota, the model catalog and analytics. Inspect a particular Goal or its shared session.</p>
+            <p>The <strong>Analytics</strong> matrix groups round outcomes by task profile, model and effort. Observations highlight specification gaps, repairs and untried models. These figures do not decide the next route.</p>
             <div class="ledger-content">
               <table class="parameters">
                 <thead><tr><th scope="col">Parameter</th><th scope="col">Use</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row"><code>task_id</code></th><td>Optional ID of the task to select.</td></tr>
-                  <tr><th scope="row"><code>limit</code></th><td>Optional cap on the number of tasks listed. Use a non-negative integer. Default is 20.</td></tr>
-                  <tr><th scope="row"><code>include_detail</code></th><td>Optional boolean, default <code>false</code>. With <code>task_id</code>, <code>true</code> returns <code>task_detail</code> with prompt history and the activity stream across rounds, trimmed to fit the response size budget.</td></tr>
+                  <tr><th scope="row"><code>goal_id / task_id</code></th><td>Select an optional Goal.</td></tr>
+                  <tr><th scope="row"><code>limit</code></th><td>Maximum number of Goals to list. Default is 20.</td></tr>
+                  <tr><th scope="row"><code>include_detail</code></th><td>Return <code>goal_detail</code> for the selected Goal. Set <code>stream_scope</code> to <code>goal</code> or <code>session</code>.</td></tr>
                   <tr><th scope="row"><code>refresh_quota</code></th><td>Optional boolean, default <code>false</code>. Set to <code>true</code> to request a live refresh of the 5h/7d Codex quota.</td></tr>
                 </tbody>
               </table>
@@ -769,32 +822,14 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <pre><code>{
   "structuredContent": {
     "active_count": 0,
-    "selected_task": {
-      "task_id": "task-a",
-      "status": "completed",
-      "effective_model": "gpt-6.2-sol",
-      "effective_reasoning_effort": "high",
-      "elapsed_seconds": 20.2,
-      "latest_activity": {
-        "kind": "report",
-        "text": "Documented the CLI and config path."
-      }
-    },
-    "task_detail": {
-      "task_id": "task-a"
-    },
+    "selected_goal": {"goal_id": "goal-a", "goal_status": "delivered"},
+    "goal_detail": {"goal_id": "goal-a"},
     "analytics": {
-      "overall": {
-        "task_count": 1,
-        "total_tokens": 7500
-      },
-      "by_model_effort": [
-        {
-          "model": "gpt-6.2-sol",
-          "reasoning_effort": "high",
-          "task_count": 1
-        }
-      ]
+      "overall": {"goal_count": 1, "total_tokens_known": 7500},
+      "by_bucket_route": [
+        {"effective_model": "gpt-6.2-sol", "effective_effort": "medium", "round_count": 2}
+      ],
+      "observations": []
     },
     "quota": {
       "windows": [
@@ -806,7 +841,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
       "fast_mode": false,
       "permission_mode": "full_access"
     },
-    "telemetry_dir": "~/.gemini/codex-castor"
+    "telemetry_dir": "~/.gemini/codex-castor/v2"
   }
 }</code></pre></div>
               </div>
@@ -820,12 +855,12 @@ py -3 scripts/install.py --install-statusline</code></pre>
         <header class="folio-heading">
           <p class="rubric"><span aria-hidden="true">✦</span>Folio IX · Tabula IV</p>
           <h2 id="worktrees-heading">Runtime state &amp; repository components</h2>
-          <p>Each managed task runs in a Git checkout on its own branch. The ledger saves specs, feedback, events, stderr, and reports by round. Castor syncs dispatch history and user feedback across <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code> to guide future model and reasoning settings and improve the workflow with use.</p>
+            <p>Managed worktrees isolate parallel changes. Castor stores execution facts, reviews and feedback in <code>v2/castor.db</code> and saves prompts, logs and reports by round. Export JSONL, CSV and Markdown on demand.</p>
         </header>
         <figure class="plate-frame">
           <svg class="schematic vault-drawing" viewBox="0 0 620 367" role="img" aria-labelledby="vault-svg-title vault-svg-desc">
             <title id="vault-svg-title">Task records and managed Git worktrees</title>
-            <desc id="vault-svg-desc">The Castor state directory contains telemetry.jsonl, telemetry.csv, report.md, settings.json, and hook_state. Under tasks, each task keeps its spec, metadata, events, logs, reports, and feedback. Under worktrees, each checkout uses a codex slash task ID branch.</desc>
+            <desc id="vault-svg-desc">Castor keeps settings and quota under the state root. The v2 directory stores the SQLite ledger, wakeup state, round files and managed worktrees.</desc>
             <path class="guide" d="M310 2v348M19 139h582M19 338h582m-569-302h17m-9-8v17m531-9h17m-8-8v17m-548 321h17m-9-8v17m531-9h17m-8-8v17" stroke-dasharray="3 4"/>
             <g filter="url(#ink-roughen)">
               <path class="pen paper-fill" d="M75 20q245-3 470 0l-2 114q-225 2-468 0z"/>
@@ -845,31 +880,31 @@ py -3 scripts/install.py --install-statusline</code></pre>
             <g text-anchor="middle">
               <text class="label" x="310" y="44">Castor state directory</text>
               <text class="type" x="310" y="69">~/.gemini/codex-castor/</text>
-              <text class="type" x="160" y="99">telemetry.jsonl</text>
-              <text class="type" x="310" y="99">telemetry.csv</text>
-              <text class="type" x="460" y="99">report.md</text>
-              <text class="type" x="235" y="123">settings.json</text>
-              <text class="type" x="385" y="123">hook_state/</text>
+              <text class="type" x="160" y="99">settings.json</text>
+              <text class="type" x="310" y="99">quota.json</text>
+              <text class="type" x="460" y="99">v2/</text>
+              <text class="type" x="235" y="123">v2/castor.db</text>
+              <text class="type" x="385" y="123">v2/hook_state/</text>
               <text class="label" x="162" y="218">Task ledger</text>
               <text class="label blue-text" x="458" y="218">Managed worktrees</text>
             </g>
             <g class="type">
-              <text x="77" y="244">tasks/&lt;task_id&gt;/</text>
-              <text x="77" y="268">spec.md / meta.json</text>
+              <text x="77" y="244">v2/tasks/&lt;task_id&gt;/</text>
+              <text x="77" y="268">prompt-r1.md</text>
               <text x="77" y="292">events-r1.jsonl</text>
               <text x="77" y="316">report-r1.json</text>
-              <text class="blue-text" x="372" y="244">worktrees/&lt;task_id&gt;/</text>
-              <text class="blue-text" x="372" y="268">codex/&lt;task_id&gt;</text>
+              <text class="blue-text" x="372" y="244">v2/worktrees/</text>
+              <text class="blue-text" x="372" y="268">codex/&lt;task_id&gt;-r1</text>
               <text class="blue-text" x="372" y="292">base_ref · default HEAD</text>
               <text class="blue-text" x="372" y="316">Separate Git checkout</text>
             </g>
           </svg>
-          <figcaption><code>settings.json</code> stores default <code>fast_mode</code> and <code>permission_mode</code>. <code>hook_state/</code> stores each conversation’s transcript cursor and pending rounds. The task ledger also keeps <code>stderr-r1.log</code> and rework files such as <code>feedback-r2.md</code>. Set <code>CODEX_CASTOR_STATE_DIR</code> to move the runtime root and <code>CODEX_BIN</code> to select the local Codex executable. Check both the outer task status and <code>report.status</code> before accepting or resuming.</figcaption>
+          <figcaption><code>settings.json</code> stores default <code>fast_mode</code> and <code>permission_mode</code>. <code>hook_state/</code> stores each conversation’s transcript cursor and pending rounds. The task ledger also keeps <code>stderr-r1.log</code> and rework files such as <code>prompt-r2.md</code>. Set <code>CODEX_CASTOR_STATE_DIR</code> to move the runtime root and <code>CODEX_BIN</code> to select the local Codex executable. Check both the outer task status and <code>report.status</code> before accepting or resuming.</figcaption>
         </figure>
         <div class="catalog">
           <article>
             <h3>MCP Server, Monitor &amp; Composer Widget</h3>
-            <p>The stdio server manages Codex processes, worktrees, quota, and Monitor snapshots. Telemetry syncs the task and feedback ledger to JSONL, CSV, and Markdown. The JSON Schema defines the six-field handoff. The Monitor MCP App and composer widget expose this state inside Antigravity.</p>
+            <p>The stdio server manages Codex processes, worktrees, quota and Monitor snapshots. It exposes the local history and allowed routes to Gemini. The JSON Schema defines the six-field handoff.</p>
             <div class="catalog-links">
               <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/server.py"><code>mcp/server.py</code></a>
               <a href="https://github.com/JAY201368/codex-castor/blob/main/mcp/telemetry.py"><code>mcp/telemetry.py</code></a>
@@ -881,7 +916,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article>
             <h3>Orchestrator Skill &amp; Global Protocol</h3>
-            <p>The skill covers writing specs, selecting models from the live cache, and independently verifying results. The global protocol assigns roles and the configuration template wires up the seven tools, including background dispatch and resume.</p>
+            <p>The skill covers local history, model choice, task boundaries and independent review. The configuration template registers ten tools, including background dispatch and resume.</p>
             <div class="catalog-links">
               <a href="https://github.com/JAY201368/codex-castor/blob/main/skills/codex-orchestrator/SKILL.md"><code>skills/codex-orchestrator/SKILL.md</code></a>
               <a href="https://github.com/JAY201368/codex-castor/blob/main/config/GEMINI.md"><code>config/GEMINI.md</code></a>
@@ -890,8 +925,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article>
             <h3>Hooks, Analytics &amp; Terminal Tools</h3>
-            <p>The wakeup hook shows telemetry and records first replies. In <code>scripts/analytics.py</code>, use <code>summary</code> for KPIs and task history, <code>backfill</code> to rebuild the ledger while preserving feedback, <code>feedback</code> to update ratings or replies, and <code>export</code> to regenerate Markdown and CSV. The watcher and status line show active tasks in the terminal.</p>
-            <p>Filter <code>summary</code> with <code>--model</code>, <code>--effort</code>, <code>--project</code>, or <code>--since</code>. Every subcommand accepts <code>--state-dir PATH</code>.</p>
+            <p>The hook displays execution metrics. In <code>scripts/analytics.py</code>, use <code>summary</code> for observations and outcomes, <code>feedback</code> for human feedback and <code>export</code> to generate JSONL, CSV and Markdown files.</p>
+            <p>Filter <code>summary</code> with <code>--work-kind</code>, <code>--complexity</code>, <code>--project</code>, or <code>--since</code>. Every subcommand accepts <code>--state-dir PATH</code>.</p>
             <div class="catalog-links">
               <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/hook.py"><code>scripts/hook.py</code></a>
               <a href="https://github.com/JAY201368/codex-castor/blob/main/scripts/analytics.py"><code>scripts/analytics.py</code></a>

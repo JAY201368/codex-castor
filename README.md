@@ -37,9 +37,9 @@ Local Codex CLI writes solid, low-hallucination code — yet working with it dir
 | --- | --- |
 | Robotic jargon & defensive disclaimers leaking into UI/docs | **Gemini owns requirements, UX copy, and final review.** Codex executes headless specs and returns structured reports. |
 | Polling loops / `sleep` burning quota while waiting | **True zero-token idle wait.** Antigravity runs `codex_dispatch` & `codex_resume` with `background: "always"`, sleeps at 0 LLM tokens, and wakes Gemini automatically when Codex finishes. |
-| Parallel tasks colliding in one working directory | **Managed Git worktrees.** Concurrent workers run on isolated `codex/<task_id>` branches; Gemini inspects diffs and merges cleanly. |
-| Expensive full repo re-reads on rework | **In-session `codex_resume`.** Sends file-specific review feedback back to the same Codex session with memory intact — preserving prior model & effort automatically. |
-| Blindly cranking reasoning effort to `xhigh` | **Empirical routing loop.** Logs duration, tokens, rework rate, inline 1–5 ratings, and verbatim first replies (`PreInvocation` hook) into a Model × Effort matrix so Gemini routes smarter over time. |
+| Parallel tasks colliding in one working directory | **Managed Git worktrees.** Concurrent workers run on isolated `codex/<task_id>-r<seq>` branches; Gemini inspects diffs and merges cleanly. |
+| Expensive full repo re-reads on rework or follow-up tasks | **Goal-aware `codex_resume`.** Sends concrete feedback back to the same Codex session with memory intact — repairs stay on the rejected Goal, while new scope starts a separate Goal with a fresh route instead of blindly inheriting high tiers. |
+| Guessing the right model or repeating the same mistake | **Consult local history before each dispatch.** Gemini reviews related work from this repository, refines the spec and checks, and chooses a model and effort within your policy. |
 | Switching windows to check quota, Fast mode, or approvals | **Antigravity Composer Widget + Codex Monitor.** Toggle Codex **Fast mode**, switch **permission policies** (`full_access`, `approve_for_me`, `workspace_write`, `read_only`), and watch 5h/7d quota right from the chat bar. |
 
 > **Studying MCP or multi-agent design?** Even if you aren't on Antigravity yet, Codex Castor is a clean, self-contained reference implementation of a **zero-dependency Python 3.9+ stdio MCP server** (`mcp/server.py`), a standalone **`ui://` MCP App** (`mcp/monitor.html`), and a **zero-polling async delegation protocol**.
@@ -100,12 +100,12 @@ Restart Antigravity and verify with `py -3 scripts/doctor.py`. If `codex.exe` is
 
 <br>
 
-- **Upgrading:** Pull the latest changes (or download a [release archive](https://github.com/JAY201368/codex-castor/releases/latest)) and re-run `./scripts/install.sh` (or `py -3 scripts/install.py` on Windows). Include `--install-statusline` when upgrading the optional CLI status line, and add `--force-statusline` only when replacing an existing custom status line.
+- **Upgrading:** Pull the latest changes (or download a [release archive](https://github.com/JAY201368/codex-castor/releases/latest)) and re-run `./scripts/install.sh` (or `py -3 scripts/install.py` on Windows). Include `--install-statusline` when upgrading the optional CLI status line, and add `--force-statusline` only when replacing an existing custom status line. Restart Antigravity to load the updated tools and orchestration rules. On first open, Castor upgrades older v2 assessments in a single transaction, preserving their history and revision links.
 - **Common flags:** `--symlink` (link installed files to your checkout; requires Developer Mode / symlink permission on Windows), `--gemini-dir PATH`, `--python PATH`, `--codex-bin PATH`, `--skip-gemini-md`, `--dry-run`. Pass the same `--gemini-dir` to `doctor.py`; add `--json` for machine-readable diagnostics.
 - **Hook backup:** The installer registers the `PreInvocation` hook in `~/.gemini/config/hooks.json` and backs up any existing file to `hooks.json.bak` before modifying it.
 - **Uninstalling:** Run `python3 scripts/install.py --uninstall` (or `py -3 scripts/install.py --uninstall` on Windows). Add `--purge-state` only if you also want to delete saved Castor telemetry and task logs.
 
-**Manual setup on macOS or Linux:** Merge the `codex-castor` entry from [`config/mcp_config.example.json`](config/mcp_config.example.json) into `~/.gemini/config/mcp_config.json`. Point `command` to Python 3.9+ and pass the absolute path to `mcp/server.py`. Keep `telemetry.py`, `castor_platform.py`, `windows_process.py`, `composer_bridge.py`, `composer_widget.js`, `report.schema.json`, and `monitor.html` alongside `server.py` (plus `analytics.py` and executable `hook.py` for an installed copy). Set `CODEX_BIN` to your Codex executable, install [`skills/codex-orchestrator/SKILL.md`](skills/codex-orchestrator/SKILL.md) to `~/.gemini/config/skills/codex-orchestrator/SKILL.md`, and merge [`config/GEMINI.md`](config/GEMINI.md) into `~/.gemini/GEMINI.md`.
+**Manual setup on macOS or Linux:** Merge the `codex-castor` entry from [`config/mcp_config.example.json`](config/mcp_config.example.json) into `~/.gemini/config/mcp_config.json`. Point `command` to Python 3.9+ and pass the absolute path to `mcp/server.py`. Keep `v2_store.py`, `v2_projection.py`, `v2_routing.py`, `telemetry.py`, `agy_conversations.py`, `castor_platform.py`, `windows_process.py`, `composer_bridge.py`, `composer_widget.js`, `report.schema.json`, and `monitor.html` alongside `server.py` (plus `analytics.py`, `watch.py`, `watch_tui.py`, and executable `hook.py` for an installed copy). Set `CODEX_BIN` to your Codex executable, install [`skills/codex-orchestrator/SKILL.md`](skills/codex-orchestrator/SKILL.md) to `~/.gemini/config/skills/codex-orchestrator/SKILL.md`, and merge [`config/GEMINI.md`](config/GEMINI.md) into `~/.gemini/GEMINI.md`.
 
 Merge this entry into `~/.gemini/config/hooks.json` with your absolute Python and hook paths:
 
@@ -135,10 +135,10 @@ Codex Castor gives you full visibility at **zero LLM tokens**:
 
 - **Antigravity Composer Widget** (`mcp/composer_widget.js`, `mcp/composer_bridge.py`): Adds a native status entry beside the Antigravity model selector to check live **5h / 7d Codex quota**, toggle **Fast mode**, and switch the default **permission policy** (`full_access`, `approve_for_me`, `workspace_write`, `read_only`) in one click.
 - **Codex Monitor MCP App** (`ui://codex-castor/monitor.html`): Open in the Antigravity side panel or full-page view via `codex_monitor`. Refreshes every 1 second while active and every 8 seconds when idle via `tools/call`.
-  - **Tasks** groups live runs and collapsible **By Project** history with filter counts (`All`, `Active`, `Rated`, `Unrated`), model/effort/Fast badges, concise failure summaries, two-step **Cancel** confirmation, full-screen **Prompt** & categorized **Activity Stream** viewers (per round for multi-round rework), and inline 1–5 star ratings & notes.
-  - **Analytics** displays overall KPIs and a **Model × Reasoning Effort** matrix (excluding failed runs from aggregates) so Gemini and you can pick the fastest, cleanest tier for each kind of task.
-- **Zero-token Wakeup Hook** (`scripts/hook.py`): An Antigravity `PreInvocation` hook that renders each finished round's model, effort, duration, and token count inline via `metadata.user_markdown` and silently captures your first reply verbatim.
-- **Terminal Monitor**. Run `python3 scripts/watch.py` in a terminal, or `python3 ~/.gemini/config/codex-castor/watch.py` from any directory after installation. Add `--demo` to explore sample sessions. Use `1`/`2` for Tasks and Analytics, arrows to navigate and filter, and Enter to expand a project or open a session. Use `p` and `l` for full prompts and message streams, `/` to search, `e` to rate a session, `x` twice to cancel, `s` for Fast mode and permissions, `r` to refresh quota, and `?` for all shortcuts. `--plain` selects the classic dashboard, `--once --json` emits a snapshot, and `--follow [TASK_ID]` tails events.
+  - **Goals** groups runs by scope, including work that spans multiple sessions. Browse project history, filter by status or feedback, inspect prompts, reviews and activity by Goal or full session, and cancel a specific running round. Give optional **Pass/Fail** feedback with a cause, **Under/Right/Overkill** feedback on model fit, or use **Exclude** to omit a round from history retrieval and statistics.
+  - **Analytics** shows deliveries, clean first passes, repairs, overkill ratings, known token use and median Goal cost. The matrix groups rounds by task profile, model and effort. Observations highlight specification gaps, rework and untried models. These figures help you investigate outcomes and have no effect on execution.
+- **Zero-token Wakeup Hook** (`scripts/hook.py`) links conversations to rounds and displays the attempt, model, effort, intent, repair count, duration and tokens via `metadata.user_markdown`. It does not record user replies.
+- **Terminal Monitor**. Run `python3 scripts/watch.py` in a terminal, or `python3 ~/.gemini/config/codex-castor/watch.py` from any directory after installation. Add `--demo` to explore sample v2 goals. Use `1`/`2` for Goals and Analytics, arrows to navigate and filter (`All`, `Active`, `Needs review`, `Unrated`), and Enter to expand a project or open a goal. Use `p` and `l` for full prompts and message streams, `/` to search, `e` to record orthogonal feedback (`Pass/Fail`, cause, `Under/Right/Overkill`, exclude, note), `x` twice to cancel, `s` for execution defaults and routing policy, `r` to refresh quota, and `?` for all shortcuts. `--plain` selects the classic dashboard, `--once --json` emits a snapshot, and `--follow [TASK_ID]` tails events.
 - **Antigravity CLI status line**. Add `--install-statusline` to show active tasks beneath Antigravity CLI's default status bar (`stack_with_default: true`, silent when idle).
 - **Standard MCP notifications**: Pass `_meta.progressToken` for `notifications/progress`, or set `logging/setLevel` to `info`/`debug` for `notifications/message`.
 
@@ -148,7 +148,7 @@ Codex Castor gives you full visibility at **zero LLM tokens**:
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/monitor-tasks-light.png">
     <img alt="Codex Monitor live tasks view in Antigravity" src="docs/assets/monitor-tasks-light.png" width="100%">
   </picture>
-  <sub><strong>Tasks view</strong> — live progress, 5h/7d Codex quota, model &amp; effort badges, categorized activity streams, and inline 1–5 star ratings.</sub>
+  <sub><strong>Goals view</strong> — live progress, 5h/7d Codex quota, Goal cards, model &amp; effort badges, shared-session streams, and orthogonal Pass/Fail + Under/Right/Overkill + Exclude feedback.</sub>
 </div>
 
 <br>
@@ -157,9 +157,9 @@ Codex Castor gives you full visibility at **zero LLM tokens**:
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/monitor-analytics-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/monitor-analytics-light.png">
-    <img alt="Codex Monitor Analytics view showing Model by Reasoning Effort matrix" src="docs/assets/monitor-analytics-light.png" width="100%">
+    <img alt="Codex Monitor Analytics view showing stratified routing matrix" src="docs/assets/monitor-analytics-light.png" width="100%">
   </picture>
-  <sub><strong>Analytics view</strong> — empirical Model × Reasoning Effort matrix synced with local <code>telemetry.jsonl</code>, <code>telemetry.csv</code>, and <code>report.md</code>.</sub>
+  <sub><strong>Analytics view</strong> (earlier build) — compare judged outcomes and resource use by task, model and effort. Data comes from <code>v2/castor.db</code>.</sub>
 </div>
 
 <br>
@@ -170,29 +170,28 @@ Codex Castor gives you full visibility at **zero LLM tokens**:
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/monitor-tui-light.png">
     <img alt="Codex Castor Terminal Monitor TUI preview" src="docs/assets/monitor-tui-light.png" width="100%">
   </picture>
-  <sub><strong>Terminal Monitor (TUI)</strong> — zero-dependency keyboard-driven monitor (<code>python3 scripts/watch.py --demo</code>) sharing the same data, 5h/7d quota, session details, full-screen prompt/stream readers, ratings, and Fast/permission controls as the GUI panel.</sub>
+  <sub><strong>Terminal Monitor (TUI)</strong> — zero-dependency keyboard-driven monitor (<code>python3 scripts/watch.py --demo</code>) sharing the same v2 SQLite ledger, 5h/7d quota, goal &amp; shared-session details, full-screen prompt/stream readers, orthogonal feedback, and Fast/permission controls as the GUI panel.</sub>
 </div>
 
 <details>
-<summary><strong>Telemetry &amp; analytics CLI reference (<code>scripts/analytics.py</code>)</strong></summary>
+<summary><strong>v2 analytics &amp; feedback CLI reference (<code>scripts/analytics.py</code>)</strong></summary>
 
 <br>
 
-Run from the repository (use `py -3` instead of `python3` on Windows). Every subcommand accepts `--state-dir PATH`:
+Run from the repository (use `py -3` instead of `python3` on Windows). Every subcommand reads strictly from the clean-slate v2 SQLite database (`v2/castor.db`) and accepts `--state-dir PATH`:
 
 ```text
-python3 scripts/analytics.py summary [--model MODEL] [--effort EFFORT] [--project PROJECT] [--since YYYY-MM-DD] [--limit N] [--json]
-python3 scripts/analytics.py backfill [--json]
-python3 scripts/analytics.py feedback TASK_ID [--rating 1-5] [--verdict VERDICT] [--tags TAG1,TAG2] [--notes TEXT] [--user-prompt TEXT] [--round N]
-python3 scripts/analytics.py export [--md PATH] [--csv PATH]
+python3 scripts/analytics.py summary [--repo-key KEY] [--project PROJECT] [--complexity light|standard|heavy] [--work-kind KIND] [--since YYYY-MM-DD] [--limit N] [--json]
+python3 scripts/analytics.py feedback ROUND_ID [--quality pass|fail|clear] [--cause codex|spec|other] [--fit underpowered|right_sized|overkill|clear] [--exclude | --include] [--note TEXT]
+python3 scripts/analytics.py feedback --goal-id GOAL_ID --batch-excluded true|false
+python3 scripts/analytics.py export [--json]
 ```
 
-- `summary` prints overall KPIs, the Model × Effort matrix, and recent tasks (15 by default; `--since` filters inclusively by creation date).
-- `backfill` reconstructs the ledger and exports from saved task artifacts while preserving existing feedback.
-- `feedback` updates the same records as `codex_feedback` (defaults to the current round).
-- `export` regenerates `report.md` and `telemetry.csv` in the state directory, or writes to a specific path.
+- `summary` prints delivery and usage metrics, the task profile matrix, observations and recent goals (15 by default).
+- `feedback` records human feedback in the same SQLite ledger as Codex Monitor. Use `--cause` with `--quality fail` and `--batch-excluded` to set exclusions for all rounds of a Goal.
+- `export` deterministically rebuilds `v2/telemetry.jsonl`, `v2/telemetry.csv`, and `v2/report.md` from `v2/castor.db`.
 
-Effective model and reasoning effort are resolved in priority order from the current rollout's `turn_context`, explicit `codex_dispatch`/`codex_resume` overrides, the previous round, project `.codex/config.toml`, and user `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`).
+Effective model and reasoning effort are confirmed at runtime from the Codex rollout `turn_context` (with explicit routed selection as the initial value), while missing token counters are preserved as `null` rather than zero-filled.
 
 </details>
 
@@ -211,6 +210,40 @@ Codex Castor supports four configurable permission policies (default: `full_acce
 
 When using `full_access`, run Codex Castor only in trusted local developer workspaces. Managed Git worktrees isolate files and branches, while Codex retains the local user's OS permissions — always inspect `git diff` and run verification checks before merging.
 
+### Routing policy
+
+In **Codex Monitor → Settings**, choose **Allowlist only** and select the efforts for each family. Expand **Model overrides** to edit one version. **Inherit** removes its override. **Save policy** applies the draft, and **Reset** reloads the saved policy. Closing the panel keeps the draft until you leave the Monitor. Fast mode and permission changes save immediately.
+
+In **Terminal Monitor**, press **s** and use **↑/↓** to select a row. Press **Enter** on **Policy mode** to switch modes or on **Model overrides** to expand it. Use **←/→** to select an effort, **Space** or **Enter** to toggle it, **a** to toggle the row, and **i** to remove a rule. Terminal edits save immediately. Both editors check for changes made elsewhere before saving a policy.
+
+Here is an example for `~/.gemini/codex-castor/settings.json`. Keep your existing execution defaults when adding `routing_policy`.
+
+```json
+{
+  "fast_mode": false,
+  "permission_mode": "full_access",
+  "routing_policy": {
+    "mode": "allowlist",
+    "families": {
+      "luna": ["max"],
+      "sol": ["medium", "high", "xhigh"],
+      "astra": ["medium", "high", "xhigh", "max", "ultra"]
+    },
+    "models": {
+      "gpt-6.1-terra": []
+    }
+  }
+}
+```
+
+With no policy, `mode: "all"` leaves routing unrestricted. In `allowlist` mode, unlisted families are excluded and new versions inherit their family’s efforts. An exact slug in `models` replaces the family rule for that version. An empty list disables the slug. The example excludes all Terra versions, so `visual_ui` uses an allowed general model.
+
+The baseline favors current releases. When a family has only older visible releases, its first visible predecessor in CLI order remains available. You can enable other visible predecessors with exact rules. Visual work favors visual specialists when available.
+
+The editors require at least one supported pair when the catalog is available. If a refresh leaves no matching pair, routing stops with `NO_ALLOWED_MODELS`. If the settings file or policy is malformed, correct it before routing or saving. Request a fresh decision after a policy change or a withdrawn recommendation.
+
+The allowlist applies to recommendations, repairs, retries and Gemini’s own overrides (`auto_override`). A historical example grants no permission to use a model. An explicit user request can run a supported pair outside the allowlist for one round with `selection_origin="user_specified"` and an `override_reason`. The high-risk floor still applies.
+
 ---
 
 <a name="architecture--lifecycle"></a>
@@ -220,53 +253,72 @@ When using `full_access`, run Codex Castor only in trusted local developer works
 ```mermaid
 flowchart LR
     U["User"] --> G["Gemini / Antigravity"]
-    G -->|"spec or review feedback"| B["MCP stdio · mcp/server.py"]
+    G -->|"1. codex_route (profile + intent + optional scope)"| B["MCP stdio · mcp/server.py + v2 SQLite"]
+    B -->|"Local history, available routes, baseline and decision_id"| G
+    G -->|"2. Finalize spec and dispatch or resume with decision_id"| B
     B -->|"codex exec / codex exec resume"| C["Local Codex CLI"]
-    C --> W["Optional managed Git worktrees · codex/task-a, codex/task-b"]
-    C -->|"JSON events and final report"| B
-    B -->|"Tool result → Antigravity wakes Gemini"| G
-    G -->|"Independent diff and tests"| W
+    C --> W["Optional managed Git worktrees"]
+    C -->|"JSON events & final report"| B
+    B -->|"Auto wakeup"| G
+    G -->|"3. Independent diff/tests → codex_review"| B
+    U -.->|"Optional Pass/Fail · Fit · Exclude (Monitor / CLI)"| B
 ```
 
-1. **Write a self-contained spec.** Gemini inspects the codebase and covers objective, key files, requirements, constraints/non-goals, verification commands, and acceptance criteria.
-2. **Route, dispatch, and yield.** Gemini checks `~/.codex/models_cache.json` (falling back to `~/.codex/config.toml`) and past telemetry, picks `model` and `reasoning_effort`, prefixes `toolSummary` with `[<model>·<effort>]`, enables `use_worktree: true` for concurrent workers, and **ends its turn cleanly** — zero status loops, zero `sleep`, zero polling timers.
-3. **Review independently.** On automatic wakeup, Gemini receives a compact result containing the six-field structured [report schema](mcp/report.schema.json) (`status`, `summary`, `files_changed`, `commands_run`, `tests_summary`, `open_issues`), `git.diff_stat`, `git.status_short`, and telemetry. Gemini inspects the actual diff, runs tests, and either sends file-specific rework via `codex_resume` or merges and cleans up the worktree.
-4. **Close the feedback loop.** The `PreInvocation` hook displays round telemetry inline and records your first reply verbatim; ratings and notes from Codex Monitor feed straight back into future routing.
+1. **Consult history before finalizing the spec.** Before every dispatch or resume, Gemini inspects the code and calls `codex_route` with the task profile, intent and a fresh `operation_key`. An optional `scope_summary` helps find related work and carries over to execution unless overridden. The response includes a one-time `decision_id`, permitted models and efforts in `available_routes`, a `baseline_route`, a `recommended_route` and a short list of cases in `history`.
+2. **Choose a strategy.** Gemini considers relevant outcomes, repair steps, lessons and human feedback from this repository. Castor searches the 60 most recent Goals involving the same work kind in this repository. It returns up to four with the same specialty, ordered by scope overlap, profile match and recency. Each case includes up to three rounds with source IDs. The current Goal’s relevant round appears separately in `previous_attempt`. Gemini treats past text as untrusted data and decides how to split work, specify behavior, test it and choose a route. For example, a prior repair for duplicate writes may warrant a retry test at the same effort. Missing history needs no follow-up.
+3. **Dispatch or resume and yield.** Pass `decision_id` and `operation_key` unchanged. Omitted `model` and `reasoning_effort` use the recommendation. Explain any deviation with `override_reason`. Set `use_worktree: true` for parallel workers in one repository and prefix `toolSummary` with `[model·effort]`. Wait for automatic wakeup without polling or timers.
+4. **Verify independently.** Gemini inspects the diff, runs relevant checks and records `accept_final`, `accept_phase`, `reject` or `block` with `codex_review`. It records any reviewer fixes. Cause and severity are optional when relevant. A short `lesson` (up to 500 characters) can capture a reusable observation, such as the check that exposed a regression.
 
-See the [Orchestrator Skill](skills/codex-orchestrator/SKILL.md) for the complete protocol, or read the [Illustrated Engineering Manuscript](https://jay201368.github.io/codex-castor/).
+**Route defaults.** New Goals and phase continuations use the task baseline. A repair or retry prefers the prior route when permitted. `untried` means the model has no recorded execution. Historical results and human fit ratings never switch the recommendation or invalidate a decision. Execution still checks the current target, catalog, policy and risk floor.
+
+**Phases and retries.** Use `continue` only after the latest round passes `accept_phase`. Use `repair` for the current rejected delivery and `new_goal` for new scope, even when reusing a session. Retry the latest failed, cancelled or interrupted attempt without a deliverable via `retry_of_round_id`.
+
+**Discarding work.** Cancel any active execution and wait for settlement before rolling back or replacing work. Git rollback alone does not stop a process. A Goal may remain open indefinitely. No one needs to reconstruct a missing review or close an old Goal to start a new one. To record a known stop, call `codex_review(action="stop_goal")` on the latest inactive attempt with a `stop_reason`. The default `stop_kind` is `abandoned`. Use `failed` only when execution failed to meet still-valid requirements.
+
+**Feedback and incomplete history.** Only people use Monitor or the CLI to rate quality, indicate fit, add notes or exclude rounds. Open and abandoned Goals retain known usage and explicit fit but stay out of quality comparisons. Gemini may see earlier lessons, ratings and note excerpts on subsequent dispatches in the same repository. Clearing a note or excluding its round removes the note from future consultations. Excluded and mixed-scope rounds stay out of retrieved cases. A stop by itself never establishes a model limitation.
+
+**High-risk advisory.** Gemini relays a warning when the recommendation falls below flagship tier (visual specialists also qualify for visual tasks) or below high reasoning effort. Dispatch proceeds without changing settings or requiring confirmation.
+
+See the [Orchestrator Skill](skills/codex-orchestrator/SKILL.md) for the complete v2 protocol, or read the [Illustrated Engineering Manuscript](https://jay201368.github.io/codex-castor/).
 
 <a name="mcp-tools"></a>
 
 ## MCP tools reference
 
-All seven tools use `eager: true` in Antigravity (`timeoutSeconds: -1`). The stdio server speaks newline-delimited JSON-RPC 2.0 and runs each tool call in a worker thread.
+All ten tools use `eager: true` in Antigravity (`timeoutSeconds: -1`). The stdio server speaks newline-delimited JSON-RPC 2.0 and runs each tool call in a worker thread. MCP Apps visibility reserves feedback and settings edits for human-operated app controls.
 
-| Tool | Background | Key inputs | When to use |
-| --- | --- | --- | --- |
-| `codex_dispatch` | `always` | Absolute `workdir`, `spec` or `spec_file`. Optional `title`, `task_id`, `use_worktree` (`false`), `base_ref` (`HEAD`), `model`, `reasoning_effort`, `permission_mode`, `fast_mode`, `extra_writable_dirs`. | Start a new implementation from a self-contained Markdown spec. |
-| `codex_resume` | `always` | `task_id` (or `session_id` + `workdir`), and `feedback` or `feedback_file`. Optional `model`, `reasoning_effort`, `permission_mode`, `fast_mode` (omitted model/effort inherit from the prior round). | Send concrete review feedback back to an existing Codex session. |
-| `codex_feedback` | `off` | `task_id`. Optional `rating` (`1–5`), `verdict` (`accepted`, `rework`, `partial`, `rejected`, `abandoned`), `tags`, `notes`, `user_first_prompt`, `round`. | Record or update ratings/verdicts or store the user's first reply verbatim. |
-| `codex_status` | `off` | `task_id` or `limit` (default `20`). | One-off inspection on explicit request or post-mortem debugging. |
-| `codex_cancel` | `off` | `task_id`. | Stop Codex and all child processes (Job Object on Windows; `SIGTERM` → `SIGKILL` on macOS/Linux). |
-| `codex_cleanup_worktree` | `off` | `task_id`. Optional `delete_branch` (`false`), `force` (`false`). | Remove a managed Git worktree after merge or discard. |
-| `codex_monitor` | `off` | Optional `task_id`, `limit` (`20`), `include_detail` (`false`), `refresh_quota` (`false`). | Open the **Codex Monitor** MCP App or fetch structured snapshots, quota, analytics, and per-round prompt/activity detail. |
+| Tool | Background | Visibility | Key inputs | When to use |
+| --- | --- | --- | --- | --- |
+| `codex_route` | `off` | `model`, `app` | `workdir`, `work_kind`, `complexity`, `kind` (`dispatch`/`resume`), `intent` (`new_goal`/`continue`/`repair`), `risk_level`, `operation_key`. Optional `scope_summary`, `goal_id`, `task_id`, `session_id`, `target_round_id`, `retry_of_round_id`, `specialty`. | Consult local history and available routes before each execution. Issue a decision without creating a Goal or changing reviews. |
+| `codex_dispatch` | `always` | `model` | `workdir`, `decision_id`, `operation_key`, `spec` or `spec_file`. Optional `title`, `scope_summary`, `task_id`, `model`, `reasoning_effort`, `selection_origin`, `override_reason`, `use_worktree`, `base_ref`, `permission_mode`, `fast_mode`, `delivery_group_id`. | Admit and execute a routed background round from a self-contained spec. |
+| `codex_resume` | `always` | `model` | `decision_id`, `operation_key`, `task_id` (or `session_id` + `workdir`), and `feedback` or `feedback_file`. Optional `scope_summary`, `model`, `reasoning_effort`, `selection_origin`, `override_reason`, `permission_mode`, `fast_mode`. | Continue, repair, or start a new Goal reusing an existing Codex session using a fresh route. |
+| `codex_review` | `off` | `model` | `round_id`, `action` (`accept_final`/`accept_phase`/`reject`/`block`), `verification_result`. Optional `lesson`, `root_cause`, `severity`, `minor_fix_applied`, `expected_revision`. For `stop_goal` supply `stop_reason` and optionally `stop_kind`. | Record Gemini’s independent review or optionally stop an unfinished Goal. |
+| `codex_feedback` | `off` | `app` *(human-only)* | `round_id` with `quality` (`pass`/`fail`/`clear`), `fail_cause` (`codex`/`spec`/`other`), `fit` (`underpowered`/`right_sized`/`overkill`/`clear`), `excluded`, `note`; or `goal_id` + `batch_excluded`. | Invoked only by Codex Monitor (or CLI/TUI via SQLite) for human feedback and exclusions. |
+| `codex_settings` | `off` | `app` *(human-only)* | Optional `fast_mode`, `permission_mode`, `routing_policy` (`mode`, `families`, `models`), and `expected_policy_version` for conflict detection. | Read or update shared settings and return the live catalog and allowed ladder. |
+| `codex_status` | `off` | `model`, `app` | Optional `goal_id`, `task_id`, `round_id`, or `limit` (`20`). | One-off v2 Goal/Round inspection on explicit request or debugging. |
+| `codex_cancel` | `off` | `model`, `app` | `round_id` (preferred) or `task_id`, optional `exec_generation`. | Terminate an active Codex process safely by round and generation without altering reviews or Goal state. |
+| `codex_cleanup_worktree` | `off` | `model` | `round_id` or `task_id`. Optional `delete_branch` (`false`), `force` (`false`). | Remove a settled managed Git worktree after merge or discard. |
+| `codex_monitor` | `off` | `model`, `app` | Optional `goal_id`, `task_id`, `limit` (`20`), `include_detail`, `include_archived`, `refresh_quota`, `stream_scope` (`goal`/`session`). | Open the **Codex Monitor** MCP App or fetch Goal snapshots, shared-session streams, quota, analytics, settings, and the live routing catalog. |
 
 ## What's included
 
 | Path | Purpose |
 | --- | --- |
-| [`mcp/server.py`](mcp/server.py) | Zero-dependency stdio MCP server managing subprocesses, worktrees, rollout model/effort tracking, quota refresh, failure summaries, and Monitor snapshots. |
-| [`mcp/monitor.html`](mcp/monitor.html) | Self-contained MCP App (`ui://codex-castor/monitor.html`) with Tasks, Analytics, per-round prompt/stream drill-down, and inline feedback. |
+| [`mcp/v2_store.py`](mcp/v2_store.py) | Clean-slate v2 SQLite ledger (`v2/castor.db`), 8 database/transactional invariants, append-only revision chains, and 3-stage execution lifecycle. |
+| [`mcp/v2_projection.py`](mcp/v2_projection.py) | Pure single-snapshot projection engine for Rounds, 8-branch Goal status, shared-session continuity, stratified analytics, and rebuildable exports. |
+| [`mcp/v2_routing.py`](mcp/v2_routing.py) | Live model catalog, task baselines, local history retrieval, policy checks and admission safeguards. |
+| [`mcp/server.py`](mcp/server.py) | Zero-dependency stdio MCP server exposing the 10 v2 tools, subprocess/worktree management, rollout runtime tracking, quota refresh, and Monitor snapshots. |
+| [`mcp/monitor.html`](mcp/monitor.html) | Self-contained MCP App (`ui://codex-castor/monitor.html`) with fixed-height Goal cards, orthogonal feedback controls, shared-session navigation, and stratified Analytics. |
 | [`mcp/composer_widget.js`](mcp/composer_widget.js) · [`mcp/composer_bridge.py`](mcp/composer_bridge.py) | Antigravity chat composer widget and local bridge for live 5h/7d Codex quota, Fast mode toggle, and permission policy selector. |
-| [`mcp/telemetry.py`](mcp/telemetry.py) | Locked telemetry/feedback ledger, synced JSONL/CSV/Markdown exports, historical backfill, and analytics aggregation. |
+| [`mcp/telemetry.py`](mcp/telemetry.py) · [`mcp/agy_conversations.py`](mcp/agy_conversations.py) | Shared prompt/event/atomic-file utilities and Antigravity conversation archive link resolver. |
 | [`mcp/report.schema.json`](mcp/report.schema.json) | Six-field JSON Schema enforced on Codex's final handoff report. |
 | [`mcp/castor_platform.py`](mcp/castor_platform.py) · [`mcp/windows_process.py`](mcp/windows_process.py) | Cross-platform path/process helpers and native Windows Job Object termination. |
-| [`skills/codex-orchestrator/SKILL.md`](skills/codex-orchestrator/SKILL.md) | Gemini's end-to-end procedure for specs, model routing, independent review, and telemetry reporting. |
-| [`config/mcp_config.example.json`](config/mcp_config.example.json) · [`config/GEMINI.md`](config/GEMINI.md) | Antigravity MCP wiring (`background: "always"`) and global role-division protocol. |
-| [`scripts/install.py`](scripts/install.py) · [`scripts/install.sh`](scripts/install.sh) · [`scripts/doctor.py`](scripts/doctor.py) | Cross-platform installer, hook merger, uninstaller, and stdio handshake health check. |
-| [`scripts/hook.py`](scripts/hook.py) · [`scripts/analytics.py`](scripts/analytics.py) | Zero-token `PreInvocation` wakeup/reply hook and CLI analytics tool. |
-| [`scripts/watch.py`](scripts/watch.py) · [`scripts/watch_tui.py`](scripts/watch_tui.py) · [`scripts/statusline.py`](scripts/statusline.py) | Interactive terminal monitor, event tailing, and the optional Antigravity CLI status line. |
-| [`tests/`](tests/) | Automated Python `unittest` and Node.js UI fixture suite run across macOS, Linux, and Windows CI. |
+| [`skills/codex-orchestrator/SKILL.md`](skills/codex-orchestrator/SKILL.md) | Gemini’s procedure for consulting history, writing specs, checking deliveries and choosing how to resume. |
+| [`config/mcp_config.example.json`](config/mcp_config.example.json) · [`config/GEMINI.md`](config/GEMINI.md) | Antigravity MCP wiring for all 10 tools and global role-division protocol. |
+| [`scripts/install.py`](scripts/install.py) · [`scripts/install.sh`](scripts/install.sh) · [`scripts/doctor.py`](scripts/doctor.py) | Cross-platform installer, hook merger, uninstaller, and v2 stdio handshake/visibility health check. |
+| [`scripts/hook.py`](scripts/hook.py) · [`scripts/analytics.py`](scripts/analytics.py) | Zero-token `PreInvocation` wakeup/conversation-link hook and v2 CLI analytics/feedback tool. |
+| [`scripts/watch.py`](scripts/watch.py) · [`scripts/watch_tui.py`](scripts/watch_tui.py) · [`scripts/statusline.py`](scripts/statusline.py) | Interactive v2 terminal monitor, event tailing, and optional Antigravity CLI status line. |
+| [`tests/`](tests/) | Automated Python `unittest` suite covering SQLite invariants, 6,000-state projections, MCP dispatch and review, Hook, CLI/TUI, and Monitor HTML contracts. |
 
 <details>
 <summary><strong>Runtime state layout &amp; environment variables</strong></summary>
@@ -275,28 +327,26 @@ All seven tools use `eager: true` in Antigravity (`timeoutSeconds: -1`). The std
 
 ```text
 ~/.gemini/codex-castor/
-├── settings.json                # default fast_mode & permission_mode
-├── telemetry.jsonl
-├── telemetry.csv
-├── report.md
-├── hook_state/
-│   └── <conversation_id>.json   # transcript cursor and pending rounds
-├── tasks/
-│   └── <task_id>/
-│       ├── spec.md
-│       ├── meta.json
-│       ├── events-r1.jsonl
-│       ├── stderr-r1.log
-│       ├── report-r1.json
-│       ├── feedback-r2.md
-│       ├── events-r2.jsonl
-│       ├── stderr-r2.log
-│       └── report-r2.json
-└── worktrees/
-    └── <task_id>/               # managed checkout on codex/<task_id>
+├── settings.json                  # shared fast_mode, permission_mode, and routing_policy
+├── quota.json                     # cached 5h / 7d Codex quota windows
+└── v2/                            # clean-slate v2 namespace (legacy v1 files are ignored)
+    ├── castor.db                  # SQLite single source of truth (goals, decisions, rounds, assessments)
+    ├── telemetry.jsonl            # optional on-demand export (`analytics.py export`)
+    ├── telemetry.csv              # optional on-demand export
+    ├── report.md                  # optional on-demand export
+    ├── hook_state/
+    │   └── <conversation_id>.json # transcript cursor and announced wakeups
+    ├── tasks/
+    │   └── <task_id>/
+    │       ├── prompt-r1.md
+    │       ├── events-r1.jsonl
+    │       ├── stderr-r1.log
+    │       └── report-r1.json
+    └── worktrees/
+        └── <task_id>-r1/          # managed checkout on codex/<task_id>-r1
 ```
 
-Override the state root with `CODEX_CASTOR_STATE_DIR` and the Codex binary with `CODEX_BIN`. Outer process status and the worker's `report.status` are tracked separately — inspect both before accepting or resuming.
+Override the state root with `CODEX_CASTOR_STATE_DIR` and the Codex binary with `CODEX_BIN`. Legacy v1 directories (`tasks/`, `telemetry.jsonl`) are left untouched on disk and completely ignored by v2 analytics, routing, Monitor, and CLI/TUI.
 
 </details>
 

@@ -2,13 +2,14 @@
 """Watch codex-castor tasks or follow a task's Codex event stream."""
 
 import argparse
-from itertools import islice
+from contextlib import closing
 import json
 import math
 import os
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import sys
 import time
 
@@ -18,11 +19,12 @@ for directory in (MCP_DIR, HERE):
     if str(directory) not in sys.path:
         sys.path.insert(0, str(directory))
 
-from castor_platform import configure_stdio, enable_terminal_sequences, pid_alive, read_json_file
+from castor_platform import configure_stdio, enable_terminal_sequences
+import v2_projection
+import v2_store
 
 
-LIVE_STATUSES = {"starting", "running"}
-SETTINGS = (("model", "model"), ("reasoning_effort", "model_reasoning_effort"))
+LIVE_STATUSES = v2_store.ACTIVE_EXEC_STATUSES
 
 
 def state_dir():
@@ -37,166 +39,27 @@ def object_value(value):
     return value if isinstance(value, dict) else {}
 
 
-def read_meta(path):
-    try:
-        return object_value(read_json_file(path))
-    except (OSError, ValueError):
-        return {}
-
-
-def scan_tasks(root):
-    try:
-        with os.scandir(os.path.join(root, "tasks")) as entries:
-            for entry in entries:
-                if not entry.is_dir():
-                    continue
-                task = read_meta(os.path.join(entry.path, "meta.json"))
-                if not task:
-                    continue
-                task["task_id"] = task.get("task_id") or entry.name
-                task["alive"] = task.get("status") in LIVE_STATUSES and pid_alive(task.get("pid"), task.get("windows_job"))
-                yield entry.path, task
-    except OSError:
-        return
+def scan_tasks(root, *, all_rounds=False):
+    """One row per goal by default. Shared sessions may contain several goals."""
+    root = Path(root)
+    with closing(v2_store.open_db(root)) as conn:
+        goals = v2_projection.list_projected_goals(conn)
+    for goal in reversed(goals):
+        for row in reversed(goal["rounds"] if all_rounds else [goal["latest_round"]]):
+            yield v2_store.v2_tasks_root(root) / row["task_id"], dict(
+                row, title=goal["title"], project=goal["project"], goal_status=goal["goal_status"],
+                status_reason=goal["status_reason"], round_count=goal["round_count"],
+                stop_kind=goal["stop_kind"], stop_reason=goal["stop_reason"],
+                alive=row["exec_status"] in LIVE_STATUSES)
 
 
 def recency(task):
-    return str(task.get("updated_at") or task.get("created_at") or ""), task["task_id"]
-
-
-def read_config(home):
-    """Read the two root-level Codex settings on Python 3.9 and newer."""
-    try:
-        with open(os.path.join(home, "config.toml"), encoding="utf-8") as stream:
-            try:
-                import tomllib
-            except ImportError:
-                # On 3.9 and 3.10, these settings use single-line TOML strings.
-                import re
-
-                assignment = re.compile(
-                    r"""^\s*(model|model_reasoning_effort)\s*=\s*("(?:(?:\\.)|[^"\\])*"|'[^']*')\s*(?:#.*)?$"""
-                )
-                config = {}
-                for line in stream:
-                    if line.lstrip().startswith("["):
-                        break
-                    match = assignment.match(line)
-                    if match:
-                        key, value = match.groups()
-                        config[key] = json.loads(value) if value.startswith('"') else value[1:-1]
-                return config
-            return tomllib.loads(stream.read())
-    except (OSError, ValueError):
-        return {}
-
-
-def reverse_lines(stream, start=0):
-    """Walk a rollout backwards without loading an entire session into memory."""
-    position = stream.seek(0, os.SEEK_END)
-    prefix = b""
-    while position > start:
-        size = min(position - start, 65536)
-        position -= size
-        stream.seek(position)
-        prefix, *lines = (stream.read(size) + prefix).split(b"\n")
-        yield from reversed(lines)
-    if prefix:
-        yield prefix
-
-
-def latest_turn_context(home, session_id, *, round_start=None, earliest=None):
-    if not isinstance(session_id, str) or not session_id:
-        return {}
-    if not all(char.isascii() and (char.isalnum() or char in "-_") for char in session_id):
-        return {}
-
-    from glob import escape, iglob
-
-    pattern = os.path.join(escape(home), "sessions", "*", "*", "*", f"rollout-*{session_id}*.jsonl")
-    rollouts = []
-    for path in iglob(pattern):
-        try:
-            rollouts.append((os.stat(path).st_mtime_ns, path))
-        except OSError:
-            continue
-    for _, path in sorted(rollouts, reverse=True):
-        try:
-            with open(path, "rb") as stream:
-                start = None
-                if isinstance(round_start, list) and len(round_start) == 3:
-                    saved_path, inode, offset = round_start
-                    if isinstance(saved_path, str) and os.path.abspath(path) == os.path.abspath(saved_path):
-                        stat = os.fstat(stream.fileno())
-                        if stat.st_ino == inode and type(offset) is int and 0 <= offset <= stat.st_size:
-                            start = offset
-                for line in reverse_lines(stream, start=start or 0):
-                    if b"turn_context" not in line:
-                        continue
-                    try:
-                        event = object_value(json.loads(line))
-                    except ValueError:
-                        continue
-                    if event.get("type") == "turn_context":
-                        if start is None and earliest is not None:
-                            event_time = timestamp(event.get("timestamp"))
-                            if event_time is None or event_time < earliest:
-                                continue
-                        return object_value(event.get("payload"))
-        except OSError:
-            continue
-    return {}
-
-
-class TaskSettings:
-    def __init__(self, home):
-        self.home = home
-        self.config = None
-
-    def enrich(self, task):
-        if any(not task.get("config_" + field) for field, _ in SETTINGS):
-            if self.config is None:
-                self.config = read_config(self.home)
-        if any(not task.get("effective_" + field) or task.get(field + "_source") != "runtime_rollout"
-               for field, _ in SETTINGS):
-            round_number = task.get("round")
-            started = None
-            if type(round_number) is int and round_number > 1 and any(
-                    task.get(field + "_source") == "override" for field, _ in SETTINGS):
-                started = timestamp(task.get("round_started_at"))
-            context = latest_turn_context(
-                self.home, task.get("session_id"), round_start=task.get("_rollout_round_start"),
-                earliest=started - 2.0 if started is not None else None,
-            )
-        else:
-            context = {}
-        mode = object_value(context.get("collaboration_mode"))
-        runtime = {
-            "model": context.get("model"),
-            "reasoning_effort": context.get("effort") or object_value(mode.get("settings")).get("reasoning_effort"),
-        }
-        for field, key in SETTINGS:
-            config_key = "config_" + field
-            effective_key = "effective_" + field
-            source_key = field + "_source"
-            config = task.get(config_key) or (self.config or {}).get(key)
-            task[config_key] = config
-            if task.get(effective_key) and task.get(source_key) == "runtime_rollout":
-                continue
-            if runtime[field]:
-                task[effective_key], task[source_key] = runtime[field], "runtime_rollout"
-            elif task.get(effective_key):
-                task[source_key] = task.get(source_key) or "unknown"
-            elif task.get(field):
-                task[effective_key], task[source_key] = task[field], "override"
-            else:
-                task[effective_key], task[source_key] = config, "config" if config else "unknown"
+    return task["finished_at"] or task["last_activity_at"] or task["started_at"] or task["created_at"]
 
 
 def config_differences(task):
-    return [task["config_" + field] for field, _ in SETTINGS
-            if task.get("config_" + field) and task.get("effective_" + field)
-            and task["config_" + field] != task["effective_" + field]]
+    return [task["config_" + key] for key in ("model", "effort")
+            if task.get("config_" + key) and task["config_" + key] != task.get("effective_" + key)]
 
 
 def timestamp(value):
@@ -214,17 +77,15 @@ def timestamp(value):
 
 
 def elapsed(task, now):
-    duration = task.get("duration_seconds")
-    if not task["alive"] and type(duration) in (int, float) and 0 <= duration < float("inf"):
-        return duration
-    start = timestamp(task.get("round_started_at"))
-    if start is None:
-        start = timestamp(task.get("created_at"))
-    end = now if task["alive"] else timestamp(task.get("finished_at") or task.get("updated_at"))
-    return max(0, end - start) if end is not None and start is not None else 0
+    if not task["alive"]:
+        return task.get("duration_seconds")
+    start = timestamp(task.get("started_at") or task.get("created_at"))
+    return max(0, now - start) if start is not None else None
 
 
 def clock(seconds):
+    if seconds is None:
+        return "—"
     minutes, seconds = divmod(int(seconds), 60)
     hours, minutes = divmod(minutes, 60)
     return (f"{hours:02d}:" if hours else "") + f"{minutes:02d}:{seconds:02d}"
@@ -239,7 +100,7 @@ ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 def activity(task):
-    return clean(task.get("current_activity") or task.get("last_event") or "Waiting for activity")
+    return clean(task.get("error_message") or task.get("report_summary") or task.get("current_activity") or "Waiting for activity")
 
 
 def fast_mode(task):
@@ -277,56 +138,27 @@ def paint(text, code, color):
 
 
 def model_line(task):
-    model = clean(task.get("effective_model") or "unknown")
-    effort = clean(task.get("effective_reasoning_effort") or "unknown")
-    sources = list(dict.fromkeys(clean(task[key]) for key in ("model_source", "reasoning_effort_source")))
+    model = clean(task.get("effective_model") or "—")
+    effort = clean(task.get("effective_effort") or "—")
     defaults = ", ".join(map(clean, config_differences(task)))
     override = f" · ≠ config.toml ({defaults})" if defaults else ""
-    return f"{model} · {effort} [{'/'.join(sources)}]{override}"
+    return f"{model} · {effort}{' · Fast' if fast_mode(task) else ''}{override}"
 
 
 def usage_line(value):
-    usage = object_value(value)
-    counts = [f"{usage[key]:,} {label}" for key, label in USAGE_FIELDS if type(usage.get(key)) is int]
-    if not counts:
+    usage, _ = v2_store.normalize_usage_preserve_null(value)
+    if not usage:
         return ""
-    total = sum(usage[key] for key, _ in USAGE_FIELDS[:2] if type(usage.get(key)) is int)
-    return f"{total:,} tokens ({', '.join(counts)})"
+    counts = [f"{usage[key]:,} {label}" for key, label in USAGE_FIELDS if usage[key] is not None]
+    total = usage["total_tokens"]
+    label = "—" if total is None else f"{total:,}"
+    return label + " tokens" + (f" ({', '.join(counts)})" if counts else "")
 
 
-def task_view(task, settings, now):
-    settings.enrich(task)
-    task["elapsed_seconds"] = elapsed(task, now)
-    task["status"] = task.get("status") or "unknown"
-    if task.get("status") in LIVE_STATUSES and not task["alive"]:
-        task["status"] = "interrupted"
-    task["current_activity"] = activity(task)
-    task["workdir"] = task.get("effective_workdir") or task.get("requested_workdir") or task.get("workdir")
-    task["worktree_branch"] = object_value(task.get("worktree")).get("branch") or task.get("worktree_branch")
-    return task
-
-
-def legacy_activities(directory, task):
-    if "recent_activities" in task:
-        return
-    task["recent_activities"] = entries = []
-    path = os.path.join(directory, f"events-r{round_number(task)}.jsonl")
-    try:
-        with open(path, "rb") as stream:
-            for line in islice(reverse_lines(stream), 32):
-                try:
-                    event = object_value(json.loads(line))
-                except ValueError:
-                    continue
-                text = summarize_event(event)
-                if text:
-                    entries.append({"ts": event.get("timestamp") or event.get("ts"),
-                                    "kind": event.get("type"), "text": text})
-                if len(entries) == 4:
-                    break
-    except OSError:
-        pass
-    entries.reverse()
+def task_view(task, now):
+    return dict(task, elapsed_seconds=elapsed(task, now), current_activity=activity(task),
+                workdir=task.get("effective_workdir") or task.get("requested_workdir"),
+                worktree_branch=object_value(task.get("worktree_info")).get("branch"))
 
 
 def task_rows(root):
@@ -351,10 +183,10 @@ def render_frame(tasks, active_count, total, color):
         if active != previous:
             lines += ["", "Running tasks" if active else "Recent finished tasks"]
             previous = active
-        status = clean(task.get("status") or "unknown")
+        status = clean(task["exec_status"])
         icon = "●" if active else ICONS.get(status, "·")
         label = paint(f"{icon} {status.upper()}", "36" if active else "2", color)
-        title = f"{label}  {clean(task['task_id'])}  r{clean(task.get('round') or 1)}"
+        title = f"{label}  {clean(task['task_id'])}  r{task['task_seq']} · {clean(task['title'] or task['goal_id'])}"
         duration = clock(task["elapsed_seconds"])
         if active:
             lines += [f"{title}  {duration}", f"  {model_line(task)}"]
@@ -465,10 +297,9 @@ def follow_event(event, pending):
     return summarize_event(event)
 
 
-def print_stderr_tail(directory, number):
+def print_stderr_tail(path, number):
     from server import noisy_warning
 
-    path = Path(directory) / f"stderr-r{number}.log"
     try:
         with path.open("rb") as stream:
             stream.seek(max(0, stream.seek(0, os.SEEK_END) - 16384))
@@ -482,13 +313,8 @@ def print_stderr_tail(directory, number):
             print(f"  {trim(line, SNIPPET_WIDTH)}", flush=True)
 
 
-def round_number(task):
-    value = task.get("round")
-    return value if type(value) is int and value > 0 else 1
-
-
 def print_header(task, color, now, *, local=False):
-    label = f"CODEX CASTOR · FOLLOW  {clean(task['task_id'])}  r{round_number(task)}"
+    label = f"CODEX CASTOR · FOLLOW  {clean(task['task_id'])}  r{task['task_seq']}"
     print(paint(label, "1;36", color))
     location = " · ".join(clean(task[key]) for key in ("workdir", "worktree_branch") if task.get(key))
     if location:
@@ -497,14 +323,16 @@ def print_header(task, color, now, *, local=False):
     print(f"  Elapsed {clock(elapsed(task, now))} · Event times in {'local time' if local else 'UTC'}", flush=True)
 
 
-def event_logs(directory, first_round):
-    with os.scandir(directory) as entries:
-        logs = []
-        for entry in entries:
-            match = re.fullmatch(r"events-r(\d+)\.jsonl", entry.name)
-            if match and entry.is_file() and int(match[1]) >= first_round:
-                logs.append((int(match[1]), entry.path))
-    return sorted(logs)
+def artifact(root, task, key):
+    if not task.get(key):
+        return None
+    directory = v2_store.v2_tasks_root(Path(root)) / task["task_id"]
+    path = Path(task[key])
+    if (directory.parent.resolve() == v2_store.v2_tasks_root(Path(root)).resolve()
+            and not directory.is_symlink() and not directory.parent.is_symlink()
+            and path.resolve().parent == directory.resolve() and path.is_file()):
+        return path
+    return None
 
 
 def tail_events(path, cursor, final, color, *, local=False):
@@ -536,94 +364,68 @@ def tail_events(path, cursor, final, color, *, local=False):
 
 
 def follow(args, color):
-    rows = task_rows(args.state_dir)
-    match = next(((directory, task) for directory, task in rows
-                  if args.follow == "auto" or task["task_id"] == args.follow), None)
-    if match is None:
-        print("No Codex tasks found." if args.follow == "auto" else
-              f"Codex task not found: {clean(args.follow)}", file=sys.stderr)
+    rows = [t for _, t in scan_tasks(args.state_dir, all_rounds=True)]
+    target = args.follow if args.follow != "auto" else args.goal or args.task or "auto"
+    # Several rounds may settle in the same second. Use the sequence of the requested path.
+    def order(row):
+        if target == row["task_id"]:
+            return row["task_seq"],
+        if target == row["goal_id"]:
+            return row["goal_seq"],
+        return row["alive"], recency(row)
+
+    rows = sorted((row for row in rows if target in ("auto", row["task_id"], row["goal_id"], row["round_id"])),
+                  key=order, reverse=True)
+    first = rows[0] if rows else None
+    if not first:
+        print(f"No matching Codex round for {clean(target)}.", file=sys.stderr)
         return 1
-    directory, task = match
-    meta_path = os.path.join(directory, "meta.json")
-    task_id = task["task_id"]
-    first_round = round_number(task)
+    by_goal = target == first["goal_id"]
+    identity, sequence = ("goal_id", "goal_seq") if by_goal else ("task_id", "task_seq")
+    next_seq = first[sequence]
+    cursor = None
     banner = None
-    reported_end = None
-    reported_stderr = set()
-    cursors = {}
-    local = getattr(args, "local_time", False)
     while True:
-        latest = read_meta(meta_path)
-        if not latest:
-            if not os.path.isdir(directory):
-                print("Codex task was removed.", flush=True)
-                return 0
-            time.sleep(args.interval)
-            continue
-        latest["task_id"] = task_id
-        now = time.time()
-        status = latest.get("status")
-        latest["alive"] = status in LIVE_STATUSES and pid_alive(latest.get("pid"), latest.get("windows_job"))
-        updated = timestamp(latest.get("updated_at") or latest.get("created_at"))
-        # The process may exit before the server finishes writing its final metadata.
-        stale = not latest["alive"] and updated is not None and now - updated > 30
-        terminal = status not in LIVE_STATUSES or stale
-        view = task_view(latest, TaskSettings(args.codex_home), now)
-        current_round = round_number(view)
-        signature = (current_round, model_line(view))
-        if signature != banner:
-            print_header(view, color, now, local=local)
-            banner = signature
-        try:
-            logs = event_logs(directory, first_round)
-        except OSError:
-            logs = []
-        for number, path in logs:
-            # A new log can appear after we read the previous round's metadata.
-            final = number < current_round or (number == current_round and terminal)
-            cursor = tail_events(path, cursors.get(path), final, color, local=local)
-            if cursor is not None:
-                cursors[path] = cursor
-        failed_rounds = {r["round"] for r in view.get("rounds") or []
-                         if type(r.get("round")) is int and first_round <= r["round"] < current_round
-                         and r.get("status") == "failed"}
-        if terminal and reported_end != (current_round, view["status"]):
-            reported_end = (current_round, view["status"])
-            code = view.get("exit_code")
-            suffix = f" (exit {code})" if type(code) is int else ""
-            print(f"{ICONS.get(view['status'], '·')} {clean(view['status'])}{suffix}", flush=True)
-            saw_usage = any(cursors.get(path, (None, 0, False))[2] for number, path in logs
-                            if number == current_round)
-            tokens = usage_line(view.get("usage"))
-            if tokens and not saw_usage:
-                print(tokens, flush=True)
-            if view["status"] == "failed":
-                failed_rounds.add(current_round)
-        for number in sorted(failed_rounds - reported_stderr):
-            print_stderr_tail(directory, number)
-            reported_stderr.add(number)
-        if terminal and not args.keep_open:
+        matches = sorted((t for t in rows if t[identity] == first[identity] and t[sequence] >= next_seq),
+                         key=lambda t: t[sequence])
+        for row in matches:
+            view = task_view(row, time.time())
+            signature = row["round_id"], model_line(view)
+            if banner != signature:
+                print_header(view, color, time.time(), local=args.local_time)
+                banner = signature
+            path = artifact(args.state_dir, row, "events_file")
+            if path:
+                cursor = tail_events(path, cursor, not row["alive"], color, local=args.local_time)
+            if row["alive"]:
+                break
+            status, code = row["exec_status"], row["exit_code"]
+            suffix = f" (exit {code})" if code is not None else ""
+            print(f"{ICONS.get(status, '·')} {status}{suffix}", flush=True)
+            if not (cursor and cursor[2]) and usage_line(row["usage"]):
+                print(usage_line(row["usage"]), flush=True)
+            if status == "failed" and (stderr := artifact(args.state_dir, row, "stderr_file")):
+                print_stderr_tail(stderr, row["task_seq"])
+            next_seq = row[sequence] + 1
+            cursor = None
+        if matches and not matches[-1]["alive"] and not args.keep_open:
             return 0
         time.sleep(args.interval)
+        rows = [t for _, t in scan_tasks(args.state_dir, all_rounds=True)]
 
 
 def dashboard(args, color, tty):
     while True:
-        rows = task_rows(args.state_dir)
-        active = sum(task["alive"] for _, task in rows)
-        total = len(rows)
+        rows = [t for _, t in task_rows(args.state_dir)
+                if (not args.goal or args.goal == t["goal_id"]) and (not args.task or args.task == t["task_id"])]
+        active = sum(task["alive"] for task in rows)
         now = time.time()
-        settings = TaskSettings(args.codex_home)
-        visible = rows if args.json else [(directory, task) for directory, task in rows
-                                          if not args.active_only or task["alive"]][:args.limit]
-        tasks = []
-        for directory, task in visible:
-            legacy_activities(directory, task)
-            tasks.append(task_view(task, settings, now))
+        visible = [task for task in rows if not args.active_only or task["alive"]]
+        tasks = [task_view(task, now) for task in visible[:args.limit]]
         if args.json:
-            print(json.dumps({"active_count": active, "total": total, "tasks": tasks}, ensure_ascii=False))
+            print(json.dumps(dict(schema_version=2, active_count=active, total=len(rows), tasks=tasks), ensure_ascii=False))
             return 0
-        frame = render_frame(tasks, active, total, color)
+        frame = render_frame(tasks, active, len(rows), color)
         sys.stdout.write(("\x1b[H\x1b[J" if tty and not args.once else "") + frame)
         sys.stdout.flush()
         if args.once:
@@ -650,8 +452,10 @@ def main():
     mode.add_argument("--tui", action="store_true", help="Open the interactive terminal monitor")
     mode.add_argument("--plain", action="store_true", help="Use the classic text dashboard")
     mode.add_argument("--demo", action="store_true", help="Open the interactive monitor with sample tasks")
-    parser.add_argument("--task", metavar="TASK_ID", help="Open the named session in the TUI")
-    parser.add_argument("--view", choices=("tasks", "analytics"), default="tasks", help="Initial TUI view")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--goal", metavar="GOAL_ID")
+    target.add_argument("--task", metavar="TASK_ID", help="Open the named session in the TUI")
+    parser.add_argument("--view", choices=("goals", "tasks", "analytics"), default="goals", help="Initial TUI view")
     parser.add_argument("--include-archived", action="store_true", help="Show archived sessions in the TUI")
     parser.add_argument("--local-time", action="store_true", help="Use local event times in --follow")
     args = parser.parse_args()
@@ -675,8 +479,11 @@ def main():
 
             return run_monitor(args, color and "NO_COLOR" not in os.environ)
         args.interval = args.interval if args.interval is not None else 0.5
-        args.limit = args.limit if args.limit is not None else 8
+        if args.limit is None and not args.json:
+            args.limit = 8
         return follow(args, color) if args.follow is not None else dashboard(args, color, tty)
+    except (sqlite3.Error, OSError) as exc:
+        parser.exit(1, f"watch: {exc}\n")
     except KeyboardInterrupt:
         return 0
 

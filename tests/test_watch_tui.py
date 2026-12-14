@@ -1,5 +1,6 @@
 """State, rendering, adapter, and terminal contracts for the interactive monitor."""
 
+from contextlib import closing
 import io
 import json
 import os
@@ -25,6 +26,7 @@ import server
 class MonitorAppTests(unittest.TestCase):
     def setUp(self):
         self.backend = tui.DemoBackend(now=1800000000)
+        self.addCleanup(self.backend.close)
         self.app = tui.MonitorApp(self.backend, demo=True)
         self.now = 10.0
         self.app.now = self.now
@@ -43,252 +45,308 @@ class MonitorAppTests(unittest.TestCase):
         self.app.complete(request, tui.execute_request(self.backend, request))
         return request
 
-    def open_detail(self, task_id):
-        self.app.expanded_projects.update(tui.project_name(task) for task in self.app.tasks)
-        self.app.selected_key = ("task", task_id)
+    def goal(self, title):
+        return next(g for g in self.app.goals if g["title"].startswith(title))
+
+    def select(self, title):
+        goal = self.goal(title)
+        self.app.expanded_projects.add(goal["project"])
+        self.app.selected_key = ("goal", goal["goal_id"])
+        return goal
+
+    def open_detail(self, title):
+        goal = self.select(title)
         self.key("enter")
         self.app.refresh_sync()
+        return goal
 
-    def test_task_hierarchy_filters_and_selection_survive_snapshots(self):
+    def test_goal_hierarchy_filters_and_polling(self):
         frame = self.frame()
-        self.assertIn("ACTIVE (1)", frame)
-        self.assertIn("BY PROJECT", frame)
-        self.assertIn("▸ codex-castor (1)", frame)
-        self.assertIn("Trace live task activity", frame)
-        self.assertIn("Fast", frame)
-        self.assertNotIn("Verify installer upgrades", frame)
-        self.key("down", " ")
-        self.assertIn("Verify installer upgrades", self.frame())
-        self.key("down")
-        key = ("task", "installer-validation")
-        self.assertEqual(self.app.selected_key, key)
-        self.backend.tasks.reverse()
+        for label in ("ACTIVE (1)", "BY PROJECT", "All(5)", "Needs review(2)", "Unrated(2)"):
+            self.assertIn(label, frame)
+        self.assertNotIn("Retire temporary styles", frame)
+        self.key("down", "enter")
+        self.assertIn("Excluded", self.frame())
+        selected = self.app.selected_key
         self.app.refresh_sync()
-        self.assertEqual(self.app.selected_key, key)
-        self.assertIn("codex-castor", self.app.expanded_projects)
-        self.key("right")
-        self.assertEqual(self.app.filter, "active-only")
-        self.assertNotIn("BY PROJECT", self.frame())
-        self.key("right")
-        self.assertEqual(self.app.filter, "rated")
-        self.assertIn("★★★★☆", self.frame())
-        self.key("right")
-        self.assertEqual(self.app.filter, "unrated")
-        self.assertNotIn("Verify installer upgrades", self.frame())
-        self.key("a")
-        self.assertIn("[Archived: on (0)]", self.frame())
+        self.assertEqual(selected, self.app.selected_key)
+        self.app.expanded_projects.update(["Atlas", "Castor"])
+        for name, count in (("active", 1), ("needs-review", 2), ("unrated", 2), ("all", 5)):
+            self.key("right")
+            self.assertEqual(self.app.filter, name)
+            self.assertEqual(sum(row.key[0] == "goal" for row in self.app._rows()), count)
+        self.assertIn("Shared session", self.frame())
 
-    def test_analytics_matrix_and_responsive_metrics(self):
-        self.key("tab")
-        for width in (60, 100, 150):
-            frame = self.frame(width, 45)
-            for name in ("Total tasks", "Completion rate", "First-pass rate", "Avg duration",
-                         "Total tokens", "Avg rating", "Model × Reasoning Effort", "Rework Rate",
-                         "1,408,433", "Local exports", "report.md", "telemetry.csv"):
-                self.assertIn(name, frame)
-        self.key("1")
-        self.assertIn("BY PROJECT", self.frame())
-
-    def test_details_sections_and_full_prompt_search_copy(self):
-        self.open_detail("installer-validation")
+    def test_shared_session_by_goal_and_full_stream(self):
+        goal = self.open_detail("Add keyboard")
+        self.assertIn("Shared session", self.frame())
+        self.assertEqual(self.app.detail["goal_id"], goal["goal_id"])
+        self.key("l")
+        self.assertIn("This goal", self.frame())
+        self.assertNotIn("Other goal", self.frame())
+        self.key("t")
+        self.assertEqual(self.app._poll_args()["stream_scope"], "session")
+        self.app.refresh_sync()
+        self.assertIn("Other goal: Verify focus restoration", self.frame())
+        self.key("c", "c")
+        self.assertIn("Commands", self.frame())
+        self.assertNotIn("Assistant", self.frame())
+        self.key("down", "enter")
+        self.assertIn("OK", self.frame())
+        self.key("esc", "g")
+        self.app.refresh_sync()
+        self.assertEqual(self.app.selected_goal["title"], "Verify focus restoration")
+        self.assertEqual(self.app.stream_scope, "goal")
         self.assertEqual(self.app.layer, 2)
-        for key, labels in (
-            ("1", ("Configuration", "Session ID", "xhigh [override]", "Schedule")),
-            ("2", ("Runtime Status", "90.7%", "Rounds", "Dispatch")),
-            ("3", ("Prompt", "[m] Formatted", "[r2 feedback-r2.md]")),
-            ("5", ("Evaluation", "★★★★☆ 4 / 5", "First replies", "The upgrade works on my machine too.")),
-        ):
-            self.key(key)
-            for label in labels:
-                self.assertIn(label, self.frame())
-        self.key("p", "[")
-        self.assertEqual(self.app.layer, 3)
-        self.assertIn("Existing installations", self.frame())
-        self.key("m")
-        self.assertIn("## Existing installations", self.frame())
-        self.key("/", *"upgrade")
-        self.assertIn("⟦upgrade⟧", self.frame())
-        self.key("enter", "n")
-        self.frame()
-        self.assertEqual(self.app.search_index, 1)
-        self.key("N")
-        self.frame()
-        self.assertEqual(self.app.search_index, 0)
-        self.key("y")
+        self.key("esc")
+        self.open_detail("Repair narrow")
+        self.key("l", "t")
+        self.assertNotIn("This goal", self.frame())
+        self.assertEqual(self.app.stream_scope, "goal")
+
+    def test_prompt_and_evaluation_attempt_selection(self):
+        self.open_detail("Add keyboard")
+        self.key("p", "[", "m", "y")
+        self.assertEqual(self.app._prompt()["goal_seq"], 1)
         request = self.app.requests.popleft()
         self.assertEqual(request.kind, "copy")
-        self.assertIn("## Existing installations", request.args["value"])
-        self.app.complete(request, True)
-        self.assertIn("Copied to clipboard", self.frame())
+        self.assertIn("Add keyboard", request.args["value"])
+        self.key("/", *"navigation", "enter")
+        self.assertIn("matches", self.frame())
+        self.key("esc", "5")
+        self.assertIn("Attempt 2 / 2", self.frame())
+        self.assertIn("Check focus restoration after closing a nested sheet.", self.frame())
+        self.key("[")
+        self.app.refresh_sync()
+        self.assertIn("Attempt 1 / 2", self.frame())
+        self.assertNotIn("Check focus restoration", self.frame())
+        self.key("e", "x")
+        self.assertTrue(self.finish("feedback").args["excluded"])
         self.key("esc")
+        self.assertEqual(self.app.selected_goal["excluded_count"], 1)
+        self.key("esc", "e", "x")
+        self.assertFalse(self.app.requests)
         self.assertEqual(self.app.layer, 2)
-        self.key("backspace")
-        self.assertEqual(self.app.layer, 1)
-        self.assertEqual(self.app.selected_key, ("task", "installer-validation"))
 
-    def test_stream_filters_rounds_disclosures_and_stderr(self):
-        self.open_detail("installer-validation")
-        self.key("l")
+    def test_review_lessons_and_open_round_statistics(self):
+        self.open_detail("Repair narrow")
+        self.key("5")
+        self.assertIn("Usage & fit", self.frame())
+        self.assertIn("The action bar still clips at 320 px", self.frame())
+        row = self.app._target()
+        self.assertIsNone(row["orchestrator_review"]["root_cause"])
+        with closing(tui.store.open_db(self.backend.state_dir)) as conn:
+            tui.store.record_orchestrator_review(
+                conn, round_id=row["round_id"], action="reject", verification_result="verified_fail",
+                lesson="Test on a narrow screen.")
+        self.app.refresh_sync()
         frame = self.frame()
-        self.assertIn("Final Report [completed]", frame)
-        self.assertIn("Turn completed · 692,087 tokens", frame)
-        self.key("o")
-        self.assertIn("All checks passed.", self.frame())
-        self.assertIn("▾ Commands run", self.frame())
-        opened = set(self.app.opened)
-        self.key("esc", "4")
-        self.assertIn("All checks passed.", self.frame())
-        self.assertEqual(self.app.opened, opened)
-        self.key("l", "c", "c")
-        self.assertIn("Filter: Commands", self.frame())
-        self.assertNotIn("Final Report", self.frame())
-        self.key("c")
-        self.assertIn("update · scripts/install.py", self.frame())
-        self.key("c", "[")
-        self.assertIn("Reasoning", self.frame())
-        self.assertIn("Installer rollback semantics", self.frame())
-        self.key("/", *"compare")
-        self.assertIn("⟦Compare⟧ the settings", self.frame())
-        self.key("enter", "esc", "esc")
-        self.open_detail("export-validation")
-        self.key("l")
-        self.assertIn("rc=1", self.frame())
-        self.assertIn("▸ · Stderr output", self.frame())
-        self.key("end", "enter")
-        self.assertIn("FileNotFoundError: fixtures/monthly.jsonl", self.frame())
+        self.assertEqual(frame.count("Past lesson r1"), 1)
+        self.assertIn("Test on a narrow screen.", frame)
 
-    def test_cancel_requires_same_round_and_expires(self):
+    def test_feedback_axes_clear_note_and_exclusion(self):
+        goal = self.select("Verify focus")
+        rid = goal["head_deliverable"]["round_id"]
+        self.key("e", "f")
+        self.assertEqual(self.finish("feedback").args, {"round_id": rid, "quality": "fail"})
+        self.assertIn("Cause:", self.frame())
+        self.key("2")
+        self.assertEqual(self.finish("feedback").args["fail_cause"], "spec")
+        self.assertTrue(self.app._target()["has_conflict"])
+        self.key("2")
+        self.assertNotIn("fail_cause", self.finish("feedback").args)
+        for key, axis, value in (("p", "quality", "pass"), ("c", "quality", "clear"),
+                                 ("u", "fit", "underpowered"), ("r", "fit", "right_sized"),
+                                 ("o", "fit", "overkill"), ("0", "fit", "clear")):
+            self.key(key)
+            self.assertEqual(self.finish("feedback").args, {"round_id": rid, axis: value})
+        self.assertEqual(self.app._target()["effective_acceptance_source"], "orchestrator")
+        for excluded in (True, False):
+            self.key("x")
+            self.assertEqual(self.finish("feedback").args, {"goal_id": goal["goal_id"], "batch_excluded": excluded})
+        self.key("n", "a", "b", "left", "漢")
+        self.app.refresh_sync()
+        self.assertIn("a漢▏b", self.frame())
+        self.key("enter")
+        self.assertEqual(self.finish("feedback").args, {"round_id": rid, "note": "a漢b"})
+        result = self.backend.fetch_snapshot(goal_id=goal["goal_id"], include_detail=True)
+        events = result["goal_detail"]["rounds"][0]["assessment_history"]
+        self.assertEqual(events[-1]["channel"], "tui")
+        self.assertEqual(events[-1]["note"], "a漢b")
+
+    def test_editor_stays_on_round_when_fit_removes_goal_from_filter(self):
+        self.key("left")
+        self.assertEqual(self.app.filter, "unrated")
+        goal = self.select("Add keyboard")
+        self.key("e", "r")
+        self.finish("feedback")
+        self.app.refresh_sync()
+        self.key("n", "a", "enter")
+        self.assertEqual(self.finish("feedback").args["round_id"], goal["head_deliverable"]["round_id"])
+
+    def test_cancel_expires_and_checks_generation(self):
+        active = self.app._goal()["active_round"]
         self.key("x")
-        self.assertIn("*CONFIRM?* 4s", self.frame())
-        self.now += 4
+        self.assertIn("CONFIRM", self.frame())
+        self.now += 5
         self.key("x")
         self.assertFalse(self.app.requests)
-        self.key("down")
-        self.assertIsNone(self.app.confirm)
-        self.key("up", "x", "2")
-        self.assertIsNone(self.app.confirm)
-        self.key("1", "x", "esc")
-        self.assertIsNone(self.app.confirm)
-        self.key("x")
-        self.backend.tasks[0]["round"] = 2
-        self.app.refresh_sync()
-        self.assertIsNone(self.app.confirm)
-        self.key("x", "enter")
-        self.assertIn("Cancelling…", self.frame())
-        self.assertEqual(self.finish("cancel").args["round_number"], 2)
+        with self.assertRaisesRegex(ValueError, "generation"):
+            self.backend.cancel_task(active["round_id"], "stale")
+        self.key("enter")
+        self.assertEqual(self.finish("cancel").args, {k: active[k] for k in ("round_id", "exec_generation")})
         self.app.refresh_sync()
         self.assertEqual(self.app.active_count, 0)
-        self.assertIn("Task cancelled.", self.frame())
-
-    def test_worker_rechecks_round_before_cancel(self):
-        self.key("x", "x")
-        self.backend.tasks[0]["round"] = 2
-        self.finish("cancel")
-        self.assertEqual(self.backend.tasks[0]["status"], "running")
-        self.assertIn("confirmed round is no longer running", self.frame())
-
-    def test_feedback_draft_cursor_discard_and_save(self):
-        self.key("e", "4", "0", "5", "tab", "v", "right", "tab", *"A漢B", "left", "backspace", "home", "delete", "end", "字")
-        self.assertEqual(self.app.draft.notes, "B字")
-        self.app.refresh_sync()
-        self.assertEqual(self.app.draft.notes, "B字")
-        self.assertIn("Evaluation · Trace live task activity", self.frame())
-        self.key("esc")
-        self.assertIsNone(self.app.draft)
-        self.assertFalse(self.backend.tasks[0]["feedback"])
-        self.key("e", "4", "v", "tab", "tab", *"Checked", "enter")
-        self.assertIn("Saving…", self.frame())
-        self.finish("feedback")
-        self.assertIn("Feedback saved.", self.frame())
-        self.assertEqual(self.backend.tasks[0]["feedback"], {"rating": 4, "verdict": "accepted", "notes": "Checked"})
-        self.key("e", "0", "left")
-        self.assertEqual(self.app.draft.rating, 4)
-        self.assertEqual(self.app.draft.verdict, "abandoned")
-
-    def test_settings_quota_error_and_help(self):
-        original = self.app.quota
-        self.key("s", " ")
-        self.assertIn("Saving…", self.frame())
-        self.finish("settings")
-        self.key("down", "down", "down", "enter")
-        self.finish("settings")
-        self.assertEqual(self.backend.load_settings(), {"fast_mode": True, "permission_mode": "workspace_write"})
-        frame = self.frame(height=35)
-        for label in ("● Workspace write", "Inspect files only · no edits", "84% remaining", "Last updated"):
-            self.assertIn(label, frame)
-        self.key("r")
-        request = self.app.requests.popleft()
-        self.assertEqual(request.kind, "quota")
-        self.app.complete(request, error=RuntimeError("Probe unavailable"))
-        self.assertEqual(self.app.quota, original)
-        self.assertIn("Quota update failed: Probe unavailable", self.frame())
-        self.key("esc", "r")
-        self.assertIn("Refreshing…", self.frame())
-        self.finish("quota")
-        self.assertIn("Quota updated.", self.frame())
-        self.key("?")
-        self.assertIn("Views/Filters", self.frame())
-        self.key("?")
-        self.assertIsNone(self.app.overlay)
-        with mock.patch.dict(os.environ, clear=True):
-            for percent, color in ((100, 32), (75, 32), (74, 34), (45, 34), (44, 33), (20, 33), (19, 31), (0, 31)):
-                self.app.quota["windows"][0]["remaining_percent"] = percent
-                self.assertIn(f"\x1b[{color}m5h {percent}%", self.frame(color=True))
-
-    def test_snapshot_schedule_and_stale_results(self):
-        self.app.tick(self.now)
-        active = self.app.requests.popleft()
-        self.app.complete(active, self.backend.fetch_snapshot())
-        self.app.tick(self.now + 0.99)
+        self.assertTrue(tui.matches(self.select("Trace live"), "unrated"))
+        self.key("e", "o")
+        self.assertEqual(self.finish("feedback").args["fit"], "overkill")
+        self.assertFalse(tui.matches(self.app._goal(), "unrated"))
+        self.key("p")
         self.assertFalse(self.app.requests)
-        self.app.tick(self.now + 1)
+
+    def test_analytics_and_narrow_rendering(self):
+        self.key("2")
+        frame = self.frame(150, 38)
+        for label in ("Goals delivered", "Clean first-pass", "Quality rework", "Overkill rate",
+                      "Known tokens", "Median goal cost", "Stratified Routing Matrix", "Fit U/R/O",
+                      "Judged / All", "Observations", "Untried model", "castor.db"):
+            self.assertIn(label, frame)
+        self.assertIn("1 rated", frame)
+        self.assertNotIn("Overkill downshift", frame)
+        self.backend.save_feedback(self.goal("Verify focus")["head_deliverable"]["round_id"], fit="clear")
+        self.app.refresh_sync()
+        self.assertIn("0 rated", self.frame(150, 38))
+        for keys in ((), ("1",), ("enter",), ("?",), ("esc", "s"), ("esc", "p")):
+            self.key(*keys)
+            for width in (32, 75, 119):
+                lines = self.app.render(width, 18, False)
+                self.assertEqual(len(lines), 18)
+                self.assertTrue(all(tui.display_width(line) <= width and "\x1b" not in line for line in lines))
+
+    def test_stale_poll_and_settings(self):
+        self.app.tick(self.now)
         stale = self.app.requests.popleft()
         self.key("enter")
-        self.app.complete(stale, self.backend.fetch_snapshot())
-        self.assertFalse(self.app.detail_loaded)
-        self.app.tick(self.now + 1)
-        detail = self.app.requests.popleft()
-        self.assertEqual(detail.args["limit"], 0)
-        self.app.complete(detail, self.backend.fetch_snapshot(**detail.args))
-        self.assertEqual(self.app.detail["task_id"], "live-observability")
-        self.backend.cancel_task("live-observability")
-        self.key("esc")
-        self.app.tick(self.now + 1)
-        idle = self.app.requests.popleft()
-        self.app.complete(idle, self.backend.fetch_snapshot())
-        self.app.tick(self.now + 8.9)
-        self.assertFalse(self.app.requests)
-        self.app.tick(self.now + 9)
-        self.assertEqual(self.app.requests[0].kind, "snapshot")
+        self.app.complete(stale, {"schema_version": 2, "goals": []})
+        self.assertEqual(len(self.app.goals), 5)
+        self.key("s", "enter")
+        self.finish("settings")
+        self.assertTrue(self.app.settings["fast_mode"])
+        self.key("r")
+        self.finish("quota")
+        self.assertIn("Quota updated", self.frame())
+        self.key("esc", "?")
+        self.assertIn("Keyboard help", self.frame())
 
-    def test_layout_cjk_ansi_and_no_color_across_views(self):
-        self.backend.tasks[0]["task_title"] = "混合中国語と英語 Mixed text " * 4
+    def test_routing_policy_keyboard_edits_and_quota(self):
+        self.key("s")
+        frame = self.frame(100, 60)
+        for label in ("Routing policy", "Allowlist only (9 pairs)", "gpt-6-luna", "gpt-6.2-sol",
+                      "[x] medium", "[ ] max", "Active ladder", "astra · ultra"):
+            self.assertIn(label, frame)
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 9)
+        self.key(*("down",) * 5, "enter")
+        self.finish("settings")
+        self.assertIn("All catalog models", self.frame())
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 17)
+        self.assertNotIn("[x] medium", self.frame())
+        self.key(" ", "r")
+        self.finish("settings")
+        self.finish("quota")
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 9)
+        self.key("tab", "tab", "right", "right")
+        self.assertIn("⟨[x] high⟩", self.frame())
+        self.key(" ")
+        self.finish("settings")
+        self.assertIn("⟨[ ] high⟩", self.frame())
+        self.assertEqual(self.app.settings["routing_policy"]["families"]["sol"], ["medium", "xhigh"])
+        self.key("a")
+        self.finish("settings")
+        self.assertEqual(self.app.settings["routing_policy"]["families"]["sol"], [])
+        self.key("a")
+        self.finish("settings")
+        self.assertEqual(self.app.settings["routing_policy"]["families"]["sol"],
+                         ["low", "medium", "high", "xhigh", "max"])
+        self.assertEqual(json.loads((self.backend.state_dir / "settings.json").read_text()), self.app.settings)
+        self.key("end")
+        self.assertIn("› [r] Refresh quota", self.frame())
+        self.key("enter")
+        self.finish("quota")
+        self.key("home", "down", "down", "enter")
+        self.finish("settings")
+        self.assertEqual(self.app.settings["permission_mode"], "approve_for_me")
+
+    def test_exact_slug_edits_inherit_and_survive_stale_saves(self):
+        self.key("s", "end", "up", "enter", "down")
+        self.assertIn("Inherits family", self.frame())
+        self.key("right", "right", "enter")
+        self.finish("settings")
+        self.assertIn("Override · [i] Reset", self.frame())
+        self.assertEqual(self.app.settings["routing_policy"]["models"], {"gpt-6-luna": []})
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 8)
+        self.key("i")
+        self.finish("settings")
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 9)
+        standby_model = {**self.app.catalog["models"][2], "slug": "gpt-6.2-astra", "standby": True,
+                         "allowed_efforts": [], "enabled": False}
+        self.app.catalog["models"].append(standby_model)
+        request = self.app._edit_routing_policy("model", "gpt-6.2-astra", " ")
+        self.assertEqual(request["routing_policy"]["models"], {"gpt-6.2-astra": ["low"]})
+        self.app.settings["routing_policy"] = request["routing_policy"]
+        cleared = self.app._edit_routing_policy("model", "gpt-6.2-astra", " ")
+        self.assertEqual(cleared["routing_policy"]["models"], {})
+        self.app.settings["routing_policy"] = cleared["routing_policy"]
+        self.app.catalog["models"].pop()
+        self.key("enter")
+        request = self.app.requests.popleft()
+        self.backend.save_settings({"routing_policy": {"mode": "all"}})
+        with self.assertRaisesRegex(ValueError, "Policy changed"):
+            tui.execute_request(self.backend, request)
+        self.assertEqual(self.backend.load_settings()["routing_policy"]["mode"], "all")
+
+    def test_unavailable_saved_rules_can_be_repaired_before_switching_modes(self):
+        policy = {"mode": "all", "families": {"absent": ["max"]}, "models": {}}
+        self.backend.save_settings({"routing_policy": policy})
         self.app.refresh_sync()
-        for view in ("tasks", "analytics", "detail", "prompt", "stream", "settings", "help"):
-            if view == "analytics":
-                self.key("2")
-            elif view == "detail":
-                self.key("1")
-                self.open_detail("live-observability")
-            elif view == "prompt":
-                self.key("p")
-            elif view == "stream":
-                self.key("esc", "l")
-            elif view == "settings":
-                self.key("esc", "s")
-            elif view == "help":
-                self.key("esc", "?")
-            for width, height in ((1, 1), (26, 9), (60, 20), (100, 30), (150, 40)):
-                for color in (False, True):
-                    lines = self.app.render(width, height, color)
-                    self.assertEqual(len(lines), height)
-                    self.assertEqual({tui.display_width(line) for line in lines}, {width})
-                    if not color:
-                        self.assertTrue(all("\x1b" not in line for line in lines))
-        self.assertEqual(tui.ansi_pad("\x1b[31m漢字\x1b[0m", 3), "\x1b[31m漢\x1b[0m ")
-        self.assertEqual(tui.display_width("中文e\u0301"), 5)
-        with mock.patch.dict(os.environ, {"NO_COLOR": ""}):
-            self.assertNotIn("\x1b", self.frame(color=True))
+        self.key("s", *("down",) * 5, "enter")
+        self.assertIn("All is still active", self.frame())
+        self.assertFalse(self.app.requests)
+        self.key("down", "enter")
+        self.finish("settings")
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 1)
+        self.assertEqual(self.app.settings["routing_policy"]["families"], {"absent": ["max"], "luna": ["medium"]})
+
+    def test_settings_error_keeps_terminal_operational(self):
+        (self.backend.state_dir / "settings.json").write_text("{", encoding="utf-8")
+        self.app.refresh_sync()
+        self.key("s", "enter")
+        self.assertIn("settings.json", self.frame())
+        self.assertFalse(self.app.requests)
+
+    def test_policy_preseed_and_last_pair_guard_preserve_exact_slug_overrides(self):
+        empty = {"mode": "all", "families": {}, "models": {}}
+        self.backend.save_settings({"routing_policy": empty})
+        self.app.refresh_sync()
+        self.key("s", *("down",) * 5, " ")
+        self.finish("settings")
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 17)
+        self.assertEqual(self.app.settings["routing_policy"]["families"]["terra"], ["medium", "high", "xhigh"])
+
+        single = {"mode": "allowlist", "families": {"luna": ["max"], "sol": ["high"]},
+                  "models": {"gpt-6.2-sol": []}}
+        self.backend.save_settings({"routing_policy": single})
+        self.app.refresh_sync()
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 1)
+        self.key("down", "right", "right", " ")
+        self.assertFalse(self.app.requests)
+        self.assertIn("Keep at least one allowed pair, or switch mode to All", self.frame())
+        self.key("a")
+        self.assertFalse(self.app.requests)
+        self.assertEqual(self.app.settings["routing_policy"], single)
+        self.key("down", "a")
+        self.finish("settings")
+        self.assertEqual(self.app.settings["routing_policy"]["models"], single["models"])
+        self.assertEqual(self.app.catalog["allowed_pair_count"], 1)
 
 
 class BackendTests(unittest.TestCase):
@@ -309,28 +367,42 @@ class BackendTests(unittest.TestCase):
              mock.patch.object(server, "refresh_codex_quota") as refresh, \
              mock.patch.object(server, "handle_codex_cancel", return_value=({"cancelled": True}, False)) as cancel:
             self.assertIsNone(self.backend.fetch_snapshot(limit=6, include_archived=True)["quota"])
-            monitor.assert_called_once_with({"limit": 6, "include_archived": True, "task_id": None, "include_detail": False})
+            monitor.assert_called_once_with({"limit": 6, "include_archived": True, "stream_scope": "goal", "include_detail": False})
             refresh.assert_not_called()
-            self.assertTrue(self.backend.cancel_task("example")["cancelled"])
-            cancel.assert_called_once_with({"task_id": "example"})
-        self.assertEqual(self.backend.save_settings({"fast_mode": True})["fast_mode"], True)
-        self.assertEqual(self.backend.save_settings({"permission_mode": "read_only"}),
-                         {"fast_mode": True, "permission_mode": "read_only"})
-        self.assertEqual(other.load_settings(), {"fast_mode": False, "permission_mode": "full_access"})
+            self.assertTrue(self.backend.cancel_task("example", "generation")["cancelled"])
+            cancel.assert_called_once_with({"round_id": "example", "exec_generation": "generation"})
+        default_policy = {"mode": "all", "families": {}, "models": {}}
+        self.assertTrue(self.backend.save_settings({"fast_mode": True})["settings"]["fast_mode"])
+        update = self.backend.save_settings({"permission_mode": "read_only"})
+        self.assertEqual(update["settings"], {"fast_mode": True, "permission_mode": "read_only",
+                                              "routing_policy": default_policy})
+        self.assertFalse(update["catalog"]["catalog_available"])
+        self.assertEqual(other.load_settings(), {"fast_mode": False, "permission_mode": "full_access",
+                                                 "routing_policy": default_policy})
         self.assertFalse((self.root / "other").exists())
         self.assertEqual((server.STATE_ROOT, server.CONVERSATION_RESOLVER, os.environ.get("CODEX_HOME")), original)
 
-        task_dir = self.state / "tasks" / "example"
-        task_dir.mkdir(parents=True)
-        (task_dir / "meta.json").write_text(json.dumps({"task_id": "example", "status": "completed", "round": 1}),
-                                            encoding="utf-8")
-        (task_dir / "spec.md").write_text("# Example session\n\nWork on the test.", encoding="utf-8")
-        result = self.backend.save_feedback("example", rating=4, verdict="partial", notes="Needs another pass")
-        self.assertEqual(result["feedback"]["rating"], 4)
-        snapshot = self.backend.fetch_snapshot(task_id="example", include_detail=True)
-        self.assertEqual(snapshot["selected_task"]["task_title"], "Example session")
-        self.assertEqual(snapshot["selected_task"]["feedback"]["notes"], "Needs another pass")
-        self.assertIn("Work on the test.", snapshot["task_detail"]["prompts"][0]["text"])
+        with mock.patch.object(server, "handle_codex_feedback", return_value=({}, False)) as feedback:
+            self.backend.save_feedback("r", quality="fail", fail_cause="codex", note="feedback", excluded=False)
+            feedback.assert_called_once_with(dict(round_id="r", quality="fail", fail_cause="codex", note="feedback",
+                                                  excluded=False, channel="tui"))
+            self.backend.save_feedback(goal_id="g", batch_excluded=True)
+            feedback.assert_called_with(dict(goal_id="g", batch_excluded=True, channel="tui"))
+
+    def test_saved_policy_refreshes_catalog_and_survives_backend_reload(self):
+        self.home.mkdir()
+        models = [{"slug": "gpt-6.2-sol", "description": "Everyday coding",
+                   "supported_reasoning_levels": ["medium", "high"]}]
+        (self.home / "models_cache.json").write_text(json.dumps({"models": models}), encoding="utf-8")
+        policy = {"mode": "allowlist", "families": {"sol": ["high"]}, "models": {}}
+        result = self.backend.save_settings({"routing_policy": policy})
+        self.assertEqual(result["catalog"]["ordered_ladder"], [
+            dict(model="gpt-6.2-sol", family="sol", tier="everyday", effort="high")])
+        self.assertEqual(json.loads((self.state / "settings.json").read_text())["routing_policy"], policy)
+        other = tui.MonitorBackend(self.state, self.home)
+        self.addCleanup(other.close)
+        self.assertEqual(other.load_settings(), result["settings"])
+        self.assertEqual(other.fetch_snapshot()["catalog"], result["catalog"])
 
     def test_quota_refresh_keeps_snapshot_available_and_stops_safely(self):
         started = threading.Event()
@@ -355,7 +427,7 @@ class BackendTests(unittest.TestCase):
             thread.start()
             try:
                 self.assertTrue(started.wait(timeout=2))
-                self.assertEqual(self.backend.fetch_snapshot()["telemetry_dir"], str(self.state))
+                self.assertEqual(self.backend.fetch_snapshot()["telemetry_dir"], str(self.state / "v2"))
                 self.backend.close()
             finally:
                 self.backend.close()
@@ -385,14 +457,14 @@ class EntryPointTests(unittest.TestCase):
             classic = subprocess.run([sys.executable, str(install / "watch.py"), "--once", "--json"], cwd=folder,
                                      env=env, capture_output=True, text=True, timeout=5)
             self.assertEqual(classic.returncode, 0, classic.stderr)
-            self.assertEqual(json.loads(classic.stdout), {"active_count": 0, "total": 0, "tasks": []})
+            self.assertEqual(json.loads(classic.stdout), {"schema_version": 2, "active_count": 0, "total": 0, "tasks": []})
             demo = subprocess.run([sys.executable, "-c",
                                    "import watch_tui as t; a=t.MonitorApp(t.DemoBackend(),demo=True); "
                                    "a.refresh_sync(); print(a.render(80, 24, False)[0])"],
                                   cwd=install, env=env, capture_output=True, text=True, timeout=5)
             self.assertEqual(demo.returncode, 0, demo.stderr)
             self.assertIn("[Preview]", demo.stdout)
-            self.assertFalse(state.exists())
+            self.assertTrue((state / "v2" / "castor.db").is_file())
 
     def test_tty_routing_and_explicit_plain(self):
         with mock.patch.object(watch, "configure_stdio"), mock.patch.object(watch, "enable_terminal_sequences", return_value=True), \
@@ -464,7 +536,7 @@ class EntryPointTests(unittest.TestCase):
                 until(b"Trace live task activity")
                 self.assertIn(tui.ENTER_SCREEN.encode(), output)
                 os.write(master, b"2")
-                until("Model × Reasoning Effort".encode())
+                until("Stratified Routing Matrix".encode())
                 process.send_signal(signal.SIGTERM)
                 until(tui.LEAVE_SCREEN.encode())
                 self.assertEqual(process.wait(timeout=5), 0)

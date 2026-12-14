@@ -11,6 +11,10 @@
       },
       "timeoutSeconds": -1,
       "tools": {
+        "codex_route": {
+          "eager": true,
+          "background": "off"
+        },
         "codex_dispatch": {
           "eager": true,
           "background": "always"
@@ -19,7 +23,15 @@
           "eager": true,
           "background": "always"
         },
+        "codex_review": {
+          "eager": true,
+          "background": "off"
+        },
         "codex_feedback": {
+          "eager": true,
+          "background": "off"
+        },
+        "codex_settings": {
           "eager": true,
           "background": "off"
         },

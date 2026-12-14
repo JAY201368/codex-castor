@@ -92,7 +92,8 @@ class ConversationTests(unittest.TestCase):
 
     def test_transcript_extracts_only_calls_and_verified_results(self):
         def result(task, number=1, **fields):
-            return json.dumps({"task_id": task, "round": number, "status": "completed", **fields})
+            return json.dumps({"schema_version": 2, "round_id": "rid-" + task, "goal_id": "gid",
+                               "task_id": task, "task_seq": number, "status": "completed", **fields})
 
         path = self.transcript(
             "conv",
@@ -118,14 +119,17 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(agy.extract_transcript_task_links(path), {
             "explicit-task": (0, "2026-01-02"), "auto-sync": (1, ""), "auto-bg": (1, ""),
             "rework": (2, ""), "resume-this": (2, ""),
+            "rid-auto-sync": (0, ""), "rid-auto-bg": (0, ""), "rid-rework": (0, ""),
         })
 
     def test_resolver_prefers_hook_state_then_ranks_candidates_within_each_source(self):
-        hook_dir = self.state / "hook_state"
+        self.write(self.state / "hook_state" / "old.json", json.dumps({
+            "conversation_id": "old", "dispatched_tasks": ["brain", "unlinked", "explicit"]}))
+        hook_dir = self.state / "v2" / "hook_state"
         for cid, fields in {
             "creation": {"dispatched_tasks": ["explicit"], "updated_at": "2026-01-03"},
-            "rework": {"recorded": {"explicit": [2], "round-one": [2], "later-only": [3]}, "updated_at": "2026-01-01"},
-            "round-one": {"announced": {"round-one": [1]}, "pending": {"pending": {"round": 1}}},
+            "rework": {"announced": {"explicit": [2], "round-one": [2], "later-only": [3]}, "updated_at": "2026-01-01"},
+            "round-one": {"announced": {"round-one": [1]}, "linked_rounds": ["rid-peer"]},
             "invalid": {"conversation_id": "../invalid", "dispatched_tasks": ["unlinked"]},
         }.items():
             self.write(hook_dir / f"{cid}.json", json.dumps({"conversation_id": cid, **fields}))
@@ -144,14 +148,14 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(self.resolver.resolve_missing_links(self.state, {"explicit"}, [self.agy]),
                              {"explicit": "creation"})
             read.assert_not_called()
-        wanted = {"explicit", "round-one", "pending", "later-only", "brain", "tie", "unlinked", "ignored"}
+        wanted = {"explicit", "round-one", "rid-peer", "later-only", "brain", "tie", "unlinked", "ignored"}
         self.assertEqual(self.resolver.resolve_missing_links(self.state, wanted, [self.agy]), {
-            "explicit": "creation", "round-one": "round-one", "pending": "round-one", "later-only": "rework",
+            "explicit": "creation", "round-one": "round-one", "rid-peer": "round-one", "later-only": "rework",
             "brain": "earliest", "tie": "alpha",
         })
 
     def test_resolver_caches_and_prunes_hook_state_and_transcripts(self):
-        hook_path = self.write(self.state / "hook_state" / "hook.json", json.dumps({
+        hook_path = self.write(self.state / "v2" / "hook_state" / "hook.json", json.dumps({
             "conversation_id": "hook", "dispatched_tasks": ["hook-task"],
         }))
         history = self.transcript("history", self.call("codex_dispatch", task_id="brain-task"))
@@ -172,3 +176,12 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(resolve(self.state, pending, [self.agy]), {})
             self.assertEqual(self.resolver._hook_states, {})
             self.assertEqual(self.resolver._transcripts, {})
+
+    def test_v2_link_requires_valid_identifiers_and_handles_truncated_results(self):
+        value = dict(schema_version=2, round_id="rid", task_id="stream", goal_id="gid", task_seq=3,
+                     status="completed", duration_seconds=0, artifacts={"events_file": "example"})
+        for body in (json.dumps(value), json.dumps(value)[:-6]):
+            self.assertEqual(agy.result_round(body, agy.RESULT_SIGNATURE), agy.RoundLink("stream", 3, "rid"))
+        for changes in ({"schema_version": 1}, {"round_id": "../rid"}, {"task_seq": 0}, {"task_seq": True}):
+            self.assertIsNone(agy.result_round(json.dumps({**value, **changes})))
+        self.assertIsNone(agy.result_round('{"task_id":"old","round":1,"status":"completed","artifacts":{}}'))
