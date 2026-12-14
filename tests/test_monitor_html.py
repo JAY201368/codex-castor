@@ -102,7 +102,7 @@ class MonitorTests(unittest.TestCase):
             self.assertNotIn(forbidden, footer)
         self.assertIn("event.stopPropagation()", footer)
         self.assertIn("expected_round_id: goal.latest_round.round_id", footer)
-        self.assertIn("if (!goal.alive) footer.append(archiveButton(goal))", footer)
+        self.assertIn("if (!goal.alive) footer.append(archiveButton(goal, true))", footer)
         self.assertIn("actions.append(batchExclusion(goal)", script)
 
     def test_conditional_details_and_analytics(self):
@@ -233,6 +233,7 @@ function byId(id) {
 function button(label, click, cls) {
   return {...node("button", cls, label), click: () => click({stopPropagation() {}})};
 }
+function icon(name) { return {name}; }
 function pressed() {}
 function render() { activeButton?.update(); }
 function saveFeedback(goal, args) { saved.push(args); }
@@ -300,12 +301,18 @@ assert.equal(partial.textContent, "Exclude all rounds");
 partial.click();
 assert(!isConfirming("exclude", goal));
 const archive = goalFooter(goal).children.at(-1);
-assert.equal(archive.textContent, "Archive");
+assert.equal(archive.textContent, "");
+assert.equal(archive.children[0].name, "archive");
+assert.equal(archive.attrs["aria-label"], "Archive goal");
+assert.equal(archiveButton(goal).textContent, "Archive");
 archive.click();
 assert.equal(currentTimeout, undefined);
 assert.deepEqual(saved.at(-1), {goal_id: "g1", archived: true, expected_round_id: "r2"});
 const restore = goalFooter({...goal, archived: true}).children.at(-1);
-assert.equal(restore.textContent, "Restore");
+assert.equal(restore.textContent, "");
+assert.equal(restore.children[0].name, "restore");
+assert.equal(restore.attrs["aria-label"], "Restore goal");
+assert.equal(archiveButton({...goal, archived: true}).textContent, "Restore");
 restore.click();
 assert.deepEqual(saved.at(-1), {goal_id: "g1", archived: false, expected_round_id: "r2"});
 assert.equal(saved.length, 4);

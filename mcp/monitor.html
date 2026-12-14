@@ -133,8 +133,7 @@ svg { flex: none; vertical-align: middle; }
 .card-meta .project-meta { flex: 1; }
 .goal-footer { min-width: 0; gap: 4px 8px;
   border-top: 1px solid var(--line); padding-top: 8px; font-size: 11.5px; color: var(--secondary); }
-.goal-footer button { font-size: 11.5px; min-height: 24px; padding: 2px 6px; }
-.goal-footer .muted { display: block; font-size: inherit; overflow-wrap: anywhere; }
+.goal-footer .muted { font-size: inherit; overflow-wrap: anywhere; }
 .project-meta span, .project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-group + .project-group { margin-top: 8px; }
 .project-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 11px 12px;
@@ -161,7 +160,8 @@ button[data-source="orchestrator"] { border: 1px dashed var(--muted); color: var
 .group button[data-source="human"][data-value="fail"] { background: var(--danger); color: var(--danger-ink); border-color: transparent; }
 .group button[data-value="overkill"][aria-pressed="true"] { color: var(--warning); background: var(--warm); border-color: currentColor; }
 .archive { margin-left: auto; color: var(--secondary); flex: none; }
-.goal-footer .archive { border-color: transparent; background: transparent; }
+.goal-footer .archive { display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  margin: -5px -5px -5px auto; color: var(--muted); border-color: transparent; background: transparent; }
 .archive:hover { color: var(--accent); background: var(--wash); border-color: var(--border); }
 .exclude { color: var(--secondary); }
 .exclude:hover:not(.confirm) { background: var(--warm); border-color: var(--border); color: var(--warning); }
@@ -740,7 +740,9 @@ const percent = value => value == null ? "—" : `${number(value * 100, 1)}%`;
 const cap = value => String(value || "unknown").replace(/^./, c => c.toUpperCase());
 const activityIcons = {command: "terminal", file: "file", file_change: "file", message: "message",
   report: "sparkle", thinking: "sparkle", reasoning: "sparkle", error: "alert", search: "search", tool: "tool"};
+const archiveBox = "M4 3h16a1.5 1.5 0 0 1 1.5 1.5v2A1.5 1.5 0 0 1 20 8H4a1.5 1.5 0 0 1-1.5-1.5v-2A1.5 1.5 0 0 1 4 3ZM4 8v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V8";
 const paths = {
+  archive: archiveBox + "M10 12h4", restore: archiveBox + "M12 18v-7m-3 3 3-3 3 3",
   folder: "M3 6h6l2 2h10v11H3z",
   maximize: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
   "chevron-right": "m9 5 7 7-7 7", "arrow-left": "m11 5-7 7 7 7M4 12h16",
@@ -1261,15 +1263,16 @@ function batchExclusion(goal) {
   };
   return exclude;
 }
-function archiveButton(goal) {
+function archiveButton(goal, compact = false) {
   const action = goal.archived ? "Restore" : "Archive";
-  const b = button(action, event => {
+  const b = button(compact ? "" : action, event => {
     event.stopPropagation();
     clearConfirm();
     saveFeedback(goal, {goal_id: goal.goal_id, archived: !goal.archived, expected_round_id: goal.latest_round.round_id});
   }, "archive");
+  if (compact) b.append(icon(goal.archived ? "restore" : "archive", 17));
   b.dataset.focus = "archive";
-  b.title = goal.archived ? "Restore this goal to the list" : "Hide this goal until restored or dispatched again";
+  b.title = goal.archived ? "Restore goal to the list" : "Archive goal until restored or dispatched again";
   b.setAttribute("aria-label", action + " goal");
   return b;
 }
@@ -1285,9 +1288,9 @@ function goalFooter(goal) {
   if (goal.unrated_count) notes.push(goal.unrated_count + " unrated for fit");
   if (goal.any_excluded) notes.push(goal.excluded_count + "/" + goal.round_count + " excluded");
   const message = feedbackMessages.get(goal.goal_id)?.message || notes.join(" · ");
-  if (message) summary.append(node("span", "muted", message));
+  if (message) summary.append(node("span", "muted", " · " + message));
   footer.append(summary);
-  if (!goal.alive) footer.append(archiveButton(goal));
+  if (!goal.alive) footer.append(archiveButton(goal, true));
   return footer;
 }
 function pill(label, title, cls = "") {

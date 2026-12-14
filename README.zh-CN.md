@@ -136,7 +136,7 @@ py -3 scripts/install.py --install-statusline
 - **Antigravity 输入栏组件**（`mcp/composer_widget.js`、`mcp/composer_bridge.py`）：在聊天输入框的模型选择器旁注入原生入口，一键查看 **5h / 7d Codex 剩余限额**、开关 **Fast 模式**、切换默认**权限策略**（`full_access`、`approve_for_me`、`workspace_write`、`read_only`）。
 - **Codex Monitor 监控面板**（`ui://codex-castor/monitor.html`）：通过 `codex_monitor` 在 Antigravity 侧栏或整页打开；运行中每 1 秒刷新，空闲时每 8 秒刷新。
   - **Goals（目标）** 汇总每个目标的 Token 用量、耗时、轮数和会话数。选中一轮（**Round**）即可查看其配置、提示词、执行过程和验收记录，取消正在运行的轮次，或评价质量（**Pass/Fail**）与档位（**Under/Right/Overkill**）。在目标详情中，可从统计和经验检索中排除单轮或全部轮次。打开任一轮所属的会话（**Session**），就能按时间顺序查看各目标的消息，目标切换会话后仍可回看早期会话。
-  - 没有轮次在运行时，点击目标卡片上的 **Archive（归档）** 即可从默认列表隐藏该目标。切到 **Archived** 后点击 **Restore** 即可恢复。再次派发新一轮时，目标也会自动重新显示。目标归档与 Gemini 对话归档相互独立，只影响列表可见性，不改变目标状态、统计或经验检索结果。
+  - 目标没有正在运行的轮次时，点击卡片右下角的归档图标即可从默认列表隐藏该目标。切到 **Archived** 后，点击同一位置的恢复图标即可还原。再次派发新一轮时，目标也会自动重新显示。目标归档与 Gemini 对话归档相互独立，只影响列表可见性，不改变目标状态、统计或经验检索结果。
   - **Analytics（分析）** 展示交付数、首次通过率、返修率、档位过高的评价占比、已知 Token 用量和目标成本中位数。矩阵按任务类型、复杂度、模型和推理强度分组。观察项列出规格缺口、返修情况和尚未使用的型号，供你排查问题，不控制执行。
 - **零开销唤醒钩子**（`scripts/hook.py`）读取当前对话中的后台唤醒消息，通过 `metadata.user_markdown` 显示轮次、模型、推理强度、意图、返修次数、耗时与 Token，不记录用户回复。
 - **终端监控**。在终端运行 `python3 scripts/watch.py`，安装后可在任意目录运行 `python3 ~/.gemini/config/codex-castor/watch.py`。用 `--demo` 体验 v2 示例目标。按 `1`/`2` 切换目标与分析，方向键移动和筛选（`All`、`Active`、`Needs review`、`Unrated`），回车展开项目或打开目标详情。在目标列表按 `a` 切换是否显示已归档目标，按 `A` 归档或恢复所选目标。按 `p`/`l` 查看完整提示词与消息流，`/` 搜索，`e` 录入正交反馈（`Pass/Fail`、归因、`Under/Right/Overkill`、排除统计、备注），连按两次 `x` 取消，按 `s` 设置执行默认项和路由策略，`r` 刷新配额，`?` 查看全部快捷键。用 `--plain` 打开经典看板，`--once --json` 输出快照，`--follow [TASK_ID]` 跟踪事件。
