@@ -28,7 +28,6 @@ for directory in (MCP_DIR, HERE):
     if str(directory) not in sys.path:
         sys.path.insert(0, str(directory))
 
-import agy_conversations
 import analytics
 import telemetry
 import v2_store as store
@@ -65,7 +64,6 @@ class MonitorBackend:
     def __init__(self, state_dir: Path, codex_home: Path):
         self.state_dir = state_dir.expanduser().absolute()
         self.codex_home = codex_home.expanduser().absolute()
-        self._resolver = agy_conversations.ConversationLinkResolver()
         self._closed = False
         self._refresh_started = False
 
@@ -77,7 +75,7 @@ class MonitorBackend:
         overrides = {
             "STATE_ROOT": state,
             "QUOTA_PATH": state / "quota.json", "SETTINGS_PATH": state / "settings.json",
-            "QUOTA_BOOTSTRAP_ATTEMPTED": True, "CONVERSATION_RESOLVER": self._resolver,
+            "QUOTA_BOOTSTRAP_ATTEMPTED": True,
             "QUOTA_STOPPING": threading.Event(), "QUOTA_REFRESH_IN_FLIGHT": None,
             # Service diagnostics must not write over the active terminal frame.
             "log_err": lambda _message: None,
@@ -117,7 +115,7 @@ class MonitorBackend:
                     stream_scope=stream_scope)
         if goal_id:
             args["goal_id"] = goal_id
-        elif task_id:
+        if task_id:
             args["task_id"] = task_id
         with self._call() as server:
             result, _ = server.handle_codex_monitor(args)
@@ -128,9 +126,10 @@ class MonitorBackend:
             result, _ = server.handle_codex_cancel(dict(round_id=round_id, exec_generation=exec_generation))
             return result
 
-    def save_feedback(self, round_id=None, *, goal_id=None, batch_excluded=None, quality=None,
-                      fail_cause=None, fit=None, excluded=None, note=None, expected_revisions=None):
+    def save_feedback(self, round_id=None, *, goal_id=None, batch_excluded=None, archived=None, expected_round_id=None,
+                      quality=None, fail_cause=None, fit=None, excluded=None, note=None, expected_revisions=None):
         updates = dict(round_id=round_id, goal_id=goal_id, batch_excluded=batch_excluded, quality=quality,
+                       archived=archived, expected_round_id=expected_round_id,
                        fail_cause=fail_cause, fit=fit, excluded=excluded, note=note, expected_revisions=expected_revisions)
         with self._call() as server:
             result, _ = server.handle_codex_feedback(dict(
@@ -516,7 +515,7 @@ class MonitorApp:
         self.interval = interval
         self.auto_quota = auto_quota and not demo
         self.quota_bootstrapped = False
-        self.initial_task = task_id
+        self.task_id = task_id
         self.goal_id = goal_id
         self.stream_scope = "goal"
         self.eval_round_id = None
@@ -594,13 +593,14 @@ class MonitorApp:
         return next((goal for goal in self.goals if ("goal", goal["goal_id"]) == key), None)
 
     def _poll_args(self):
-        detail = bool(self.goal_id or self.initial_task)
-        args = dict(limit=0 if detail else self.limit, include_archived=self.include_archived,
+        detail = bool(self.goal_id or self.task_id)
+        # A direct link or a shared session can lead to an archived goal.
+        args = dict(limit=0 if detail else self.limit, include_archived=detail or self.include_archived,
                     include_detail=detail, stream_scope=self.stream_scope)
         if self.goal_id:
             args["goal_id"] = self.goal_id
-        elif self.initial_task:
-            args["task_id"] = self.initial_task
+        if self.task_id:
+            args["task_id"] = self.task_id
         return args
 
     def refresh_sync(self):
@@ -612,10 +612,10 @@ class MonitorApp:
         if data.get("schema_version") != 2:
             self._notify("Expected a v2 monitor snapshot.")
             return
-        if self.initial_task:
-            self.initial_task = None
+        if self.task_id and not self.goal_id:
             self.goal_id = (data.get("selected_goal") or {}).get("goal_id")
             if not self.goal_id:
+                self.task_id = None
                 self._notify("Task not found.")
                 self._invalidate()
                 return
@@ -628,8 +628,10 @@ class MonitorApp:
             self.received = True
             self._retain_selection(old_rows)
         self.active_count = data.get("active_count", self.active_count)
-        self.total = data.get("total", self.total if detail_only else len(self.goals))
         self.archived_count = data.get("archived_count", self.archived_count)
+        self.total = data.get("total", len(self.goals))
+        if detail_only and not self.include_archived:
+            self.total -= self.archived_count
         self.analytics = data.get("analytics", self.analytics)
         self.telemetry_dir = data.get("telemetry_dir") or self.telemetry_dir
         if (data.get("quota") or {}).get("windows"):
@@ -648,8 +650,7 @@ class MonitorApp:
                 self.detail_received_at = self.now
                 if detail_only:
                     if selected:
-                        index = next((i for i, g in enumerate(self.goals) if g["goal_id"] == self.goal_id), len(self.goals))
-                        self.goals[index:index+1] = [selected]
+                        self._update_goal(selected)
                         if self._direct_detail and not live(selected):
                             self.expanded_projects.add(project_name(selected))
                     self._direct_detail = False
@@ -659,6 +660,11 @@ class MonitorApp:
             self.quota_bootstrapped = True
             if self.quota is None:
                 self._refresh_quota()
+
+    def _update_goal(self, goal):
+        index = next((i for i, g in enumerate(self.goals) if g["goal_id"] == goal["goal_id"]), len(self.goals))
+        hidden = goal["archived"] and not self.include_archived
+        self.goals[index:index+1] = [] if hidden else [goal]
 
     def _request(self, kind, **args):
         self.requests.append(Request(kind, args, self._generation))
@@ -702,11 +708,15 @@ class MonitorApp:
                 self._notify(str(error or result.get("message") or "Cancellation failed."))
         elif kind == "feedback":
             self.feedback_pending = False
+            archive = "archived" in request.args
             if self.draft:
                 self.draft.saving = False
             if not error and result and result.get("goal_summary"):
                 goal = result["goal_summary"]
-                self.goals = [goal if g["goal_id"] == goal["goal_id"] else g for g in self.goals]
+                previous = self._selectable() if archive and not self.goal_id else None
+                self._update_goal(goal)
+                if previous is not None:
+                    self._retain_selection(previous)
                 if self.goal_id == goal["goal_id"]:
                     self.selected_goal = goal
                     if self.detail:
@@ -716,9 +726,14 @@ class MonitorApp:
                 if "note" in request.args:
                     self.draft = None
                 self._invalidate()
-                self._notify("Feedback saved.")
+                if archive:
+                    self._notify("Goal archived." if goal["archived"] else "Goal restored.")
+                else:
+                    self._notify("Feedback saved.")
             else:
-                self._notify(f"Could not save evaluation: {error or 'Try again.'}")
+                action = "update goal archive" if archive else "save evaluation"
+                self._notify(f"Could not {action}: {error or 'Try again.'}")
+                self._invalidate()
         elif kind == "settings":
             self.settings_saving = False
             if error:
@@ -794,6 +809,7 @@ class MonitorApp:
                 self.expanded_projects.add(value)
         else:
             self.goal_id = value
+            self.task_id = None
             self.selected_goal = self.detail = self.eval_round_id = self.prompt_round = None
             self.stream_scope = "goal"
             self.stream_filter = "All"
@@ -810,7 +826,7 @@ class MonitorApp:
         if self.subview:
             self._set_subview(None)
         elif self.goal_id:
-            self.goal_id = self.selected_goal = self.detail = None
+            self.goal_id = self.task_id = self.selected_goal = self.detail = None
             self.stream_scope = "goal"
             self.eval_round_id = None
             self.prompt_round = None
@@ -1223,6 +1239,14 @@ class MonitorApp:
                 self._cancel()
         elif key == "e" and (self.goal_id or self.view == "goals"):
             self._edit()
+        elif key == "A" and (self.goal_id or self.view == "goals"):
+            self.confirm = None
+            goal = self._goal()
+            if live(goal):
+                self._notify("Wait for the running round to finish before archiving this goal.")
+            elif goal:
+                self._feedback(goal_id=goal["goal_id"], archived=not goal["archived"],
+                               expected_round_id=goal["latest_round"]["round_id"])
         elif self.layer == 2:
             self._detail_key(key)
         else:
@@ -1232,7 +1256,7 @@ class MonitorApp:
         if key in ("1", "2", "tab", "shift-tab"):
             self.view = "goals" if key == "1" or (key != "2" and self.view == "analytics") else "analytics"
             self.confirm = None
-        elif key == "a":
+        elif key == "a" and self.view == "goals":
             self.include_archived = not self.include_archived
             self.confirm = None
             self._invalidate()
@@ -1369,7 +1393,8 @@ class MonitorApp:
                        for name, key in zip(names, FILTERS)]
             if self.active_count:
                 choices[1] = style("●", "36", color) + choices[1]
-            archive = style(f"[Archived: on ({self.archived_count})]", "2", color) if self.include_archived else ""
+            archive = style(f"[a] {'Hide' if self.include_archived else 'Show'} archived ({self.archived_count})",
+                            "2", color) if self.include_archived or self.archived_count else ""
             filters = " · ".join(choices)
             if archive and display_width(filters + "  " + archive) > width:
                 filters = " ".join(choices)
@@ -1385,6 +1410,8 @@ class MonitorApp:
         status = status_key(goal)
         icon, hue = STATUS.get(status, ("·", "2"))
         name = text(goal["title"] or goal["goal_id"])
+        if goal["archived"]:
+            name = "[Archived] " + name
         title = ("▸ " if selected else "  ") + style(icon, hue, color) + " " + style(name, "1;7" if selected else "1", color)
         if goal["round_count"] > 1:
             title += f" {goal['round_count']}r"
@@ -1717,12 +1744,13 @@ class MonitorApp:
         status = status_key(task)
         icon, hue = STATUS.get(status, ("·", "2"))
         state = style(f"{icon} {text(status).capitalize()}", hue, color)
-        cancel = self._cancel_label(task, color, compact=width < 65)
+        action = (self._cancel_label(task, color, compact=width < 65) if live(task)
+                  else "[Archived] [A] Restore" if task["archived"] else "[A] Archive")
         heading = style("← [Esc] Back", "36", color) + "  " + style(title, "1", color)
         if self.refreshing_quota:
             heading = sides(heading, style("Refreshing…", "33", color), width)
         return [heading,
-                sides(style(text(self.goal_id), "2", color) + " · " + state, cancel, width)]
+                sides(style(text(self.goal_id), "2", color) + " · " + state, action, width)]
 
     def _detail_screen(self, width, page, color):
         task = self._goal()
@@ -1923,12 +1951,13 @@ class MonitorApp:
         sections = {
             "Navigation": ("↑/↓ or j/k  Move or scroll", "PgUp/PgDn · Home/End  Jump",
                            "Enter/Space  Open or toggle", "Esc/Backspace  Back · q  Quit"),
-            "Views/Filters": ("1/2 or Tab  Goals / Analytics", "←/→ or f  Goal filter · a  Archived",
+            "Views/Filters": ("1/2 or Tab  Goals / Analytics", "←/→ or f  Goal filter · a  Show/hide archived goals",
                               "1–5 or Tab  Detail section", "[ / ]  Prompt or evaluation attempt · c  Stream filter"),
             "Reading": ("p  Full prompt · l  Full stream", "m  Formatted/Raw · y  Copy prompt",
                         "/  Search · n/N  Next/previous match", "Space/Enter  Toggle item · o  Toggle all",
                         "In stream preview, ←/→ selects an item"),
             "Actions": ("x  Cancel · x or Enter again within 4s", "e  Evaluate · n  Note · x  Exclude",
+                        "A  Archive or restore a goal without changing statistics",
                         "g  Shared goal · t  Toggle stream scope",
                         "s  Settings and quota · r  Refresh quota",
                         "In Settings, ←/→ selects effort · a toggles a row · i removes a rule", "?  Help"),
@@ -1996,8 +2025,14 @@ class MonitorApp:
             footer = "[Tab] Sections  [p] Prompt  [l] Stream  [e] Evaluate  [s] Settings  [?] Help"
         else:
             header = self._masthead(width, color)
-            footer = ("[↑↓] Move  [Enter] Open  [←→] Filter  [e] Evaluate  [s] Settings  [?] Help"
-                      if self.view == "goals" else "[↑↓] Scroll  [1] Goals  [s] Settings  [?] Help")
+            if self.view == "goals":
+                goal = self._goal()
+                footer = "[↑↓] Move [Enter] Open [←→] Filter"
+                if goal and not live(goal):
+                    footer += " [A] Restore" if goal["archived"] else " [A] Archive"
+                footer += " [e] Review [s] Settings [?] Help"
+            else:
+                footer = "[↑↓] Scroll  [1] Goals  [s] Settings  [?] Help"
         if self.notice and len(header) < height - 1:
             header.append(style(self.notice, "33", color))
         if height <= len(header):

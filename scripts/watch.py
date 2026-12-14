@@ -39,18 +39,22 @@ def object_value(value):
     return value if isinstance(value, dict) else {}
 
 
-def scan_tasks(root, *, all_rounds=False):
-    """One row per goal by default. Shared sessions may contain several goals."""
+def scan_tasks(root, *, all_rounds=False, task_id=None):
+    """Yield each goal's latest matching round, or all rounds for event following."""
     root = Path(root)
     with closing(v2_store.open_db(root)) as conn:
         goals = v2_projection.list_projected_goals(conn)
     for goal in reversed(goals):
-        for row in reversed(goal["rounds"] if all_rounds else [goal["latest_round"]]):
+        for row in reversed(goal["rounds"]):
+            if task_id and row["task_id"] != task_id:
+                continue
             yield v2_store.v2_tasks_root(root) / row["task_id"], dict(
                 row, title=goal["title"], project=goal["project"], goal_status=goal["goal_status"],
-                status_reason=goal["status_reason"], round_count=goal["round_count"],
+                status_reason=goal["status_reason"], round_count=goal["round_count"], archived=goal["archived"],
                 stop_kind=goal["stop_kind"], stop_reason=goal["stop_reason"],
                 alive=row["exec_status"] in LIVE_STATUSES)
+            if not all_rounds:
+                break
 
 
 def recency(task):
@@ -161,8 +165,8 @@ def task_view(task, now):
                 worktree_branch=object_value(task.get("worktree_info")).get("branch"))
 
 
-def task_rows(root):
-    return sorted(scan_tasks(root), key=lambda row: (row[1]["alive"], recency(row[1])), reverse=True)
+def task_rows(root, *, task_id=None):
+    return sorted(scan_tasks(root, task_id=task_id), key=lambda row: (row[1]["alive"], recency(row[1])), reverse=True)
 
 
 def event_clock(value, fallback=None, *, local=False):
@@ -187,6 +191,8 @@ def render_frame(tasks, active_count, total, color):
         icon = "●" if active else ICONS.get(status, "·")
         label = paint(f"{icon} {status.upper()}", "36" if active else "2", color)
         title = f"{label}  {clean(task['task_id'])}  r{task['task_seq']} · {clean(task['title'] or task['goal_id'])}"
+        if task.get("archived"):
+            title += " [Archived]"
         duration = clock(task["elapsed_seconds"])
         if active:
             lines += [f"{title}  {duration}", f"  {model_line(task)}"]
@@ -416,8 +422,9 @@ def follow(args, color):
 
 def dashboard(args, color, tty):
     while True:
-        rows = [t for _, t in task_rows(args.state_dir)
-                if (not args.goal or args.goal == t["goal_id"]) and (not args.task or args.task == t["task_id"])]
+        rows = [t for _, t in task_rows(args.state_dir, task_id=args.task)
+                if (args.include_archived or args.goal or args.task or not t["archived"])
+                and (not args.goal or args.goal == t["goal_id"])]
         active = sum(task["alive"] for task in rows)
         now = time.time()
         visible = [task for task in rows if not args.active_only or task["alive"]]
@@ -456,7 +463,7 @@ def main():
     target.add_argument("--goal", metavar="GOAL_ID")
     target.add_argument("--task", metavar="TASK_ID", help="Open the named session in the TUI")
     parser.add_argument("--view", choices=("goals", "tasks", "analytics"), default="goals", help="Initial TUI view")
-    parser.add_argument("--include-archived", action="store_true", help="Show archived sessions in the TUI")
+    parser.add_argument("--include-archived", action="store_true", help="Include manually archived goals in the list")
     parser.add_argument("--local-time", action="store_true", help="Use local event times in --follow")
     args = parser.parse_args()
     if ((args.interval is not None and (not math.isfinite(args.interval) or args.interval <= 0))

@@ -336,7 +336,6 @@ def run(args):
             ("mcp/v2_projection.py", install_dir / "v2_projection.py", 0o644),
             ("mcp/v2_routing.py", install_dir / "v2_routing.py", 0o644),
             ("mcp/telemetry.py", install_dir / "telemetry.py", 0o644),
-            ("mcp/agy_conversations.py", install_dir / "agy_conversations.py", 0o644),
             ("mcp/castor_platform.py", install_dir / "castor_platform.py", 0o644),
             ("mcp/windows_process.py", install_dir / "windows_process.py", 0o644),
             ("scripts/analytics.py", install_dir / "analytics.py", 0o755),
@@ -370,6 +369,12 @@ def run(args):
     if not args.uninstall:
         for artifact in artifacts:
             install_artifact(*artifact, args.dry_run)
+        # The old conversation archive resolver was installed alongside the server.
+        obsolete = install_dir / "agy_conversations.py"
+        if obsolete.is_file() or obsolete.is_symlink():
+            print(f"Remove {obsolete}")
+            if not args.dry_run:
+                obsolete.unlink()
 
     write_config_update(config_path, raw_config, updated_config, args.dry_run)
     write_config_update(hooks_path, raw_hooks, updated_hooks, args.dry_run)

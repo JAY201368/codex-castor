@@ -267,23 +267,24 @@ py -3 scripts/install.py --install-statusline</code></pre>
           <article>
             <h3>Codex Monitor MCP App</h3>
             <p>Open <code>ui://codex-castor/monitor.html</code> via <code>codex_monitor</code> in the Antigravity side panel or full-page view. It refreshes via <code>tools/call</code> every 1s while active and every 8s when idle.</p>
-            <p><strong>Goals</strong> shows total tokens, duration, rounds and sessions per Goal. Select a round to see its configuration, prompt, activity and review, rate quality or model fit, or open its session. You can exclude one round or all rounds of a Goal.</p>
+            <p><strong>Goals</strong> shows total tokens, duration, rounds and sessions per Goal. Select a round to see its configuration, prompt, activity and review, rate quality or model fit, or open its session. Goal details let you exclude one round or all rounds from statistics and future examples.</p>
+            <p>When no round is running, click <strong>Archive</strong> on the card to hide it. Use <strong>Archived</strong> → <strong>Restore</strong> to bring it back, or start another round. Goal archiving only affects list visibility and works independently of Gemini conversations. Goals hidden solely because their conversations were archived reappear after the upgrade.</p>
             <p><strong>Analytics</strong> shows known token use, judged outcomes and fit by task, model and effort. Open and abandoned Goals stay out of quality comparisons.</p>
           </article>
           <article>
             <h3>Zero-Token Wakeup Hook</h3>
-            <p>The <code>PreInvocation</code> hook displays each finished round’s model, effort, duration and token count. It does not collect user replies.</p>
+            <p>The <code>PreInvocation</code> hook reads background wakeups in the current transcript and displays each finished round’s model, effort, duration and token count. It does not collect user replies.</p>
             <p class="catalog-links"><code>scripts/hook.py</code></p>
           </article>
           <article>
             <h3>Terminal Watcher &amp; CLI Status Line</h3>
-            <p>Run <code>python3 scripts/watch.py</code> for a live terminal dashboard or add <code>--follow [TASK_ID]</code> to follow activity. Use <code>--install-statusline</code> to stack active tasks below Antigravity CLI’s built-in status bar. The status line stays silent when idle.</p>
+            <p>Run <code>python3 scripts/watch.py</code> for a live terminal dashboard or add <code>--follow [TASK_ID]</code> to follow activity. In Goals, <code>a</code> shows or hides archived Goals and <code>A</code> archives or restores the selection. Use <code>--install-statusline</code> to stack active tasks below Antigravity CLI’s built-in status bar. The status line stays silent when idle.</p>
             <p class="catalog-links"><code>scripts/watch.py</code> <code>scripts/statusline.py</code></p>
           </article>
         </div>
         <div class="monitor-gallery">
           <figure class="plate-frame">
-            <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1658" alt="Codex Monitor Goals view in Antigravity" loading="lazy">
+            <img class="screenshot-frame" src="assets/monitor-tasks-light.png" width="1920" height="1650" alt="Codex Monitor Goals view in Antigravity" loading="lazy">
             <figcaption><strong>Goals view</strong> tracks progress and quota. Each round links to its own session.</figcaption>
           </figure>
           <figure class="plate-frame">
@@ -652,7 +653,8 @@ py -3 scripts/install.py --install-statusline</code></pre>
           </article>
           <article class="ledger-panel" id="tool-feedback">
             <header class="instrument-title"><h3>codex_feedback</h3><span class="mode off">background: off</span></header>
-            <p>People can use Monitor to mark quality, rate model fit, leave a note or exclude a round from comparisons and future examples. Gemini never calls this tool. Fit feedback informs future choices without automatically changing routes.</p>
+            <p>People can use Monitor to mark quality, rate model fit, leave a note or exclude one round or all rounds of a Goal from comparisons and future examples. Gemini never calls this tool. Fit feedback informs future choices without automatically changing routes.</p>
+            <p>To archive or restore a Goal, Monitor sends a separate request with <code>goal_id</code>, <code>archived</code> (<code>true</code> or <code>false</code>) and <code>expected_round_id</code> (the latest round ID). This leaves statistics and future examples unchanged.</p>
             <div class="ledger-content">
               <div class="sample" data-copy-block>
                 <div class="sample-heading"><strong id="sample-title-feedback-call">Example call</strong><button type="button" class="copy-button" aria-describedby="sample-title-feedback-call" data-copy-command data-copied-label="Copied ✓" data-manual-label="Selected · copy it manually" hidden>Copy</button></div>
@@ -802,6 +804,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
                   <tr><th scope="row"><code>goal_id / task_id / round_id</code></th><td>Select a Goal, session or round. Without a round ID, the latest matching round is selected.</td></tr>
                   <tr><th scope="row"><code>limit</code></th><td>Maximum number of Goals to list. Default is 20.</td></tr>
                   <tr><th scope="row"><code>include_detail</code></th><td>Return <code>goal_detail</code> for the selected Goal.</td></tr>
+                  <tr><th scope="row"><code>include_archived / archived_only</code></th><td>Archived Goals are hidden by default. Use <code>include_archived=true</code> to include them or <code>archived_only=true</code> to list archived Goals alone.</td></tr>
                   <tr><th scope="row"><code>stream_scope</code></th><td>Show messages for the whole <code>goal</code> (default), the selected <code>round</code> or its <code>session</code> in session order across Goals.</td></tr>
                   <tr><th scope="row"><code>refresh_quota</code></th><td>Optional boolean, default <code>false</code>. Set to <code>true</code> to request a live refresh of the 5h/7d Codex quota.</td></tr>
                 </tbody>
@@ -908,7 +911,7 @@ py -3 scripts/install.py --install-statusline</code></pre>
               <text class="blue-text" x="372" y="316">Separate Git checkout</text>
             </g>
           </svg>
-          <figcaption><code>settings.json</code> stores default <code>fast_mode</code> and <code>permission_mode</code>. <code>hook_state/</code> stores each conversation’s transcript cursor and pending rounds. The task ledger also keeps <code>stderr-r1.log</code> and rework files such as <code>prompt-r2.md</code>. Set <code>CODEX_CASTOR_STATE_DIR</code> to move the runtime root and <code>CODEX_BIN</code> to select the local Codex executable. Check both the outer task status and <code>report.status</code> before accepting or resuming.</figcaption>
+          <figcaption><code>settings.json</code> stores default <code>fast_mode</code> and <code>permission_mode</code>. <code>hook_state/</code> stores each conversation’s transcript cursor and announced wakeups. The task ledger also keeps <code>stderr-r1.log</code> and rework files such as <code>prompt-r2.md</code>. Set <code>CODEX_CASTOR_STATE_DIR</code> to move the runtime root and <code>CODEX_BIN</code> to select the local Codex executable. Check both the outer task status and <code>report.status</code> before accepting or resuming.</figcaption>
         </figure>
         <div class="catalog">
           <article>

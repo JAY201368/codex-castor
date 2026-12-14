@@ -136,6 +136,73 @@ class LedgerTests(CoreTest):
             self.assertEqual(projection.get_projected_goal(other, r["goal_id"]), self.goal(r))
             self.assertEqual(other.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_upgrade_preserves_legacy_links_without_using_them(self):
+        row = self.completed()
+        self.review(row)
+        before = self.goal(row)
+        self.db.executescript("""
+            DROP TABLE goal_archives;
+            DROP TRIGGER immutable_settlement;
+            ALTER TABLE rounds ADD COLUMN conversation_id TEXT;
+            UPDATE rounds SET conversation_id='old-chat';
+            CREATE TRIGGER protect_settlement BEFORE UPDATE OF exec_status ON rounds
+                BEGIN SELECT RAISE(ABORT,'already settled'); END;
+        """)
+        with closing(store.open_db(self.root)) as db:
+            self.assertEqual(projection.get_projected_goal(db, row["goal_id"]), before)
+            self.assertFalse(before["archived"])
+            self.assertEqual(db.execute("SELECT conversation_id FROM rounds").fetchone()[0], "old-chat")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE rounds SET conversation_id='changed'")
+            store.set_goal_archived(db, goal_id=row["goal_id"], expected_round_id=row["round_id"], archived=True)
+        self.assertTrue(self.goal(row)["archived"])
+
+    def test_archiving_follows_the_last_seen_goal_round_only(self):
+        first = self.completed(task_id="shared")
+        gid = first["goal_id"]
+        self.review(first, "accept_phase")
+
+        def archive(row, value=True):
+            store.set_goal_archived(self.db, goal_id=gid, expected_round_id=row["round_id"], archived=value)
+
+        with self.error("INVALID_ARGUMENT"):
+            archive(first, 1)
+        with self.error("GOAL_NOT_FOUND"):
+            store.set_goal_archived(self.db, goal_id="missing", expected_round_id=first["round_id"], archived=True)
+        archive(first)
+        archive(first)
+        peer = self.completed(kind="resume", task_id="shared")
+        self.assertTrue(self.goal(first)["archived"])
+        self.assertFalse(self.goal(peer)["archived"])
+        with self.error("STALE_ROUND"):
+            archive(peer)
+        with closing(store.open_db(self.root)) as other:
+            self.assertTrue(projection.get_projected_goal(other, gid)["archived"])
+            visible, = projection.list_projected_goals(other, include_archived=False)
+            self.assertEqual(visible["goal_id"], peer["goal_id"])
+            self.assertEqual(visible["shared_session_goals"][0]["goal_id"], gid)
+
+        second = self.admit(self.route(intent="continue", goal_id=gid))
+        self.assertFalse(self.goal(second)["archived"])
+        with self.error("ROUND_ACTIVE"):
+            archive(second)
+        store.mark_round_running(self.db, second["round_id"])
+        with self.error("ROUND_ACTIVE"):
+            archive(second)
+        store.settle_round(self.db, second["round_id"], exec_status="completed")
+        with self.error("STALE_ROUND"):
+            archive(first)
+        self.assertFalse(self.goal(second)["archived"])
+        archive(second)
+        with self.error("STALE_ROUND"):
+            archive(first, False)
+        self.assertTrue(self.goal(second)["archived"])
+        self.assertEqual(self.count("goal_archives"), 1)
+        archive(second, False)
+        archive(second, False)
+        self.assertFalse(self.goal(second)["archived"])
+        self.assertEqual(self.count("goal_archives"), 0)
+
     @unittest.skipUnless(shutil.which("git"), "Git unavailable")
     def test_repository_common_dir_and_subdirectory(self):
         def git(*args):
@@ -813,23 +880,28 @@ class ProjectionTests(CoreTest):
         a = self.completed(usage=None)
         b = self.completed()
         self.review(b)
-        self.assertEqual(store.link_round_conversation(self.db, a["task_id"], "archived"), 1)
-        self.assertEqual(store.link_round_conversation(self.db, a["round_id"], "other"), 0)
+        self.human(b, note="Keep this example")
+        history = self.route()["history"]
+        self.assertEqual([case["goal_id"] for case in history], [b["goal_id"]])
+        analytics = projection.compute_v2_analytics(self.db)
+        paths = projection.export_v2_artifacts(self.db, self.root)
+        snapshot = {k: Path(v).read_bytes() for k, v in paths.items()}
+        for row in (a, b):
+            original = self.goal(row)
+            store.set_goal_archived(self.db, goal_id=row["goal_id"], expected_round_id=row["round_id"], archived=True)
+            self.assertEqual(self.goal(row), dict(original, archived=True))
         before = self.db.total_changes
         self.assertEqual(projection.list_pending_reviews(self.db)[0]["round_id"], a["round_id"])
-        self.assertEqual([case["goal_id"] for case in self.route()["history"]], [b["goal_id"]])
-        visible = projection.list_projected_goals(self.db, include_archived=False,
-                                                  is_archived_fn=lambda key: key == "archived")
-        self.assertEqual([g["goal_id"] for g in visible], [b["goal_id"]])
-        paths = projection.export_v2_artifacts(self.db, self.root)
-        self.assertEqual(self.db.total_changes, before + 1)
-        snapshot = {k: Path(v).read_bytes() for k, v in paths.items()}
+        self.assertEqual(projection.list_projected_goals(self.db, include_archived=False), [])
+        self.assertEqual(projection.compute_v2_analytics(self.db), analytics)
+        projection.export_v2_artifacts(self.db, self.root)
+        self.assertEqual(self.db.total_changes, before)
+        self.assertEqual(self.route()["history"], history)
         self.assertIn(b"delivered_count", snapshot["report"])
         self.assertIsNone(json.loads(snapshot["jsonl"].splitlines()[0])["total_tokens"])
         with Path(paths["csv"]).open(encoding="utf-8", newline="") as stream:
             self.assertEqual([row["total_tokens"] for row in csv.DictReader(stream)], ["", "30"])
         self.assertFalse((self.root / "telemetry.jsonl").exists())
-        projection.export_v2_artifacts(self.db, self.root)
         self.assertEqual(snapshot, {k: Path(v).read_bytes() for k, v in paths.items()})
 
 

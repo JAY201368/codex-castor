@@ -67,7 +67,6 @@ class ScriptTests(unittest.TestCase):
             **{self.install_dir / name: ROOT / "mcp" / name
                for name in ("v2_store.py", "v2_projection.py", "v2_routing.py")},
             self.install_dir / "telemetry.py": ROOT / "mcp" / "telemetry.py",
-            self.install_dir / "agy_conversations.py": ROOT / "mcp" / "agy_conversations.py",
             self.install_dir / "castor_platform.py": ROOT / "mcp" / "castor_platform.py",
             self.install_dir / "windows_process.py": ROOT / "mcp" / "windows_process.py",
             self.install_dir / "analytics.py": ROOT / "scripts" / "analytics.py",
@@ -187,7 +186,6 @@ class ScriptTests(unittest.TestCase):
         if not WINDOWS:
             self.assertEqual((self.install_dir / "server.py").stat().st_mode & 0o777, 0o755)
             self.assertEqual((self.install_dir / "telemetry.py").stat().st_mode & 0o777, 0o644)
-            self.assertEqual((self.install_dir / "agy_conversations.py").stat().st_mode & 0o777, 0o644)
             for filename in ("composer_bridge.py", "composer_widget.js"):
                 self.assertEqual((self.install_dir / filename).stat().st_mode & 0o777, 0o644)
             self.assertEqual(analytics.stat().st_mode & 0o777, 0o755)
@@ -564,9 +562,19 @@ Use the `codex-orchestrator` skill and `codex-castor` MCP server for implementat
         self.assertFalse(self.state.exists())
         self.assertFalse(Path(self.env["CODEX_CASTOR_STATE_DIR"]).exists())
 
-    def test_doctor_requires_composer_and_conversation_runtime_files(self):
+    def test_upgrade_retires_old_conversation_resolver(self):
+        self.install_dir.mkdir(parents=True)
+        obsolete = self.install_dir / "agy_conversations.py"
+        obsolete.write_text("# previous install", encoding="utf-8")
+        self.run_script(INSTALL, "--dry-run")
+        self.assertTrue(obsolete.exists())
         self.run_script(INSTALL)
-        for filename in ("composer_bridge.py", "composer_widget.js", "agy_conversations.py",
+        self.assertFalse(obsolete.exists())
+        self.assertEqual(self.doctor()["installed_files"]["status"], "PASS")
+
+    def test_doctor_requires_composer_and_v2_runtime_files(self):
+        self.run_script(INSTALL)
+        for filename in ("composer_bridge.py", "composer_widget.js",
                          "v2_store.py", "v2_projection.py", "v2_routing.py"):
             with self.subTest(filename=filename):
                 target = self.install_dir / filename

@@ -100,12 +100,12 @@ py -3 scripts/install.py --install-statusline
 
 <br>
 
-- **升级：** 拉取最新代码（或下载 [Release 压缩包](https://github.com/JAY201368/codex-castor/releases/latest)）后重新执行 `./scripts/install.sh`（Windows 上运行 `py -3 scripts/install.py`）。已启用状态栏时加上 `--install-statusline`；仅在需要覆盖已有自定义状态栏时再加 `--force-statusline`。重启 Antigravity 即可加载更新后的工具和编排规则，首次打开旧版 v2 账本时，Castor 在一个事务内升级验收记录，保留历史和修订关系。
+- **升级：** 拉取最新代码（或下载 [Release 压缩包](https://github.com/JAY201368/codex-castor/releases/latest)）后重新执行 `./scripts/install.sh`（Windows 上运行 `py -3 scripts/install.py`）。已启用状态栏时加上 `--install-statusline`；仅在需要覆盖已有自定义状态栏时再加 `--force-statusline`。重启 Antigravity 即可加载更新后的工具和编排规则，首次打开旧版 v2 账本时，Castor 在一个事务内升级验收记录，保留历史和修订关系。此前仅因 Gemini 对话归档而隐藏的目标会在升级后重新显示。
 - **常用参数：** `--symlink`（链接到本地仓库开发；Windows 上需开启开发人员模式或符号链接权限）、`--gemini-dir PATH`、`--python PATH`、`--codex-bin PATH`、`--skip-gemini-md`、`--dry-run`。自定义了目录时给 `doctor.py` 传入相同 `--gemini-dir`，加 `--json` 可输出机器可读诊断。
 - **钩子备份：** 安装器将 `PreInvocation` 钩子合并进 `~/.gemini/config/hooks.json`，改动已有文件前自动备份为 `hooks.json.bak`。
 - **卸载：** 执行 `python3 scripts/install.py --uninstall`（Windows 用 `py -3`）。仅在希望一并清空历史状态与统计数据时追加 `--purge-state`。
 
-**在 macOS 或 Linux 上手动接入：** 将 [`config/mcp_config.example.json`](config/mcp_config.example.json) 中的 `codex-castor` 条目合并到 `~/.gemini/config/mcp_config.json`，把 `command` 指向 Python 3.9+、参数指向 `mcp/server.py` 的绝对路径。保持 `v2_store.py`、`v2_projection.py`、`v2_routing.py`、`telemetry.py`、`agy_conversations.py`、`castor_platform.py`、`windows_process.py`、`composer_bridge.py`、`composer_widget.js`、`report.schema.json` 与 `monitor.html` 同目录（安装副本还需同目录放置 `analytics.py`、`watch.py`、`watch_tui.py` 与可执行的 `hook.py`）。设置 `CODEX_BIN` 指向 Codex 可执行文件，将 [`skills/codex-orchestrator/SKILL.md`](skills/codex-orchestrator/SKILL.md) 装入 `~/.gemini/config/skills/codex-orchestrator/SKILL.md`，并将 [`config/GEMINI.md`](config/GEMINI.md) 合并到 `~/.gemini/GEMINI.md`。
+**在 macOS 或 Linux 上手动接入：** 将 [`config/mcp_config.example.json`](config/mcp_config.example.json) 中的 `codex-castor` 条目合并到 `~/.gemini/config/mcp_config.json`，把 `command` 指向 Python 3.9+、参数指向 `mcp/server.py` 的绝对路径。保持 `v2_store.py`、`v2_projection.py`、`v2_routing.py`、`telemetry.py`、`castor_platform.py`、`windows_process.py`、`composer_bridge.py`、`composer_widget.js`、`report.schema.json` 与 `monitor.html` 同目录（安装副本还需同目录放置 `analytics.py`、`watch.py`、`watch_tui.py` 与可执行的 `hook.py`）。设置 `CODEX_BIN` 指向 Codex 可执行文件，将 [`skills/codex-orchestrator/SKILL.md`](skills/codex-orchestrator/SKILL.md) 装入 `~/.gemini/config/skills/codex-orchestrator/SKILL.md`，并将 [`config/GEMINI.md`](config/GEMINI.md) 合并到 `~/.gemini/GEMINI.md`。
 
 将以下条目合并到 `~/.gemini/config/hooks.json` 并替换为绝对路径：
 
@@ -135,10 +135,11 @@ py -3 scripts/install.py --install-statusline
 
 - **Antigravity 输入栏组件**（`mcp/composer_widget.js`、`mcp/composer_bridge.py`）：在聊天输入框的模型选择器旁注入原生入口，一键查看 **5h / 7d Codex 剩余限额**、开关 **Fast 模式**、切换默认**权限策略**（`full_access`、`approve_for_me`、`workspace_write`、`read_only`）。
 - **Codex Monitor 监控面板**（`ui://codex-castor/monitor.html`）：通过 `codex_monitor` 在 Antigravity 侧栏或整页打开；运行中每 1 秒刷新，空闲时每 8 秒刷新。
-  - **Goals（目标）** 汇总每个目标的 Token 用量、耗时、轮数和会话数。选中一轮（**Round**）即可查看其配置、提示词、执行过程和验收记录，取消正在运行的轮次，或评价质量（**Pass/Fail**）与档位（**Under/Right/Overkill**）。可从统计和经验检索中排除单轮或目标下的全部轮次。打开任一轮所属的会话（**Session**），就能按时间顺序查看各目标的消息，目标切换会话后仍可回看早期会话。
+  - **Goals（目标）** 汇总每个目标的 Token 用量、耗时、轮数和会话数。选中一轮（**Round**）即可查看其配置、提示词、执行过程和验收记录，取消正在运行的轮次，或评价质量（**Pass/Fail**）与档位（**Under/Right/Overkill**）。在目标详情中，可从统计和经验检索中排除单轮或全部轮次。打开任一轮所属的会话（**Session**），就能按时间顺序查看各目标的消息，目标切换会话后仍可回看早期会话。
+  - 没有轮次在运行时，点击目标卡片上的 **Archive（归档）** 即可从默认列表隐藏该目标。切到 **Archived** 后点击 **Restore** 即可恢复。再次派发新一轮时，目标也会自动重新显示。目标归档与 Gemini 对话归档相互独立，只影响列表可见性，不改变目标状态、统计或经验检索结果。
   - **Analytics（分析）** 展示交付数、首次通过率、返修率、档位过高的评价占比、已知 Token 用量和目标成本中位数。矩阵按任务类型、复杂度、模型和推理强度分组。观察项列出规格缺口、返修情况和尚未使用的型号，供你排查问题，不控制执行。
-- **零开销唤醒钩子**（`scripts/hook.py`）自动关联对话与执行轮次，并通过 `metadata.user_markdown` 显示轮次、模型、推理强度、意图、返修次数、耗时与 Token，不记录用户回复。
-- **终端监控**。在终端运行 `python3 scripts/watch.py`，安装后可在任意目录运行 `python3 ~/.gemini/config/codex-castor/watch.py`。用 `--demo` 体验 v2 示例目标。按 `1`/`2` 切换目标与分析，方向键移动和筛选（`All`、`Active`、`Needs review`、`Unrated`），回车展开项目或打开目标详情。按 `p`/`l` 查看完整提示词与消息流，`/` 搜索，`e` 录入正交反馈（`Pass/Fail`、归因、`Under/Right/Overkill`、排除统计、备注），连按两次 `x` 取消，按 `s` 设置执行默认项和路由策略，`r` 刷新配额，`?` 查看全部快捷键。用 `--plain` 打开经典看板，`--once --json` 输出快照，`--follow [TASK_ID]` 跟踪事件。
+- **零开销唤醒钩子**（`scripts/hook.py`）读取当前对话中的后台唤醒消息，通过 `metadata.user_markdown` 显示轮次、模型、推理强度、意图、返修次数、耗时与 Token，不记录用户回复。
+- **终端监控**。在终端运行 `python3 scripts/watch.py`，安装后可在任意目录运行 `python3 ~/.gemini/config/codex-castor/watch.py`。用 `--demo` 体验 v2 示例目标。按 `1`/`2` 切换目标与分析，方向键移动和筛选（`All`、`Active`、`Needs review`、`Unrated`），回车展开项目或打开目标详情。在目标列表按 `a` 切换是否显示已归档目标，按 `A` 归档或恢复所选目标。按 `p`/`l` 查看完整提示词与消息流，`/` 搜索，`e` 录入正交反馈（`Pass/Fail`、归因、`Under/Right/Overkill`、排除统计、备注），连按两次 `x` 取消，按 `s` 设置执行默认项和路由策略，`r` 刷新配额，`?` 查看全部快捷键。用 `--plain` 打开经典看板，`--once --json` 输出快照，`--follow [TASK_ID]` 跟踪事件。
 - **Antigravity CLI 状态栏**。通过 `--install-statusline` 将活跃任务显示在 CLI 内置状态栏下方（`stack_with_default: true`，空闲时隐藏）。
 - **标准 MCP 进度通知**：传入 `_meta.progressToken` 可接收 `notifications/progress`，或通过 `logging/setLevel` 接收 `notifications/message`。
 
@@ -293,12 +294,12 @@ flowchart LR
 | `codex_dispatch` | `always` | `model` | `workdir`、`decision_id`、`operation_key`、`spec` 或 `spec_file`；可选 `title`、`scope_summary`、`task_id`、`model`、`reasoning_effort`、`selection_origin`、`override_reason`、`use_worktree`、`base_ref`、`permission_mode`、`fast_mode`、`delivery_group_id`。 | 按自洽 Markdown 规格接纳并启动新的后台执行轮次。 |
 | `codex_resume` | `always` | `model` | `decision_id`、`operation_key`、`task_id`（或 `session_id` + `workdir`）、`feedback` 或 `feedback_file`；可选 `scope_summary`、`model`、`reasoning_effort`、`selection_origin`、`override_reason`、`permission_mode`、`fast_mode`。 | 复用已有 Codex 会话执行继续、返修或新开独立 Goal（默认采用新路由推荐档位）。 |
 | `codex_review` | `off` | `model` | `round_id`、`action`（`accept_final`/`accept_phase`/`reject`/`block`）、`verification_result`。可选 `lesson`、`root_cause`、`severity`、`minor_fix_applied`、`expected_revision`。使用 `stop_goal` 时填写 `stop_reason`，可选 `stop_kind`。 | 记录 Gemini 的独立验收结论，也可明确终止未完成的目标。 |
-| `codex_feedback` | `off` | `app`（仅人类入口） | `round_id` 搭配 `quality`（`pass`/`fail`/`clear`）、`fail_cause`（`codex`/`spec`/`other`）、`fit`（`underpowered`/`right_sized`/`overkill`/`clear`）、`excluded`、`note`；或 `goal_id` + `batch_excluded`。 | 仅由 Codex Monitor（或本地 CLI/TUI）写入人工反馈和排除设置。 |
+| `codex_feedback` | `off` | `app`（仅人类入口） | `round_id` 搭配 `quality`（`pass`/`fail`/`clear`）、`fail_cause`（`codex`/`spec`/`other`）、`fit`（`underpowered`/`right_sized`/`overkill`/`clear`）、`excluded`、`note`。批量排除使用 `goal_id` + `batch_excluded`。归档或恢复时单独传入 `goal_id`、`archived`（`true`/`false`）和 `expected_round_id`（最新一轮 ID）。 | 在监控面板中提交人工反馈、设置排除范围或管理目标可见性。 |
 | `codex_settings` | `off` | `app`（仅人类入口） | 可选 `fast_mode`、`permission_mode`、`routing_policy`（`mode`、`families`、`models`）及用于检测并发修改的 `expected_policy_version`。 | 读取或更新共用设置，返回实时目录和允许的档位阶梯。 |
 | `codex_status` | `off` | `model`、`app` | 可选 `goal_id`、`task_id`、`round_id` 或 `limit`（默认 `20`）。 | 用户明确询问进度或事后排查时一次性查看 v2 Goal/Round 状态。 |
 | `codex_cancel` | `off` | `model`、`app` | `round_id`（推荐）或 `task_id`，可选 `exec_generation`。 | 按轮次与代次精准终止活动进程（不写入评价、不关闭 Goal、不排除统计）。 |
 | `codex_cleanup_worktree` | `off` | `model` | `round_id` 或 `task_id`；可选 `delete_branch`（`false`）、`force`（`false`）。 | 合并或放弃改动后移除托管 Git worktree。 |
-| `codex_monitor` | `off` | `model`、`app` | 可选 `goal_id`、`task_id`、`round_id`、`limit`（`20`）、`include_detail`、`include_archived`、`refresh_quota`、`stream_scope`（默认 `goal`，可选 `round` 或 `session`）。 | 打开 **Codex Monitor** 面板或获取快照。开启 `include_detail` 后可用 `round_id` 查看指定轮次或其所属会话，默认选取符合条件的最新一轮。 |
+| `codex_monitor` | `off` | `model`、`app` | 可选 `goal_id`、`task_id`、`round_id`、`limit`（`20`）、`include_detail`、`include_archived`、`archived_only`、`refresh_quota`、`stream_scope`（默认 `goal`，可选 `round` 或 `session`）。 | 打开 **Codex Monitor** 面板或获取快照。开启 `include_detail` 后可用 `round_id` 查看指定轮次或其所属会话，默认选取符合条件的最新一轮。`include_archived=true` 会一并列出已归档目标，`archived_only=true` 只列出已归档目标。 |
 
 ## 仓库组件
 
@@ -310,13 +311,13 @@ flowchart LR
 | [`mcp/server.py`](mcp/server.py) | 零依赖 stdio MCP 服务端，提供 10 项 v2 工具、子进程/worktree 管理、rollout 追踪、限额刷新与监控快照。 |
 | [`mcp/monitor.html`](mcp/monitor.html) | 独立单文件 MCP App（`ui://codex-castor/monitor.html`），包含目标概览、逐轮反馈、会话时间线与分层分析。 |
 | [`mcp/composer_widget.js`](mcp/composer_widget.js) · [`mcp/composer_bridge.py`](mcp/composer_bridge.py) | Antigravity 输入栏组件与本地桥接，提供 5h/7d 限额查看、Fast 模式开关与权限策略切换。 |
-| [`mcp/telemetry.py`](mcp/telemetry.py) · [`mcp/agy_conversations.py`](mcp/agy_conversations.py) | 共享提示词/事件流/原子写盘辅助工具，以及 Antigravity 对话归档关联解析器。 |
+| [`mcp/telemetry.py`](mcp/telemetry.py) | 提示词、事件流与原子写盘的共用工具。 |
 | [`mcp/report.schema.json`](mcp/report.schema.json) | 约束 Codex 最终交付报告的六字段 JSON Schema。 |
 | [`mcp/castor_platform.py`](mcp/castor_platform.py) · [`mcp/windows_process.py`](mcp/windows_process.py) | 跨平台路径/进程封装及 Windows 原生 Job Object 进程树清理。 |
 | [`skills/codex-orchestrator/SKILL.md`](skills/codex-orchestrator/SKILL.md) | Gemini 参考历史、撰写规格、独立验收和选择续接方式的编排规则。 |
 | [`config/mcp_config.example.json`](config/mcp_config.example.json) · [`config/GEMINI.md`](config/GEMINI.md) | 10 项工具的 Antigravity MCP 配置示例与全局角色分工协议。 |
 | [`scripts/install.py`](scripts/install.py) · [`scripts/install.sh`](scripts/install.sh) · [`scripts/doctor.py`](scripts/doctor.py) | 跨平台安装器、钩子合并、卸载与 v2 stdio 握手及可见性自检。 |
-| [`scripts/hook.py`](scripts/hook.py) · [`scripts/analytics.py`](scripts/analytics.py) | 零 Token `PreInvocation` 唤醒与对话关联钩子，以及 v2 命令行分析/反馈工具。 |
+| [`scripts/hook.py`](scripts/hook.py) · [`scripts/analytics.py`](scripts/analytics.py) | 零 Token `PreInvocation` 唤醒钩子，以及 v2 命令行分析/反馈工具。 |
 | [`scripts/watch.py`](scripts/watch.py) · [`scripts/watch_tui.py`](scripts/watch_tui.py) · [`scripts/statusline.py`](scripts/statusline.py) | 交互式 v2 终端监控、事件跟踪与可选的 Antigravity CLI 状态栏。 |
 | [`tests/`](tests/) | 覆盖 SQLite 不变量、6,000 组状态投影、MCP 派发与验收、Hook、CLI/TUI 与 Monitor HTML 契约的自动化测试套件。 |
 

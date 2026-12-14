@@ -183,6 +183,12 @@ def _read_goals(conn, *, repo_key=None, goal_id=None):
     elif repo_key is not None:
         where, args = " WHERE g.repo_key=?", (repo_key,)
     goals = _read_paths(conn, where, args)
+    # New work makes the goal visible again without changing dispatch or review records.
+    archives = dict(conn.execute("""SELECT a.goal_id,a.round_id FROM goal_archives a
+        JOIN goals g USING(goal_id)""" + where, args))
+    for key, goal in goals.items():
+        latest = goal["latest_round"]
+        goal["archived"] = bool(latest and archives.get(key) == latest["round_id"])
     # A stream can be shared before the CLI reports a session ID. Group by
     # stream so a goal spanning multiple sessions has separate sequence ranges.
     shared = {}
@@ -213,14 +219,10 @@ def _read_goals(conn, *, repo_key=None, goal_id=None):
     return list(goals.values())
 
 
-def list_projected_goals(conn: sqlite3.Connection, *, repo_key=None, include_archived=True,
-                         is_archived_fn=None) -> list[dict]:
+def list_projected_goals(conn: sqlite3.Connection, *, repo_key=None, include_archived=True) -> list[dict]:
     with transaction(conn, read_only=True):
         goals = _read_goals(conn, repo_key=repo_key)
-    if not include_archived and is_archived_fn:
-        goals = [g for g in goals if not any(r["conversation_id"] and is_archived_fn(r["conversation_id"])
-                                             for r in g["rounds"])]
-    return goals
+    return goals if include_archived else [g for g in goals if not g["archived"]]
 
 
 def get_projected_goal(conn: sqlite3.Connection, goal_id: str) -> dict | None:

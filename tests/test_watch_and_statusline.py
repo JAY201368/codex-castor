@@ -86,6 +86,32 @@ class WatchTests(CoreTest):
         self.assertIsNone(snapshot["tasks"][0]["elapsed_seconds"])
         self.assertEqual(snapshot["tasks"][0]["round_id"], row["round_id"])
 
+    def test_dashboard_hides_archived_goals_but_allows_direct_access(self):
+        row, events = self.start()
+        events.write_text('{"type":"error","message":"recorded activity"}\n', encoding="utf-8")
+        store.settle_round(self.db, row["round_id"], exec_status="completed")
+        store.set_goal_archived(self.db, goal_id=row["goal_id"], expected_round_id=row["round_id"], archived=True)
+        self.assertEqual(json.loads(self.run_cli("watch", "--once", "--json"))["total"], 0)
+        self.assertIn("[Archived]", self.run_cli("watch", "--once", "--include-archived"))
+        for option in (("--include-archived",), ("--goal", row["goal_id"]), ("--task", row["task_id"])):
+            selected, = json.loads(self.run_cli("watch", "--once", "--json", *option))["tasks"]
+            self.assertTrue(selected["archived"])
+            self.assertEqual(selected["goal_id"], row["goal_id"])
+        self.assertIn("recorded activity", self.run_cli("watch", "--follow", row["goal_id"]))
+
+    def test_task_filter_keeps_latest_matching_round_per_goal_after_session_change(self):
+        first = self.completed(task_id="old")
+        self.review(first, "accept_phase")
+        goal_id = first["goal_id"]
+        second = self.completed(task_id="old", kind="resume", goal_id=goal_id, intent="continue")
+        self.review(second, "accept_phase")
+        peer = self.completed(task_id="old", kind="resume")
+        latest = self.completed(task_id="new", goal_id=goal_id, intent="continue")
+        store.set_goal_archived(self.db, goal_id=goal_id, expected_round_id=latest["round_id"], archived=True)
+        rows = json.loads(self.run_cli("watch", "--once", "--json", "--task", "old"))["tasks"]
+        self.assertCountEqual([(row["round_id"], row["archived"]) for row in rows],
+                              [(second["round_id"], True), (peer["round_id"], False)])
+
     def test_shared_session_has_distinct_goals_and_logs(self):
         a, first = self.start()
         first.write_text('{"type":"error","message":"first goal"}\n', encoding="utf-8")

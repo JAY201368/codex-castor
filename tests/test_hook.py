@@ -14,7 +14,6 @@ SPEC = importlib.util.spec_from_file_location("castor_hook", HOOK)
 hook = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(hook)
 
-from agy_conversations import completed_round
 import v2_routing
 import v2_store
 
@@ -67,16 +66,26 @@ class HookUnitTests(unittest.TestCase):
         self.assertEqual(hook.safe_conversation_id("a" * 121), "a" * 120)
 
     def test_background_tracking_is_deduplicated_and_bounded(self):
-        state = {"bg_tasks": [], "expect_sync_result": True}
+        state = {"bg_tasks": []}
         for background in [*(f"conv/task-{index}" for index in range(51)), "conv/task-1"]:
-            completed_round("GENERIC", launch(background)["content"], state)
-        completed_round("GENERIC", launch("conv/unrelated", "other_tool")["content"], state)
+            hook.completed_round("GENERIC", launch(background)["content"], state)
+        hook.completed_round("GENERIC", launch("conv/unrelated", "other_tool")["content"], state)
         self.assertEqual(state["bg_tasks"], [*(f"conv/task-{index}" for index in range(2, 51)), "conv/task-1"])
         truncated = '{"schema_version":2,"round_id":"abc","task_id":"known","task_seq":3,"status":"completed","report":'
         self.assertEqual(
-            completed_round("SYSTEM_MESSAGE", wakeup("conv/task-1", truncated)["content"], state), ("known", 3, "abc"),
+            hook.completed_round("SYSTEM_MESSAGE", wakeup("conv/task-1", truncated)["content"], state), ("known", 3, "abc"),
         )
         self.assertNotIn("conv/task-1", state["bg_tasks"])
+        self.assertIsNone(hook.completed_round("SYSTEM_MESSAGE", wakeup("unrelated", truncated)["content"], state))
+
+    def test_wakeup_requires_valid_round_identifiers_and_handles_truncated_results(self):
+        value = dict(schema_version=2, round_id="rid", task_id="stream", goal_id="gid", task_seq=3,
+                     status="completed", duration_seconds=0, artifacts={"events_file": "example"})
+        for body in (json.dumps(value), json.dumps(value)[:-6]):
+            self.assertEqual(hook.result_round(body, require_signature=True), ("stream", 3, "rid"))
+        for changes in ({"schema_version": 1}, {"round_id": "../rid"}, {"task_seq": 0}, {"task_seq": True}):
+            self.assertIsNone(hook.result_round(json.dumps({**value, **changes})))
+        self.assertIsNone(hook.result_round('{"task_id":"old","round":1,"status":"completed","artifacts":{}}'))
 
 
 class HookSubprocessTests(unittest.TestCase):
@@ -131,21 +140,19 @@ class HookSubprocessTests(unittest.TestCase):
         return v2_store.settle_round(self.db, row["round_id"], exec_status="completed", duration_seconds=duration,
                                      usage=usage)
 
-    def linked(self, row):
-        return self.db.execute("SELECT conversation_id FROM rounds WHERE round_id=?", (row["round_id"],)).fetchone()[0]
-
-    def test_wakeup_links_once_and_never_stores_user_text(self):
+    def test_wakeup_announced_once_without_modifying_round_or_storing_user_text(self):
         row = self.complete(usage={"input_tokens": 1000, "output_tokens": 25}, duration=3.5)
         self.append(user("original request"), launch("conv/bg"), wakeup("conv/bg", result(row)))
         self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
                              "new_goal · 0 reworks · 3.50s · 1,025 tokens")
-        self.assertEqual(self.linked(row), "conv")
+        self.assertEqual(v2_store.decode_round(self.db.execute("SELECT * FROM rounds").fetchone()), row)
         self.invoke("sensitive reply")
         self.append(user("sensitive reply"), wakeup("conv/bg", result(row)))
         self.invoke()
         self.assertEqual(self.db.execute("SELECT count(*) FROM assessments").fetchone()[0], 0)
         cursor = read(self.state_path())
-        for key in ("pending", "recorded", "baseline_user_input", "user_first_prompt"):
+        for key in ("pending", "recorded", "baseline_user_input", "user_first_prompt",
+                    "linked_rounds", "dispatched_tasks", "expect_sync_result"):
             self.assertNotIn(key, cursor)
         for file in self.state_root.rglob("*"):
             if file.is_file():
@@ -164,9 +171,7 @@ class HookSubprocessTests(unittest.TestCase):
                              "> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
                              "new_goal · 0 reworks · duration — · tokens —")
         self.assertEqual(fresh["task_seq"], 3)
-        self.assertEqual(self.linked(fresh), "conv")
-        self.assertEqual(self.linked(repair), "conv")
-        self.assertIsNone(self.linked(first))
+        self.assertEqual(read(self.state_path())["announced"], {"task": [2, 3]})
 
     def test_v1_state_and_transcript_are_invisible(self):
         old = self.state_root / "tasks" / "task" / "meta.json"
@@ -186,30 +191,48 @@ class HookSubprocessTests(unittest.TestCase):
         self.assertEqual(ledger.read_text(), "untouched")
         self.assertEqual(read(self.state_path())["announced"], {})
 
-    def test_dispatch_before_reservation_and_rotation(self):
-        self.append(call("call_mcp_tool", ToolName="codex_dispatch", Arguments={"task_id": "build me"}))
+    def test_old_cursor_keeps_deduplication_across_update_and_rotation(self):
+        first = self.complete()
+        second = self.complete()
+        self.append(wakeup("conv/first", result(first)), launch("conv/second", "codex_resume"))
+        self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
+                             "new_goal · 0 reworks · 0.00s · tokens —")
+        cursor = read(self.state_path())
+        cursor.update(dispatched_tasks=["unrelated"], linked_rounds=[first["round_id"]], expect_sync_result=True)
+        self.state_path().write_text(json.dumps(cursor))
+        payload = json.loads(result(second))
+        del payload["workdir"], payload["artifacts"]
+        self.append(wakeup("conv/first", result(first)), wakeup("conv/second", json.dumps(payload)))
+        self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
+                             "new_goal · 0 reworks · 0.00s · tokens —")
+        cursor = read(self.state_path())
+        self.assertEqual(cursor["announced"], {"task": [1, 2]})
+        self.assertFalse({"dispatched_tasks", "linked_rounds", "expect_sync_result"} & cursor.keys())
+        self.transcript.write_bytes(json_line(wakeup("conv/first", result(first))))
         self.invoke()
-        row = self.complete("build-me")
-        self.transcript.unlink()
-        self.transcript.touch()
-        self.invoke()
-        self.assertEqual(self.linked(row), "conv")
-        self.append(wakeup("conv/task", result(row)), user("historical"))
-        self.invoke(conversation="other")
-        self.assertEqual(self.linked(row), "conv")
+        self.assertEqual(read(self.state_path())["transcript_offset"], self.transcript.stat().st_size)
 
-    def test_sync_and_wakeup_after_incomplete_and_malformed_lines(self):
+    def test_ignores_dispatch_sync_results_old_turns_and_mismatched_rounds(self):
         row = self.complete()
-        self.append(call("codex_dispatch"))
-        part = json_line(step("GENERIC", result(row)))
+        self.append(call("codex_dispatch", task_id=row["task_id"]), step("GENERIC", result(row)),
+                    wakeup("conv/old", result(row)), user("historical"),
+                    wakeup("conv/wrong", result({**row, "task_seq": 2})),
+                    wakeup("conv/other", result({**row, "task_id": "unrelated"})))
+        self.invoke()
+        self.assertEqual(read(self.state_path())["announced"], {})
+        self.assertEqual(v2_store.decode_round(self.db.execute("SELECT * FROM rounds").fetchone()), row)
+
+    def test_wakeup_after_incomplete_and_malformed_lines(self):
+        row = self.complete()
+        part = json_line(wakeup("conv/bg", result(row)))
         with self.transcript.open("ab") as stream:
             stream.write(b"broken\n" + part[:-1])
         self.invoke()
-        self.assertIsNone(self.linked(row))
+        self.assertEqual(read(self.state_path())["transcript_offset"], len(b"broken\n"))
         with self.transcript.open("ab") as stream:
             stream.write(b"\n")
-        self.invoke()
-        self.assertEqual(self.linked(row), "conv")
+        self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
+                             "new_goal · 0 reworks · 0.00s · tokens —")
         self.assertEqual(read(self.state_path())["transcript_offset"], self.transcript.stat().st_size)
 
     def test_colliding_safe_ids_have_independent_cursors(self):

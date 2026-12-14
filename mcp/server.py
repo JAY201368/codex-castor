@@ -37,7 +37,6 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-import agy_conversations
 import telemetry
 import v2_store
 import v2_projection
@@ -58,7 +57,6 @@ MONITOR_HTML_PATH = Path(os.environ.get("CODEX_CASTOR_MONITOR_HTML", str(BASE_DI
 MCP_APPS_EXTENSION = "io.modelcontextprotocol/ui"
 
 STATE_ROOT = telemetry.default_state_root()
-CONVERSATION_RESOLVER = agy_conversations.ConversationLinkResolver()
 QUOTA_PATH = STATE_ROOT / "quota.json"
 QUOTA_LOCK = threading.Lock()
 QUOTA_STOPPING = threading.Event()
@@ -1487,7 +1485,14 @@ def handle_codex_settings(args):
 
 def handle_codex_feedback(args):
     with closing(open_v2_db()) as conn:
-        if "goal_id" in args or "batch_excluded" in args:
+        if "archived" in args or "expected_round_id" in args:
+            if args.keys() - {"channel"} != {"goal_id", "archived", "expected_round_id"}:
+                raise ValueError("Archive requires only goal_id, archived and expected_round_id")
+            gid = args["goal_id"]
+            v2_store.set_goal_archived(conn, goal_id=gid, archived=args["archived"],
+                                       expected_round_id=args["expected_round_id"])
+            events = {}
+        elif "goal_id" in args or "batch_excluded" in args:
             if not {"goal_id", "batch_excluded"} <= args.keys() or args.keys() - {"goal_id", "batch_excluded", "channel"}:
                 raise ValueError("Batch feedback requires only goal_id, batch_excluded and optional channel")
             gid = args["goal_id"]
@@ -1785,7 +1790,7 @@ def task_limit(args: Dict[str, Any]) -> int:
     return limit
 
 
-def goal_summary(goal, archived=False):
+def goal_summary(goal):
     latest = goal["latest_round"]
     head = goal["head_deliverable"]
     live = latest["exec_status"] in v2_store.ACTIVE_EXEC_STATUSES
@@ -1796,14 +1801,14 @@ def goal_summary(goal, archived=False):
     activity = latest["error_message"] or latest["report_summary"] or latest["current_activity"] or latest["exec_status"]
     last = fields(latest, "round_id task_id task_seq goal_seq session_id exec_status exec_generation effective_model "
                   "effective_effort effective_service_tier effective_permission_mode intent retry_of_round_id "
-                  "current_activity prompt_preview started_at finished_at last_activity_at conversation_id error_category "
+                  "current_activity prompt_preview started_at finished_at last_activity_at error_category "
                   "effective_fit excluded human_note has_deliverable revision_heads")
     last.update(fast_mode=bool(latest["fast_mode"]), elapsed_seconds=elapsed, latest_activity=compact_text(activity, 240))
     delivery = fields(head, "round_id goal_seq task_seq exec_status review_status effective_acceptance effective_acceptance_source "
                       "orchestrator_review human_quality human_fail_cause effective_fit human_fit excluded human_note "
                       "has_conflict revision_heads") if head else None
     result = {k: v for k, v in goal.items() if k not in ("rounds", "latest_round", "head_deliverable")}
-    result.update(alive=live, archived=archived, latest_round=last, head_deliverable=delivery,
+    result.update(alive=live, latest_round=last, head_deliverable=delivery,
                   unrated_count=sum(r["exec_status"] in v2_store.TERMINAL_EXEC_STATUSES
                                     and r["round_stats_eligible"] and r["effective_fit"] == "unknown"
                                     for r in goal["rounds"]),
@@ -1841,16 +1846,6 @@ def handle_codex_status(args):
         selected = projected_round(goal, requested["round_id"]) if requested else goal["latest_round"]
         return dict(schema_version=2, goal=goal_summary(goal), rounds=goal["rounds"],
                     round=selected, recent_activities=selected["recent_activities"]), False
-
-
-def link_conversations(conn, directories):
-    missing = conn.execute("SELECT round_id,task_id FROM rounds WHERE coalesce(conversation_id,'')=''").fetchall()
-    if missing:
-        identifiers = {value for row in missing for value in row}
-        links = CONVERSATION_RESOLVER.resolve_missing_links(STATE_ROOT, identifiers, directories)
-        for rid, task in missing:
-            if cid := links.get(rid) or links.get(task):
-                v2_store.link_round_conversation(conn, rid, cid)
 
 
 def artifact_path(row, key):
@@ -1959,23 +1954,29 @@ def handle_codex_monitor(args):
     scope = args.get("stream_scope", "goal")
     if scope not in ("goal", "round", "session"):
         raise ValueError("Invalid stream_scope")
-    directories = agy_conversations.discover_agy_data_dirs(STATE_ROOT)
     detail = None
     preferences, catalog = monitor_settings()
     with closing(open_v2_db()) as conn:
         reconcile(conn)
-        link_conversations(conn, directories)
         with v2_store.transaction(conn, read_only=True):
             goals = sort_goals(v2_projection.list_projected_goals(conn))
             gid, rid = monitor_selection(conn, args)
-            visible, selected, archived_count = [], None, 0
+            # Tab counts describe the whole list, independent of the requested slice or limit.
+            counts = dict(all=0, active=0, needs_review=0, unrated=0, excluded=0, archived=0)
+            visible, selected = [], None
             for goal in goals:
-                archived = any(r["conversation_id"] and CONVERSATION_RESOLVER.is_archived(r["conversation_id"], directories)
-                               for r in goal["rounds"])
-                summary = goal_summary(goal, archived)
-                if archived and not summary["alive"]:
-                    archived_count += 1
-                    if not args.get("include_archived"):
+                if goal["archived"]:
+                    counts["archived"] += 1
+                    if not (args.get("archived_only") or args.get("include_archived")):
+                        continue
+                summary = goal_summary(goal)
+                if not goal["archived"]:
+                    counts["all"] += 1
+                    counts["active"] += summary["alive"]
+                    counts["needs_review"] += summary["needs_attention"]
+                    counts["unrated"] += summary["unrated_count"] > 0
+                    counts["excluded"] += summary["any_excluded"]
+                    if args.get("archived_only"):
                         continue
                 visible.append(summary)
                 if gid == goal["goal_id"]:
@@ -1987,7 +1988,8 @@ def handle_codex_monitor(args):
             stats = v2_projection.compute_v2_analytics(conn, catalog=catalog)
     active = sum(g["alive"] for g in visible)
     result = dict(schema_version=2, server_time=utc_now_iso(), active_count=active, total=len(visible),
-                  archived_count=archived_count, goals=visible[:limit], selected_goal=selected, analytics=stats,
+                  archived_count=counts["archived"], filter_counts=counts, goals=visible[:limit],
+                  selected_goal=selected, analytics=stats,
                   quota=monitor_quota(args.get("refresh_quota")), **preferences,
                   telemetry_dir=str(v2_store.v2_root(STATE_ROOT)))
     if selected:
@@ -2085,13 +2087,15 @@ TOOL_DEFINITIONS = [
               severity=choice(v2_store.SEVERITIES), minor_fix_applied=FALSE_INPUT,
               minor_fix_verified=choice(("verified_pass", "review_only")), expected_revision=dict(type="integer")),
          ("round_id", "action")),
-    tool("codex_feedback", "Human feedback on one round or batch exclusion of a goal's rounds.",
-         dict(strings("round_id goal_id note"), quality=choice(v2_store.HUMAN_QUALITY_VALUES),
+    tool("codex_feedback", "Human feedback on a round, batch exclusion, or manual goal archiving. "
+         "Archive or restore with goal_id, archived and the latest round's expected_round_id.",
+         dict(strings("round_id goal_id note expected_round_id"), archived=dict(type="boolean"),
+              quality=choice(v2_store.HUMAN_QUALITY_VALUES),
               fail_cause=choice(v2_store.HUMAN_FAIL_CAUSES), fit=choice(v2_store.HUMAN_FIT_VALUES),
               excluded=dict(type="boolean"), batch_excluded=dict(type="boolean"),
               expected_revisions=dict(type="object", additionalProperties=dict(type="integer")),
               channel=dict(type="string", default="monitor_app")),
-         visibility=("app",), alternatives=("round_id", "goal_id batch_excluded")),
+         visibility=("app",), alternatives=("round_id", "goal_id batch_excluded", "goal_id archived expected_round_id")),
     tool("codex_settings", "Read or update Castor settings and inspect the live routing catalog.",
          dict(fast_mode=dict(type="boolean"), permission_mode=choice(PERMISSION_MODES),
               routing_policy=ROUTING_POLICY_INPUT, **strings("expected_policy_version")), visibility=("app",)),
@@ -2102,7 +2106,8 @@ TOOL_DEFINITIONS = [
     tool("codex_monitor", "Open the Codex Monitor. Select a round by round_id (default latest) to inspect "
          "its goal, its own activity or its session across goals.",
          dict(strings("goal_id task_id round_id"), limit=LIMIT_INPUT, include_detail=FALSE_INPUT, include_archived=FALSE_INPUT,
-              refresh_quota=FALSE_INPUT, stream_scope=choice(("goal", "round", "session"), "goal")), visibility=SHARED),
+              archived_only=FALSE_INPUT, refresh_quota=FALSE_INPUT,
+              stream_scope=choice(("goal", "round", "session"), "goal")), visibility=SHARED),
     tool("codex_cleanup_worktree", "Remove a settled managed worktree and optionally its branch.",
          dict(strings("round_id task_id"), delete_branch=FALSE_INPUT, force=FALSE_INPUT),
          alternatives=("round_id", "task_id")),

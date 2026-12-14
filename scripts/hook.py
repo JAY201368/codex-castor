@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Link Castor v2 rounds and display their wakeup summaries in Antigravity."""
+"""Display completed Castor rounds on Antigravity background wakeups."""
 
 import hashlib
 import json
@@ -16,7 +16,6 @@ if str(MODULE_DIR) not in sys.path:
     sys.path.insert(0, str(MODULE_DIR))
 
 try:
-    import agy_conversations as agy
     import v2_projection
     import v2_store
     from castor_platform import configure_stdio, file_lock
@@ -27,6 +26,72 @@ except ImportError:
         raise
     print("{}")
     sys.exit(0)
+
+
+CODEX_TOOLS = ("codex_dispatch", "codex_resume")
+LAUNCH = re.compile(r"Tool is running as a background task with task id:\s*(\S+)")
+WAKEUP = re.compile(r'Task id "([^"]+)"\s*$')
+SENDER = re.compile(r"(?:^|\s)sender=(\S+)")
+RESULT_FIELDS = {"schema_version", "round_id", "task_id", "task_seq", "status"}
+RESULT_SIGNATURE = ("artifacts", "workdir", "duration_seconds")
+RESULT_KEY = re.compile(r'"(schema_version|task_id|round_id|task_seq|status|artifacts|workdir|duration_seconds)"\s*:\s*')
+DECODER = json.JSONDecoder()
+
+
+def is_safe_task_id(value) -> bool:
+    return (isinstance(value, str) and bool(value) and "\0" not in value
+            and value not in (".", "..") and Path(value).name == value)
+
+
+def result_round(content, require_signature=False):
+    start = content.find("{")
+    if start == -1:
+        return None
+    body = content[start:]
+    try:
+        result, _ = DECODER.raw_decode(body)
+    except json.JSONDecodeError:
+        # Antigravity may truncate a long result after its identifying fields.
+        result = {}
+        for match in RESULT_KEY.finditer(body):
+            key = match[1]
+            if key in result:
+                continue
+            try:
+                result[key], _ = DECODER.raw_decode(body, match.end())
+            except (ValueError, RecursionError):
+                break
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(result, dict) or not RESULT_FIELDS.issubset(result) or result["schema_version"] != 2:
+        return None
+    if require_signature and not any(key in result for key in RESULT_SIGNATURE):
+        return None
+    task, seq, rid = result["task_id"], result["task_seq"], result["round_id"]
+    if is_safe_task_id(task) and is_safe_task_id(rid) and type(seq) is int and seq > 0:
+        return task, seq, rid
+    return None
+
+
+def completed_round(kind, content, state):
+    if kind == "GENERIC":
+        launch = LAUNCH.search(content)
+        if launch:
+            description = content.partition("Task Description:")[2]
+            if any(tool in description for tool in CODEX_TOOLS):
+                task = launch[1]
+                state["bg_tasks"] = [item for item in state["bg_tasks"] if item != task][-49:] + [task]
+    elif kind == "SYSTEM_MESSAGE":
+        header, marker, body = content.partition("finished with result:")
+        if marker:
+            match = WAKEUP.search(header) or SENDER.search(header)
+            if match:
+                task = match[1]
+                if task in state["bg_tasks"]:
+                    state["bg_tasks"].remove(task)
+                    return result_round(body)
+                return result_round(body, require_signature=True)
+    return None
 
 
 def safe_conversation_id(conversation_id):
@@ -48,7 +113,7 @@ def format_wakeup_summary(row, goal):
 
 def scan(stream, state):
     stream.seek(state["transcript_offset"])
-    results, wakeups = {}, set()
+    wakeups = []
     for line in stream:
         if not line.endswith(b"\n"):
             break
@@ -60,62 +125,29 @@ def scan(stream, state):
         if not isinstance(step, dict):
             continue
         kind = step.get("type")
-        if kind == "PLANNER_RESPONSE":
-            calls = step.get("tool_calls")
-            state["expect_sync_result"] = False
-            for call in calls if isinstance(calls, list) else []:
-                tool = agy.codex_call_name(call)
-                if tool:
-                    state["expect_sync_result"] = True
-                    if tool == "codex_dispatch" and (task := agy.call_task_id(call)):
-                        if task not in state["dispatched_tasks"]:
-                            state["dispatched_tasks"].append(task)
-                            del state["dispatched_tasks"][:-200]
-        elif kind == "USER_INPUT" and step.get("source") != "SYSTEM":
+        if kind == "USER_INPUT" and step.get("source") != "SYSTEM":
             # Only announce wakeups since the last turn boundary.
             wakeups.clear()
-            state["expect_sync_result"] = False
         elif kind in ("SYSTEM_MESSAGE", "GENERIC") and isinstance(step.get("content"), str):
-            link = agy.completed_round(kind, step["content"], state, agy.RESULT_SIGNATURE)
-            if link:
-                results[link.round_id] = link
-                if kind == "SYSTEM_MESSAGE":
-                    wakeups.add(link.round_id)
-    return results, wakeups
+            if completed := completed_round(kind, step["content"], state):
+                wakeups.append(completed)
+    return wakeups
 
 
-def process_links(conn, state, results, wakeups):
-    cid = state["conversation_id"]
+def wakeup_summaries(conn, state, wakeups):
     summaries = []
-    # An explicit dispatch call may arrive before its reservation. Keep its
-    # identifier until the first round exists, even across transcript rotation.
-    for task in state["dispatched_tasks"][:]:
-        row = conn.execute("SELECT round_id FROM rounds WHERE task_id=? AND task_seq=1 AND kind='dispatch'",
-                           (task,)).fetchone()
-        if row:
-            if cid:
-                v2_store.link_round_conversation(conn, row[0], cid)
-            state["dispatched_tasks"].remove(task)
-            state["linked_rounds"].append(row[0])
-    for rid, link in results.items():
-        row = conn.execute("SELECT goal_id,exec_status FROM rounds WHERE round_id=? AND task_id=? AND task_seq=?",
-                           (rid, link.task_id, link.task_seq)).fetchone()
-        if not row:
+    for task, seq, rid in wakeups:
+        row = conn.execute("SELECT goal_id,exec_status FROM rounds WHERE task_id=? AND task_seq=? AND round_id=?",
+                           (task, seq, rid)).fetchone()
+        if not row or row["exec_status"] in v2_store.ACTIVE_EXEC_STATUSES:
             continue
-        if cid:
-            v2_store.link_round_conversation(conn, rid, cid)
-        if rid not in state["linked_rounds"]:
-            state["linked_rounds"].append(rid)
-        if rid not in wakeups or row["exec_status"] in v2_store.ACTIVE_EXEC_STATUSES:
-            continue
-        announced = state["announced"].setdefault(link.task_id, [])
-        if link.task_seq in announced:
+        announced = state["announced"].setdefault(task, [])
+        if seq in announced:
             continue
         goal = v2_projection.get_projected_goal(conn, row["goal_id"])
         attempt = next(r for r in goal["rounds"] if r["round_id"] == rid)
         summaries.append(format_wakeup_summary(attempt, goal))
-        announced.append(link.task_seq)
-    del state["linked_rounds"][:-200]
+        announced.append(seq)
     return summaries
 
 
@@ -130,19 +162,19 @@ def update_state(state_path, conversation_id, transcript_path, state_root):
         return
     with transcript.open("rb") as stream:
         info = os.fstat(stream.fileno())
-        if (transcript_path != state.get("transcript_path") or info.st_ino != state.get("transcript_ino")
-                or info.st_size < state.get("transcript_offset", 0)):
-            state = dict(conversation_id=conversation_id, transcript_path=transcript_path, transcript_ino=info.st_ino,
-                         transcript_offset=0, bg_tasks=[], expect_sync_result=False, announced=state.get("announced", {}),
-                         dispatched_tasks=state.get("dispatched_tasks", []), linked_rounds=state.get("linked_rounds", []))
-        elif info.st_size == state["transcript_offset"] and not state["dispatched_tasks"]:
+        same_file = (transcript_path == state.get("transcript_path") and info.st_ino == state.get("transcript_ino")
+                     and info.st_size >= state.get("transcript_offset", 0))
+        offset = state.get("transcript_offset", 0) if same_file else 0
+        if same_file and info.st_size == offset:
             return
-        results, wakeups = scan(stream, state)
+        state = dict(conversation_id=conversation_id, transcript_path=transcript_path, transcript_ino=info.st_ino,
+                     transcript_offset=offset, bg_tasks=state.get("bg_tasks", []) if same_file else [],
+                     announced=state.get("announced", {}))
+        wakeups = scan(stream, state)
     summaries = []
-    if (results or state["dispatched_tasks"]) and v2_store.v2_db_path(state_root).is_file():
+    if wakeups and v2_store.v2_db_path(state_root).is_file():
         with closing(v2_store.open_db(state_root)) as conn:
-            summaries = process_links(conn, state, results, wakeups)
-    state["updated_at"] = v2_store.utc_now()
+            summaries = wakeup_summaries(conn, state, wakeups)
     with atomic_output(state_path) as output:
         json.dump(state, output)
     return summaries

@@ -72,7 +72,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_theme_and_goal_hierarchy(self):
         for name in ("show-goals", "show-analytics", "all", "active", "needs-review", "unrated",
-                     "quota-chip", "live-section", "project-section", "detail-layer", "sub-layer"):
+                     "excluded", "archived", "quota-chip", "live-section", "project-section", "detail-layer", "sub-layer"):
             self.assertIn(f'id="{name}"', self.html)
         for token in ('--color-background-primary', '--fb-bg', 'data-theme="dark"', 'class="mark"',
                       'var(--dots)', 'backdrop-filter: blur', 'compositionstart', 'compositionend',
@@ -97,11 +97,13 @@ class MonitorTests(unittest.TestCase):
                       'note: input.value', 'call("codex_cancel", {round_id, exec_generation})',
                       'const {round_id, exec_generation} = goal.active_round'):
             self.assertIn(token, script)
-        footer = script.split("function goalFooter", 1)[1].split("function groupTitle", 1)[0]
-        for forbidden in ("axisGroup(", "head_deliverable", "effective_model", "noteEditor("):
+        footer = script.split("function archiveButton", 1)[1].split("function groupTitle", 1)[0]
+        for forbidden in ("axisGroup(", "head_deliverable", "effective_model", "noteEditor(", "batch_excluded"):
             self.assertNotIn(forbidden, footer)
         self.assertIn("event.stopPropagation()", footer)
-        self.assertIn('if (partial) switchView("detail", goal.goal_id)', footer)
+        self.assertIn("expected_round_id: goal.latest_round.round_id", footer)
+        self.assertIn("if (!goal.alive) footer.append(archiveButton(goal))", footer)
+        self.assertIn("actions.append(batchExclusion(goal)", script)
 
     def test_conditional_details_and_analytics(self):
         for token in ('historyButton("session"', 'switchView("detail", item.goal_id, {roundId: item.round_id',
@@ -113,12 +115,13 @@ class MonitorTests(unittest.TestCase):
                       "median_goal_tokens", "median_goal_duration_seconds", "/castor.db"):
             self.assertIn(token, self.html)
         for token in ("policy_follow_rate", "calibration_signals", "overkill_downshift", "capability_shortfall_hint",
-                      "evalRoundId", "appendRoundTabs", "Full session", "This goal"):
+                      "evalRoundId", "appendRoundTabs", '"Full session"', '"This goal"'):
             self.assertNotIn(token, self.html)
 
     def test_excluded_filter_and_shared_session_badge(self):
         filters = self.html.split('id="filters"', 1)[1].split("</div>", 1)[0]
         self.assertIn('<button type="button" id="excluded" aria-pressed="false">Excluded</button>', filters)
+        self.assertIn('<button type="button" id="archived" aria-pressed="false">Archived</button>', filters)
         self.assertIn("new Set(goal.shared_session_goals.map(p => p.stream_key))", self.html)
         self.assertNotIn('"Warm"', self.html)
         self.assertIn('filter === "excluded" ? "No excluded goals."', self.html)
@@ -184,24 +187,25 @@ assert.equal(fitLabel("unknown"), "Unrated");
                        encoding="utf-8", check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "Node is optional")
-    def test_card_exclusion_confirmation(self):
+    def test_goal_archive_and_detail_exclusion_confirmation(self):
         script, = self.document.scripts
-        self.assertIn("""card.querySelector('[data-focus="exclude"]').update()""", script)
+        self.assertIn("""overview.querySelector('[data-focus="exclude"]').update()""", script)
         self.assertIn(".cancel.confirm, .exclude.confirm", self.html)
         functions = "".join(script[script.index(start):script.index(end)] for start, end in [
             ("const goalFilters =", "let filter ="),
             ("const CONFIRM_TIMEOUT_MS =", "let cancelling ="),
             ("const sameRound =", "const statusKey ="),
             ("function setSnapshot(", "function schedule("),
+            ("function monitorRequest(", "async function refresh("),
             ("function switchView(", "function cancelButton("),
             ("function isConfirming(", "function saveFeedback("),
-            ("const partiallyExcluded =", "function pill("),
+            ("function batchExclusion(", "function pill("),
             ("for (const name of goalFilters) byId(name).addEventListener", 'detailLayer.addEventListener("click"'),
         ])
         probe = """
 const assert = require("node:assert/strict");
 let view = "goals", selected = "", subView = "", filter = "all", generation = 0;
-let goals, detail, missingSelected, detailState, count, total, analytics, quota, telemetryDir, receivedResult;
+let goals, detail, missingSelected, detailState, filterCounts, analytics, quota, telemetryDir, receivedResult;
 let activeButton, currentTimeout;
 const elements = new Map(), events = {}, saved = [], settingsLayer = {hidden: true};
 const detailLayer = {}, subLayer = {}, detailView = {replaceChildren() {}}, sectionKeys = new Map();
@@ -241,9 +245,9 @@ function clearTimeout(callback) { assert.equal(callback, currentTimeout); curren
 """
         checks = """
 const goal = {goal_id: "g1", round_count: 2, session_count: 1, shared_session_goals: [],
-  active_round: {round_id: "r1", exec_generation: 1}};
+  excluded_count: 0, latest_round: {round_id: "r2"}, active_round: {round_id: "r1", exec_generation: 1}};
 function show(goal) {
-  activeButton = goalFooter(goal).children.at(-1);
+  activeButton = batchExclusion(goal);
   render();
   return activeButton;
 }
@@ -292,12 +296,27 @@ include.click();
 assert.equal(include.textContent, "Include all rounds");
 assert.deepEqual(saved.at(-1), {goal_id: "g1", batch_excluded: false});
 const partial = show({...goal, any_excluded: true, excluded_count: 1, round_count: 2});
-assert.equal(partial.textContent, "1/2 excluded");
+assert.equal(partial.textContent, "Exclude all rounds");
 partial.click();
-assert.equal(view, "detail");
-assert.equal(selected, "g1");
+assert(!isConfirming("exclude", goal));
+const archive = goalFooter(goal).children.at(-1);
+assert.equal(archive.textContent, "Archive");
+archive.click();
 assert.equal(currentTimeout, undefined);
-assert.equal(saved.length, 2);
+assert.deepEqual(saved.at(-1), {goal_id: "g1", archived: true, expected_round_id: "r2"});
+const restore = goalFooter({...goal, archived: true}).children.at(-1);
+assert.equal(restore.textContent, "Restore");
+restore.click();
+assert.deepEqual(saved.at(-1), {goal_id: "g1", archived: false, expected_round_id: "r2"});
+assert.equal(saved.length, 4);
+assert.equal(goalFooter({...goal, alive: true}).children.length, 1);
+byId("archived").click();
+assert.deepEqual(monitorRequest(), {limit: 200, archived_only: true});
+const filter_counts = {all: 5, archived: 1};
+setSnapshot({schema_version: 2, goals: [{...goal, archived: true}], filter_counts}, {settingsCurrent: false});
+assert.equal(filterCounts.all, 5);
+byId("all").click();
+assert.deepEqual(monitorRequest(), {limit: 200});
 """
         subprocess.run(["node"], input=probe + functions + checks, encoding="utf-8", check=True, timeout=10)
 
@@ -349,7 +368,7 @@ const goal = goals.find(g => g.goal_id === "search");
 const [first, last] = goal.rounds;
 const selected = goal.goal_id, detailState = {roundId: null, filter: "All"};
 const detailView = {querySelectorAll: () => []};
-let detail, subView = "", generation = 0, confirmation, count, total, analytics, telemetryDir, receivedResult;
+let detail, subView = "", generation = 0, confirmation, filterCounts, analytics, telemetryDir, receivedResult;
 const live = g => g.alive;
 const refresh = () => {}, render = () => {}, clearConfirm = () => {};
 const snapshot = incoming => setSnapshot({schema_version: 2, goals: [], selected_goal: goal,
@@ -367,7 +386,7 @@ assert.deepEqual(ids(), []);
 snapshot(latest);  // A stale poll cannot reselect the latest round.
 assert.equal(currentRound(), first);
 assert.deepEqual(ids(), []);
-assert.deepEqual(monitorRequest(), {limit: 0, goal_id: selected, include_detail: true,
+assert.deepEqual(monitorRequest(), {limit: 0, goal_id: selected, include_detail: true, include_archived: true,
   stream_scope: "round", round_id: first.round_id});
 snapshot(demoDetail(goal));
 assert.equal(currentPrompt().round_id, first.round_id);
@@ -452,7 +471,18 @@ assert(demoSummary(shared).all_excluded);
 demoFeedback({round_id: shared.rounds[0].round_id, excluded: false});
 assert.equal(demoSummary(shared).excluded_count, 1);
 assert(matches(demoSummary(shared), "excluded"));
-assert.equal(demoAnalytics(sample.map(demoSummary)).overall.goal_count, 5);
+const before = demoAnalytics(sample.map(demoSummary));
+assert.equal(before.overall.goal_count, 5);
+const action = {goal_id: shared.goal_id, archived: true, expected_round_id: shared.latest_round.round_id};
+assert.throws(() => demoFeedback({...action, expected_round_id: shared.rounds[0].round_id}), /newer round/);
+demoFeedback(action);
+const archived = sample.map(demoSummary).find(g => g.goal_id === shared.goal_id);
+assert(matches(archived, "archived"));
+assert(!matches(archived, "all"));
+assert(!matches(archived, "excluded"));
+assert.deepEqual(demoAnalytics(sample.map(demoSummary)), before);
+demoFeedback({...action, archived: false});
+assert(matches(sample.map(demoSummary).find(g => g.goal_id === shared.goal_id), "excluded"));
 """
         subprocess.run(["node"], input=functions + demo + probe, encoding="utf-8", check=True, timeout=10)
 
@@ -493,7 +523,7 @@ settingsDraft.families.future = ["max"];
 assert.equal(policyLadder(settingsDraft, initial.models).length, 9);
 assert(!policyLadder(settingsDraft, initial.models).some(pair => pair.family === "luna"));
 assert.deepEqual(original.routing_policy.models, {});
-let settings = original, catalog = initial, quota, goals, count, total, analytics, receivedResult, telemetryDir;
+let settings = original, catalog = initial, quota, goals, filterCounts, analytics, receivedResult, telemetryDir;
 const live = () => false;
 const selected = "", confirmation = null;
 let settingsBusy = false;

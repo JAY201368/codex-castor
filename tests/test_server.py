@@ -246,7 +246,6 @@ class ServerHarness(unittest.TestCase):
             CODEX_BIN=str(fake),
             CODEX_HOME=str(self.codex_home),
             CODEX_CASTOR_STATE_DIR=str(self.state),
-            CODEX_CASTOR_AGY_DATA_DIR=str(self.root / "antigravity"),
             CODEX_CASTOR_MONITOR_HTML=str(self.monitor_html),
             CODEX_CASTOR_DISABLE_COMPOSER_UI="1",
             MOCK_CODEX_SYNC=str(self.sync),
@@ -430,8 +429,11 @@ class ServerTests(ServerHarness):
         self.assertCountEqual(monitor_args["stream_scope"]["enum"], ("goal", "round", "session"))
         self.assertEqual(tools["codex_monitor"]["inputSchema"]["properties"]["refresh_quota"],
                          {"type": "boolean", "default": False})
-        self.assertEqual(tools["codex_monitor"]["inputSchema"]["properties"]["include_archived"],
-                         {"type": "boolean", "default": False})
+        for field in ("include_archived", "archived_only"):
+            self.assertEqual(monitor_args[field], {"type": "boolean", "default": False})
+        feedback_args = tools["codex_feedback"]["inputSchema"]["properties"]
+        self.assertEqual(feedback_args["archived"], {"type": "boolean"})
+        self.assertEqual(feedback_args["expected_round_id"], {"type": "string"})
         self.assertEqual(monitor_meta["ui"], {"resourceUri": MONITOR_URI, "visibility": ["model", "app"]})
         self.assertEqual(monitor_meta["com.google.antigravity/ui"]["entrypoints"], [
             {"type": "aux_pane", "title": "Codex Monitor"},
@@ -1164,6 +1166,9 @@ class ServerTests(ServerHarness):
         snap = self.monitor(task_id="live", include_detail=True)[0]
         self.assertEqual(snap["selected_goal"]["active_round"]["current_activity"], "▶ printf hello")
         self.assertEqual(snap["selected_goal"]["unrated_count"], 0)
+        unable = self.call("codex_feedback", goal_id=live["goal_id"], expected_round_id=live["round_id"],
+                           archived=True, error=True)
+        self.assertEqual(unable["code"], "ROUND_ACTIVE")
         self.assertEqual(snap["goal_detail"]["messages"][-1]["kind"], "command")
         (self.sync / "show-file").touch()
         self.await_round("live", lambda r: "main.py" in r["current_activity"])
@@ -1250,21 +1255,73 @@ class ServerTests(ServerHarness):
         self.assertTrue(self.call("codex_cleanup_worktree", task_id=task, delete_branch=True)["cleaned"])
         self.assertEqual(before, self.call("codex_status", task_id=task)["round"])
 
-    def test_archive_resolution_prefers_exact_round_and_ignores_v1_cursor(self):
-        first = self.dispatch("archive", task_id="linked")
-        for directory, cid, key, value in ((self.state, "old", "dispatched_tasks", "linked"),
-                                           (self.state / "v2", "current", "linked_rounds", first["round_id"])):
-            hook = directory / "hook_state" / "link.json"
-            hook.parent.mkdir()
-            hook.write_text(json.dumps({"conversation_id": cid, key: [value]}))
-        annotations = self.root / "antigravity" / "annotations"
-        annotations.mkdir(parents=True)
-        (annotations / "current.pbtxt").write_text("archived:true")
-        hidden = self.monitor()[0]
-        self.assertEqual((hidden["archived_count"], hidden["total"]), (1, 0))
-        visible = self.monitor(include_archived=True)[0]
-        self.assertTrue(visible["goals"][0]["archived"])
-        self.assertEqual(self.call("codex_status", task_id="linked")["round"]["conversation_id"], "current")
+    def test_manual_archive_only_changes_goal_visibility(self):
+        first = self.dispatch("first", task_id="shared", title="A")
+        gid, rid = first["goal_id"], first["round_id"]
+        self.call("codex_review", round_id=rid, action="accept_phase", verification_result="verified_pass")
+        self.call("codex_feedback", round_id=rid, fit="right_sized", note="Useful case")
+        reuse = self.route(kind="resume", task_id="shared", intent="new_goal")
+        peer = self.call("codex_resume", **self.keys(reuse), task_id="shared", feedback="other goal", title="B")
+        # Prior versions inferred visibility using these external files.
+        hook = self.state / "v2" / "hook_state" / "chat.json"
+        hook.parent.mkdir()
+        hook.write_text(json.dumps({"conversation_id": "chat", "linked_rounds": [rid, peer["round_id"]]}))
+        annotation = self.root / "home" / ".gemini" / "antigravity" / "annotations" / "chat.pbtxt"
+        annotation.parent.mkdir(parents=True)
+        annotation.write_text("archived:true")
+        before = self.monitor()[0]
+        self.assertEqual((before["archived_count"], before["total"]), (0, 2))
+        history = self.route()["history"]
+        self.assertTrue(history)
+        original = self.call("codex_status", goal_id=gid)
+        target = dict(goal_id=gid, expected_round_id=rid)
+        result = self.call("codex_feedback", **target, archived=True)
+        self.assertEqual(result["events"], {})
+        self.assertTrue(result["goal_summary"]["archived"])
+        self.assertEqual(result["goal"]["rounds"], original["rounds"])
+        self.assertEqual(result["goal"]["goal_status"], original["goal"]["goal_status"])
+        self.assertEqual(self.route()["history"], history)
+        annotation.write_text("archived:false")
+        visible = self.monitor(goal_id=peer["goal_id"], include_detail=True, stream_scope="session")[0]
+        self.assertEqual((visible["archived_count"], visible["total"]), (1, 1))
+        self.assertEqual(visible["goals"][0]["title"], "B")
+        self.assertEqual(visible["analytics"], before["analytics"])
+        self.assertEqual([m["round_id"] for m in visible["goal_detail"]["messages"] if m["kind"] == "round_start"],
+                         [rid, peer["round_id"]])
+        self.assertIsNone(self.monitor(goal_id=gid)[0]["selected_goal"])
+        archived = self.monitor(archived_only=True, limit=1, goal_id=gid, include_detail=True)[0]
+        self.assertEqual([g["title"] for g in archived["goals"]], ["A"])
+        self.assertEqual(archived["goal_detail"]["selected_round_id"], rid)
+        self.assertTrue(archived["selected_goal"]["archived"])
+        self.assertEqual(archived["filter_counts"], visible["filter_counts"])
+        self.assertEqual(archived["filter_counts"]["all"], 1)
+        self.assertEqual(archived["filter_counts"]["archived"], 1)
+        self.assertEqual(self.monitor(limit=0)[0]["filter_counts"], visible["filter_counts"])
+        self.assertEqual(self.monitor(include_archived=True)[0]["total"], 2)
+        update = self.call("codex_feedback", round_id=rid, excluded=True)
+        self.assertTrue(update["goal_summary"]["archived"])
+        restored = self.call("codex_feedback", **target, archived=False)
+        self.assertTrue(restored["goal_summary"]["all_excluded"])
+        self.assertFalse(restored["goal_summary"]["archived"])
+        self.assertEqual(self.monitor()[0]["total"], 2)
+        self.assertEqual(self.monitor(archived_only=True)[0]["goals"], [])
+
+        self.call("codex_feedback", **target, archived=True)
+        move = self.route(intent="continue", goal_id=gid)
+        self.call("codex_dispatch", **self.keys(move), workdir=str(self.root), spec="A on another session")
+        self.assertEqual(self.monitor()[0]["archived_count"], 0)
+        stale = self.call("codex_feedback", **target, archived=True, error=True)
+        self.assertEqual(stale["code"], "STALE_ROUND")
+
+    def test_archive_requires_an_independent_human_action(self):
+        first = self.dispatch("single")
+        args = dict(goal_id=first["goal_id"], expected_round_id=first["round_id"], archived=True)
+        for key in args:
+            self.call("codex_feedback", **{k: v for k, v in args.items() if k != key}, error=True)
+        for invalid in (dict(archived=1), dict(batch_excluded=True), dict(fit="overkill"),
+                        dict(round_id=first["round_id"]), dict(note="merged")):
+            self.call("codex_feedback", **{**args, **invalid}, error=True)
+        self.assertEqual(self.monitor()[0]["archived_count"], 0)
 
     def test_monitor_budgets_multibyte_prompts_and_retained_timeline(self):
         first = self.dispatch("large")

@@ -106,7 +106,7 @@ def check_files(name, server, skill, analytics, hook_script):
     try:
         for path in (server, schema, server.with_name("telemetry.py"), server.with_name("castor_platform.py"),
                      server.with_name("windows_process.py"), server.with_name("composer_bridge.py"),
-                     server.with_name("composer_widget.js"), server.with_name("agy_conversations.py"),
+                     server.with_name("composer_widget.js"),
                      server.with_name("v2_store.py"), server.with_name("v2_projection.py"),
                      server.with_name("v2_routing.py"), analytics, analytics.with_name("watch.py"), analytics.with_name("watch_tui.py"),
                      hook_script, skill):
@@ -122,7 +122,7 @@ def check_files(name, server, skill, analytics, hook_script):
             raise ValueError(f"{schema} must be a JSON object listing the required report fields")
     except (OSError, ValueError) as exc:
         return check(name, "FAIL", str(exc))
-    return check(name, "PASS", f"Server, composer widget, report schema, v2 core, telemetry, AGY conversations, analytics, terminal monitor, hook, and skill found ({server.parent})")
+    return check(name, "PASS", f"Server, composer widget, report schema, v2 core, telemetry, analytics, terminal monitor, hook, and skill found ({server.parent})")
 
 
 def check_hooks(hooks_path, hook_script):
@@ -296,7 +296,7 @@ def check_handshake(server, entry=None):
                 command = [executable_path(executable), *args]
                 env.update(overrides)
             env.update(CODEX_CASTOR_STATE_DIR=state, CODEX_CASTOR_DISABLE_COMPOSER_UI="1",
-                       CODEX_HOME=str(Path(state) / "codex-home"), CODEX_CASTOR_AGY_DATA_DIR="",
+                       CODEX_HOME=str(Path(state) / "codex-home"),
                        CODEX_CASTOR_DISABLE_QUOTA_BOOTSTRAP="1", PYTHONUNBUFFERED="1")
             # Exercise a cold start without using the real model catalog or starting Codex.
             home = Path(env["CODEX_HOME"])

@@ -160,8 +160,10 @@ button[data-source="orchestrator"] { border: 1px dashed var(--muted); color: var
 .group button[data-source="human"][data-value="pass"] { background: var(--success); color: var(--surface); border-color: transparent; }
 .group button[data-source="human"][data-value="fail"] { background: var(--danger); color: var(--danger-ink); border-color: transparent; }
 .group button[data-value="overkill"][aria-pressed="true"] { color: var(--warning); background: var(--warm); border-color: currentColor; }
-.exclude { color: var(--muted); margin-left: auto; background: transparent; border-color: transparent; flex: none; }
-.exclude[aria-pressed="true"], .exclude.partial { background: var(--subtle); border-color: var(--border); }
+.archive { margin-left: auto; color: var(--secondary); flex: none; }
+.goal-footer .archive { border-color: transparent; background: transparent; }
+.archive:hover { color: var(--accent); background: var(--wash); border-color: var(--border); }
+.exclude { color: var(--secondary); }
 .exclude:hover:not(.confirm) { background: var(--warm); border-color: var(--border); color: var(--warning); }
 .evaluation-row, .note-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .evaluation-row > strong { min-width: 76px; font-weight: 550; }
@@ -378,6 +380,7 @@ code, pre { font-size: .94em; } pre { white-space: pre-wrap; overflow-wrap: anyw
       <button type="button" id="needs-review" aria-pressed="false">Needs review</button>
       <button type="button" id="unrated" aria-pressed="false">Unrated fit</button>
       <button type="button" id="excluded" aria-pressed="false">Excluded</button>
+      <button type="button" id="archived" aria-pressed="false">Archived</button>
     </div>
   </div>
   <p id="notice" class="notice" role="status" hidden></p>
@@ -470,12 +473,11 @@ let nextId = 2;
 let parentOrigin = "*";
 let ready = false;
 let disposed = false;
-const goalFilters = ["all", "active", "needs-review", "unrated", "excluded"];
+const goalFilters = ["all", "active", "needs-review", "unrated", "excluded", "archived"];
 let filter = "all";
 let selected = "";
 let missingSelected = false;
-let count = 0;
-let total = 0;
+let filterCounts = {};
 let goals = [];
 let analytics;
 let quota = null;
@@ -573,6 +575,8 @@ const enumLabel = value => Object.hasOwn(enumLabels, value) ? enumLabels[value] 
 const fitLabel = value => value === "unknown" ? "Unrated" : enumLabel(value);
 const formatFailCause = value => enumLabel(value);
 function matches(goal, name) {
+  if (name === "archived") return !!goal.archived;
+  if (goal.archived) return false;
   if (name === "active") return goal.alive;
   if (name === "needs-review") return goal.needs_attention === true;
   if (name === "excluded") return !!(goal.all_excluded || goal.any_excluded);
@@ -594,8 +598,7 @@ function setSnapshot(data, {detailOnly = false, settingsCurrent = true} = {}) {
     goals = goals.filter(g => g.goal_id !== selected);
     detail = null;
   }
-  count = data.active_count ?? goals.filter(live).length;
-  total = data.total ?? goals.length;
+  if (data.filter_counts) filterCounts = data.filter_counts;
   analytics = data.analytics;
   if ("quota" in data) quota = data.quota;
   if (settingsCurrent && !settingsBusy) {
@@ -617,7 +620,7 @@ function setSnapshot(data, {detailOnly = false, settingsCurrent = true} = {}) {
 function schedule() {
   clearTimeout(pollTimer);
   if (ready && !preview && !disposed && !refreshInFlight) {
-    pollTimer = setTimeout(refresh, count > 0 || live(selectedGoal()) ? 1000 : 8000);
+    pollTimer = setTimeout(refresh, filterCounts.active > 0 || live(selectedGoal()) ? 1000 : 8000);
   }
 }
 
@@ -625,10 +628,9 @@ function streamScope() {
   return subView === "session" || subView === "goal" ? subView : "round";
 }
 function monitorRequest() {
-  if (!selected) return {limit: 200};
-  const args = {limit: 0, goal_id: selected, include_detail: true, stream_scope: streamScope()};
+  if (!selected) return filter === "archived" ? {limit: 200, archived_only: true} : {limit: 200};
+  const args = {limit: 0, goal_id: selected, include_detail: true, include_archived: true, stream_scope: streamScope()};
   if (detailState.roundId) args.round_id = detailState.roundId;
-  if (detailState.includeArchived) args.include_archived = true;
   return args;
 }
 async function refresh() {
@@ -1066,7 +1068,7 @@ function tick() {
     el.textContent = digits.map(n => String(n).padStart(2, "0")).join(":");
   }
 }
-function switchView(next, id = "", {roundId = null, includeArchived = false, history = "", initial = null} = {}) {
+function switchView(next, id = "", {roundId = null, history = "", initial = null} = {}) {
   const previous = selected;
   if (view === "goals" && next === "detail") listScroll = window.scrollY;
   view = next;
@@ -1082,7 +1084,7 @@ function switchView(next, id = "", {roundId = null, includeArchived = false, his
   byId("sub-heading").replaceChildren();
   byId("sub-body").replaceChildren();
   detailView.scrollTop = 0;
-  detailState = {roundId, includeArchived, raw: false, filter: "All", opened: new Set()};
+  detailState = {roundId, raw: false, filter: "All", opened: new Set()};
   render();
   if (next === "detail") {
     byId(subView ? "back-sub" : "back")?.focus({preventScroll: true});
@@ -1128,8 +1130,8 @@ function syncCancel(container, goal, compact) {
 function isConfirming(action, goal) {
   if (confirmation?.action !== action || confirmation.goal.goal_id !== goal.goal_id) return false;
   if (action === "cancel") return sameRound(goal, confirmation.goal);
-  return !partiallyExcluded(goal) && goal.round_count === confirmation.goal.round_count &&
-    !!goal.all_excluded === !!confirmation.goal.all_excluded;
+  return goal.round_count === confirmation.goal.round_count &&
+    goal.excluded_count === confirmation.goal.excluded_count;
 }
 function startConfirm(action, goal) {
   clearConfirm();
@@ -1176,10 +1178,12 @@ function saveFeedback(goal, args) {
         const result = await call("codex_feedback", args);
         const data = toolPayload(result);
         if (result.isError || data?.goal_summary?.goal_id !== id) {
-          throw new Error(result.content?.[0]?.text || "Feedback failed");
+          throw new Error(data?.error || result.content?.[0]?.text || "Feedback failed");
         }
         const index = goals.findIndex(g => g.goal_id === id);
-        if (index >= 0) goals[index] = {...data.goal_summary, elapsed: data.goal_summary.elapsed_seconds, receivedAt: performance.now()};
+        if (index >= 0) {
+          goals[index] = {...data.goal_summary, elapsed: data.goal_summary.elapsed_seconds, receivedAt: performance.now()};
+        }
         if (detail?.goal_id === id) {
           const updates = new Map(data.goal.rounds.map(r => [r.round_id, r]));
           detail.rounds = detail.rounds.map(r => ({...r, ...updates.get(r.round_id)}));
@@ -1237,7 +1241,38 @@ function causeSelector(goal, delivery) {
     }));
   return el;
 }
-const partiallyExcluded = goal => goal.any_excluded && !goal.all_excluded;
+function batchExclusion(goal) {
+  const label = goal.all_excluded ? "Include all rounds" : "Exclude all rounds";
+  const exclude = button(label, () => {
+    if (!isConfirming("exclude", goal)) {
+      exclude.focus({preventScroll: true});
+      startConfirm("exclude", goal);
+    } else {
+      clearConfirm();
+      render();
+      saveFeedback(goal, {goal_id: goal.goal_id, batch_excluded: !goal.all_excluded});
+    }
+  }, "exclude");
+  exclude.dataset.focus = "exclude";
+  exclude.update = () => {
+    const confirm = isConfirming("exclude", goal);
+    exclude.textContent = confirm ? (goal.all_excluded ? "Confirm include all" : "Confirm exclude all") : label;
+    exclude.classList.toggle("confirm", confirm);
+  };
+  return exclude;
+}
+function archiveButton(goal) {
+  const action = goal.archived ? "Restore" : "Archive";
+  const b = button(action, event => {
+    event.stopPropagation();
+    clearConfirm();
+    saveFeedback(goal, {goal_id: goal.goal_id, archived: !goal.archived, expected_round_id: goal.latest_round.round_id});
+  }, "archive");
+  b.dataset.focus = "archive";
+  b.title = goal.archived ? "Restore this goal to the list" : "Hide this goal until restored or dispatched again";
+  b.setAttribute("aria-label", action + " goal");
+  return b;
+}
 function goalFooter(goal) {
   const footer = node("div", "goal-footer");
   const count = (n, name) => n + " " + name + (n === 1 ? "" : "s");
@@ -1248,36 +1283,11 @@ function goalFooter(goal) {
   const notes = [];
   if (goal.risk_level === "high") notes.push("High risk");
   if (goal.unrated_count) notes.push(goal.unrated_count + " unrated for fit");
+  if (goal.any_excluded) notes.push(goal.excluded_count + "/" + goal.round_count + " excluded");
   const message = feedbackMessages.get(goal.goal_id)?.message || notes.join(" · ");
   if (message) summary.append(node("span", "muted", message));
   footer.append(summary);
-  const partial = partiallyExcluded(goal);
-  const label = partial ? `${goal.excluded_count}/${goal.round_count} excluded` :
-    goal.all_excluded ? "Include all rounds" : "Exclude all rounds";
-  const exclude = button(label, event => {
-    event.stopPropagation();
-    if (partial) switchView("detail", goal.goal_id);
-    else if (!isConfirming("exclude", goal)) {
-      exclude.focus({preventScroll: true});
-      startConfirm("exclude", goal);
-    } else {
-      clearConfirm();
-      render();
-      saveFeedback(goal, {goal_id: goal.goal_id, batch_excluded: !goal.all_excluded});
-    }
-  }, partial ? "exclude partial" : "exclude");
-  exclude.dataset.focus = "exclude";
-  exclude.update = () => {
-    const confirm = isConfirming("exclude", goal);
-    const text = confirm ? (goal.all_excluded ? "Confirm include all" : "Confirm exclude all") : label;
-    if (exclude.textContent === text) return;
-    exclude.textContent = text;
-    exclude.classList.toggle("confirm", confirm);
-  };
-  exclude.title = partial ? "Manage exclusions by round" :
-    goal.all_excluded ? "Include every round of this goal in statistics and future examples" :
-    "Exclude every round of this goal from statistics and future examples";
-  footer.append(exclude);
+  if (!goal.alive) footer.append(archiveButton(goal));
   return footer;
 }
 function pill(label, title, cls = "") {
@@ -1342,7 +1352,6 @@ function renderCards(grid, members) {
       card = updated;
     }
     syncCancel(card.querySelector(".activity"), goal, true);
-    card.querySelector('[data-focus="exclude"]').update();
     const clock = card.querySelector("[data-clock]");
     if (clock) clock.dataset.clock = clockOffset(goal, true);
     if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
@@ -1423,6 +1432,7 @@ function renderGoals() {
     filter === "needs-review" ? "No goals match this filter." :
     filter === "unrated" ? "No unrated goals." :
     filter === "excluded" ? "No excluded goals." :
+    filter === "archived" ? "No archived goals." :
     "No goals yet.";
 }
 // Markdown stays text throughout. Only these block and inline elements are constructed.
@@ -1528,6 +1538,7 @@ function detailHeader(goal) {
     chips.append(pill(enumLabel(goal.goal_status) + " · " + enumLabel(goal.status_reason)),
       pill(enumLabel(goal.work_kind)), pill(enumLabel(goal.complexity)));
     if (goal.risk_level === "high") chips.append(pill("High risk"));
+    if (goal.archived) chips.append(pill("Archived"));
     const totals = node("div", "goal-summary");
     const duration = node("span");
     duration.append(goalDuration(goal), " total");
@@ -1538,6 +1549,7 @@ function detailHeader(goal) {
     name.append(chips, totals);
   }
   bar.append(back, name);
+  if (goal && !goal.alive) bar.append(archiveButton(goal));
   return bar;
 }
 function inspector(label, key) {
@@ -1565,7 +1577,7 @@ function goalOverview(goal) {
   const section = node("div");
   if (goal.scope_summary) section.append(node("p", "goal-scope", goal.scope_summary));
   if (goal.stop_reason) section.append(node("p", "banner", enumLabel(goal.stop_kind) + " · " + goal.stop_reason));
-  const info = inspector("Goal details and total usage", "goal-info");
+  const info = inspector("Goal details, usage and exclusions", "goal-info");
   info.append(fieldList([
     ["Goal ID", goal.goal_id], ["Repository", goal.repo_key], ["Created", localTime(goal.created_at)],
     ["Profile", [enumLabel(goal.work_kind), enumLabel(goal.complexity), enumLabel(goal.risk_level) + " risk",
@@ -1573,6 +1585,9 @@ function goalOverview(goal) {
     ["Quality reworks", goal.quality_rework_count], ["Excluded rounds", goal.excluded_count]
   ]), tokenBreakdown(goal.known_usage));
   if (!goal.cost_complete) info.append(node("p", "muted", "Totals include only recorded usage and time."));
+  const actions = node("div", "evaluation-row");
+  actions.append(batchExclusion(goal), node("span", "muted", "Applies to statistics and future examples for every round of this goal."));
+  info.append(actions);
   section.append(info);
   return section;
 }
@@ -1906,7 +1921,7 @@ function historyMarker(item) {
   const label = subView === "session" ? source + " · Goal round " + item.goal_seq : roundLabel(item);
   const link = button(label, () => {
     if (current) setSubView("");
-    else switchView("detail", item.goal_id, {roundId: item.round_id, includeArchived: !!peer || detailState.includeArchived});
+    else switchView("detail", item.goal_id, {roundId: item.round_id});
   });
   link.dataset.focus = "open-" + item.round_id;
   link.title = "Open " + label;
@@ -2133,7 +2148,7 @@ function renderDetail(goal) {
   }
   captureDisclosures(detailView);
   const header = detailSection("detail-header", [goal?.goal_id, goal?.title, goal?.goal_status, goal?.status_reason, goal?.alive,
-    goal?.session_count, goal?.known_usage, goal?.total_usage, goal?.known_duration_seconds, goal?.total_duration_seconds, missingSelected],
+    goal?.archived, goal?.latest_round.round_id, goal?.session_count, goal?.known_usage, goal?.total_usage, goal?.known_duration_seconds, goal?.total_duration_seconds, missingSelected],
     () => detailHeader(goal), byId("detail-heading"));
   const clock = header.querySelector("[data-clock]");
   if (clock) clock.dataset.clock = clockOffset(goal, true);
@@ -2143,8 +2158,9 @@ function renderDetail(goal) {
     return;
   }
   detailView.querySelector(":scope > .skeleton")?.remove();
-  detailSection("overview", [goal.scope_summary, goal.stop_kind, goal.stop_reason, goal.known_usage, goal.cost_complete,
-    goal.quality_rework_count, goal.excluded_count], () => goalOverview(goal));
+  const overview = detailSection("overview", [goal.scope_summary, goal.stop_kind, goal.stop_reason, goal.known_usage,
+    goal.cost_complete, goal.quality_rework_count, goal.excluded_count, goal.round_count], () => goalOverview(goal));
+  overview.querySelector('[data-focus="exclude"]').update();
   const oldList = byId("rounds");
   const list = detailSection("rounds", [id, detail.shared_session_goals, detail.rounds.map(r => [r.round_id, r.session_id,
     r.exec_status, r.duration_seconds, r.usage, r.revision_heads, r.effective_model, r.effective_effort, r.review_status])], roundList);
@@ -2219,10 +2235,13 @@ function renderAnalytics() {
   detailSection("source-path", telemetryDir, () => node("p", "export-hint mono", telemetryDir + "/castor.db"), analyticsView);
 }
 function renderFilterCounts() {
-  byId("all").textContent = `All (${total})`;
-  byId("needs-review").textContent = `Needs review (${goals.filter(g => matches(g, "needs-review")).length})`;
-  byId("unrated").textContent = `Unrated fit (${goals.filter(g => matches(g, "unrated")).length})`;
-  byId("excluded").textContent = `Excluded (${goals.filter(g => matches(g, "excluded")).length})`;
+  const size = name => filterCounts[name.replace("-", "_")] ?? goals.filter(g => matches(g, name)).length;
+  const count = size("active");
+  byId("all").textContent = `All (${size("all")})`;
+  byId("archived").textContent = `Archived (${size("archived")})`;
+  byId("needs-review").textContent = `Needs review (${size("needs-review")})`;
+  byId("unrated").textContent = `Unrated fit (${size("unrated")})`;
+  byId("excluded").textContent = `Excluded (${size("excluded")})`;
   const active = byId("active");
   active.lastElementChild.textContent = `Active (${count})`;
   const hasDot = active.childElementCount > 1;
@@ -2280,7 +2299,7 @@ function hostTarget(args, data) {
   const history = ["session", "goal"].includes(args.stream_scope) ? args.stream_scope : "";
   const initial = incoming?.goal_id === goalId && incoming.selected_round_id === roundId &&
     incoming.stream_scope === (history || "round") ? incoming : null;
-  return {goalId, roundId, includeArchived: !!args.include_archived, history, initial};
+  return {goalId, roundId, history, initial};
 }
 
 window.addEventListener("message", event => {
@@ -2299,6 +2318,8 @@ window.addEventListener("message", event => {
     const input = hostInput;
     hostInput = null;
     const detailOnly = !!data?.selected_goal && data.goals?.length === 0;
+    if (input?.archived_only) filter = "archived";
+    else if (input && filter === "archived") filter = "all";
     if (msg.params?.isError || !setSnapshot(data, {detailOnly})) {
       showNotice(msg.params?.content?.[0]?.text || "Could not load the monitor result.");
     } else {
@@ -2417,6 +2438,12 @@ function assess(r, axis, fields) {
   if (axis === "human_note") r.human_note = fields.note;
 }
 function demoFeedback(args) {
+  if ("archived" in args) {
+    const goal = sample.find(g => g.goal_id === args.goal_id);
+    if (goal.rounds.at(-1).round_id !== args.expected_round_id) throw new Error("This goal has a newer round.");
+    goal.archivedRoundId = args.archived ? args.expected_round_id : null;
+    return;
+  }
   if (args.goal_id) {
     for (const r of sample.find(g => g.goal_id === args.goal_id).rounds)
       if (r.excluded !== args.batch_excluded) assess(r, "human_exclude", {excluded: args.batch_excluded});
@@ -2463,7 +2490,7 @@ function demoSummary(g) {
   }
   const unrated_count = rows.filter(r => !r.excluded && !r.mixed_scope && !["running", "reserved"].includes(r.exec_status)
     && r.effective_fit === "unknown").length;
-  return {...g, latest_round: last, head_deliverable: head, active_round: alive ? last : null, alive,
+  return {...g, archived: !alive && g.archivedRoundId === last.round_id, latest_round: last, head_deliverable: head, active_round: alive ? last : null, alive,
     status_reason: reason, goal_status: reason === "accepted" ? "delivered" : "open",
     needs_attention: ["needs_repair", "pending_review"].includes(reason) || rows.some(r => r.has_conflict),
     latest_activity: last.latest_activity || "Verification complete", round_count: rows.length, known_usage: known,
@@ -2587,7 +2614,8 @@ function demoSettingsCall(updates) {
 function demoRefresh() {
   const all = sample.map(demoSummary);
   const current = all.find(g => g.goal_id === selected);
-  setSnapshot({schema_version: 2, goals: all, selected_goal: current, goal_detail: current && demoDetail(current),
+  setSnapshot({schema_version: 2, goals: all,
+    selected_goal: current, goal_detail: current && demoDetail(current),
     telemetry_dir: "~/.gemini/codex-castor/v2", analytics: demoAnalytics(all, demoSettingsData.catalog.models), ...demoSettingsData});
 }
 
@@ -2601,8 +2629,10 @@ byId("reset-policy").addEventListener("click", () => settingsChanged(copyPolicy(
 for (const name of ["goals", "analytics"]) byId("show-" + name).addEventListener("click", () => switchView(name));
 for (const name of goalFilters) byId(name).addEventListener("click", () => {
   clearConfirm();
+  const reload = (name === "archived") !== (filter === "archived");
   filter = name;
   render();
+  if (reload) { generation++; refresh(); }
 });
 document.addEventListener("keydown", event => {
   if (event.isComposing) return;

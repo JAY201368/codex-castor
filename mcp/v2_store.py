@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS rounds(
     config_model TEXT, config_effort TEXT, use_worktree INTEGER, is_parallel_same_repo INTEGER,
     worktree_info TEXT, base_commit TEXT, base_root TEXT, prompt_file TEXT, prompt_summary TEXT,
     prompt_title TEXT, prompt_preview TEXT, report_file TEXT, events_file TEXT, stderr_file TEXT,
-    pid INTEGER, windows_job TEXT, exec_generation TEXT NOT NULL, conversation_id TEXT,
+    pid INTEGER, windows_job TEXT, exec_generation TEXT NOT NULL,
     created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, cancel_requested_at TEXT,
     exec_status TEXT NOT NULL CHECK(exec_status IN {EXEC_STATUSES}),
     failure_stage TEXT CHECK(failure_stage IN {FAILURE_STAGES}),
@@ -202,6 +202,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS rounds_active_stream ON rounds(stream_key)
 CREATE INDEX IF NOT EXISTS rounds_model ON rounds(effective_model);
 CREATE INDEX IF NOT EXISTS rounds_stream ON rounds(stream_key,goal_id,task_seq);
 CREATE INDEX IF NOT EXISTS rounds_session ON rounds(session_id,goal_id);
+CREATE TABLE IF NOT EXISTS goal_archives(
+    goal_id TEXT PRIMARY KEY NOT NULL REFERENCES goals(goal_id),
+    round_id TEXT NOT NULL REFERENCES rounds(round_id)
+);
 """
 
 _ASSESSMENTS = f"""
@@ -301,9 +305,13 @@ CREATE TRIGGER IF NOT EXISTS round_transition BEFORE UPDATE ON rounds BEGIN
         OR NEW.failure_stage IS NOT NULL AND OLD.exec_status IN {ACTIVE_EXEC_STATUSES}
            AND (OLD.exec_status='reserved')<>(NEW.failure_stage='pre_launch')
         OR OLD.session_id IS NOT NULL AND NEW.session_id IS NOT OLD.session_id
-        OR coalesce(OLD.conversation_id,'')<>'' AND NEW.conversation_id IS NOT OLD.conversation_id
         THEN RAISE(ABORT,'invalid transition') END;
 END;
+-- Older ledgers allowed a conversation link to be filled after settlement.
+DROP TRIGGER IF EXISTS protect_settlement;
+CREATE TRIGGER IF NOT EXISTS immutable_settlement BEFORE UPDATE ON rounds
+    WHEN OLD.exec_status IN {TERMINAL_EXEC_STATUSES}
+    BEGIN SELECT RAISE(ABORT,'already settled'); END;
 CREATE TRIGGER IF NOT EXISTS immutable_binding BEFORE UPDATE ON task_sessions
     WHEN OLD.session_id IS NOT NULL OR NEW.stream_key<>OLD.stream_key OR NEW.task_id<>OLD.task_id
     BEGIN SELECT RAISE(ABORT,'immutable session binding'); END;
@@ -360,7 +368,6 @@ def connect_db(db_path: Path) -> sqlite3.Connection:
             for name, spec in _RUNTIME_COLUMNS.items():
                 if name not in existing:
                     conn.execute(f"ALTER TABLE rounds ADD COLUMN {name} {spec}")
-            conn.execute("DROP TRIGGER IF EXISTS protect_settlement")
             conn.execute("DROP TRIGGER IF EXISTS validate_event")
         old_columns = [row["name"] for row in conn.execute("PRAGMA table_info(assessments)")]
         if "lesson" not in old_columns or "stop_kind" not in old_columns:
@@ -379,11 +386,6 @@ def connect_db(db_path: Path) -> sqlite3.Connection:
             for action in actions:
                 conn.execute(f"""CREATE TRIGGER IF NOT EXISTS protect_{table}_{action}
                     BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'immutable {table}'); END""")
-        columns = ",".join(row["name"] for row in conn.execute("PRAGMA table_info(rounds)")
-                           if row["name"] != "conversation_id")
-        conn.execute(f"""CREATE TRIGGER IF NOT EXISTS protect_settlement BEFORE UPDATE OF {columns}
-            ON rounds WHEN OLD.exec_status IN {TERMINAL_EXEC_STATUSES}
-            BEGIN SELECT RAISE(ABORT,'already settled'); END""")
         conn.commit()
         return conn
     except BaseException:
@@ -469,6 +471,7 @@ def _round(conn, round_id):
 def decode_round(row) -> dict:
     data = dict(row)
     data.pop("admission_json", None)
+    data.pop("conversation_id", None)  # Ignore legacy links without rewriting older ledgers.
     activities = json.loads(data.pop("recent_activities_json", None) or "[]")
     data["recent_activities"] = activities if isinstance(activities, list) else []
     for key in ("specialty", "worktree_info"):
@@ -793,12 +796,26 @@ def reconcile_stale_rounds(conn: sqlite3.Connection, *, is_alive_fn) -> list[str
     return settled
 
 
-def link_round_conversation(conn: sqlite3.Connection, round_id_or_task_id, conversation_id) -> int:
-    _required(conversation_id, "conversation_id")
+def set_goal_archived(conn: sqlite3.Connection, *, goal_id, archived, expected_round_id) -> None:
+    """Change list visibility only for the latest round the user actually saw."""
+    _required(goal_id, "goal_id")
+    _required(expected_round_id, "expected_round_id")
+    if type(archived) is not bool:
+        raise V2Error("INVALID_ARGUMENT", "archived must be a boolean")
     with transaction(conn):
-        return conn.execute("""UPDATE rounds SET conversation_id=? WHERE
-            (round_id=? OR task_id=?) AND (conversation_id IS NULL OR conversation_id='')""",
-                            (conversation_id, round_id_or_task_id, round_id_or_task_id)).rowcount
+        latest = conn.execute("""SELECT round_id,exec_status FROM rounds
+            WHERE goal_id=? ORDER BY goal_seq DESC LIMIT 1""", (goal_id,)).fetchone()
+        if not latest:
+            raise V2Error("GOAL_NOT_FOUND", "Unknown goal")
+        if latest["round_id"] != expected_round_id:
+            raise V2Error("STALE_ROUND", "This goal has a newer round. Refresh and try again.")
+        if archived:
+            if latest["exec_status"] in ACTIVE_EXEC_STATUSES:
+                raise V2Error("ROUND_ACTIVE", "Cannot archive a goal with an active round")
+            conn.execute("""INSERT INTO goal_archives(goal_id,round_id) VALUES (?,?)
+                ON CONFLICT(goal_id) DO UPDATE SET round_id=excluded.round_id""", (goal_id, expected_round_id))
+        else:
+            conn.execute("DELETE FROM goal_archives WHERE goal_id=?", (goal_id,))
 
 
 def _append(conn, current, actor, axis, expected, channel, recorded_at, **facts):

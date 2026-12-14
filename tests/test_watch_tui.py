@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import watch
 import watch_tui as tui
 import server
+from test_v2_core import CoreTest, store
 
 
 class MonitorAppTests(unittest.TestCase):
@@ -103,6 +104,56 @@ class MonitorAppTests(unittest.TestCase):
         self.key("l", "t")
         self.assertNotIn("This goal", self.frame())
         self.assertEqual(self.app.stream_scope, "goal")
+
+    def test_archive_and_restore_selected_goal_without_excluding_rounds(self):
+        goal = self.select("Add keyboard")
+        before = self.app.analytics
+        self.assertIn("[A] Archive", self.frame(80))
+        self.key("A")
+        self.assertEqual(self.finish("feedback").args, {
+            "goal_id": goal["goal_id"], "expected_round_id": goal["latest_round"]["round_id"], "archived": True})
+        self.assertNotEqual(self.app.selected_key, ("goal", goal["goal_id"]))
+        self.app.refresh_sync()
+        self.assertNotIn("Add keyboard", self.frame())
+        self.assertIn("Show archived (1)", self.frame())
+        self.assertEqual(self.app.total, 4)
+        self.assertEqual(self.app.analytics, before)
+        self.key("a")
+        self.app.refresh_sync()
+        self.assertIn("[Archived] Add keyboard", self.frame())
+        self.assertEqual(self.app.total, 5)
+        self.select("Add keyboard")
+        self.assertIn("[A] Restore", self.frame(80))
+        self.assertFalse(self.open_detail("Add keyboard")["any_excluded"])
+        self.assertIn("[A] Restore", self.frame())
+        self.key("A")
+        self.assertFalse(self.finish("feedback").args["archived"])
+        self.key("esc", "a")
+        self.app.refresh_sync()
+        self.assertFalse(self.app.include_archived)
+        self.assertFalse(self.goal("Add keyboard")["archived"])
+        self.assertEqual(self.app.archived_count, 0)
+        self.assertEqual(self.app.analytics, before)
+
+    def test_archived_goal_stays_reachable_in_shared_session(self):
+        self.key("A")
+        self.assertFalse(self.app.requests)
+        self.assertIn("running round", self.frame())
+        archived = self.open_detail("Add keyboard")
+        self.key("A")
+        self.finish("feedback")
+        self.app.refresh_sync()
+        self.assertTrue(self.app.selected_goal["archived"])
+        self.assertEqual(self.app.total, 4)
+        self.key("g")
+        self.app.refresh_sync()
+        self.assertFalse(self.app.selected_goal["archived"])
+        self.key("g")
+        self.app.refresh_sync()
+        self.assertEqual(self.app.selected_goal["goal_id"], archived["goal_id"])
+        self.assertIn("[A] Restore", self.frame())
+        self.key("esc")
+        self.assertNotIn("Add keyboard", self.frame())
 
     def test_can_leave_session_after_latest_round_moves_to_private_stream(self):
         self.open_detail("Add keyboard")
@@ -358,6 +409,36 @@ class MonitorAppTests(unittest.TestCase):
         self.assertEqual(self.app.catalog["allowed_pair_count"], 1)
 
 
+class TaskSelectionTests(CoreTest):
+    def test_old_task_keeps_session_view_but_restores_entire_goal(self):
+        peer = self.completed(task_id="old")
+        first = self.completed(task_id="old", kind="resume")
+        self.review(first, "accept_phase")
+        goal_id = first["goal_id"]
+        latest = self.completed(task_id="new", goal_id=goal_id, intent="continue")
+        store.set_goal_archived(self.db, goal_id=goal_id, expected_round_id=latest["round_id"], archived=True)
+        backend = tui.MonitorBackend(self.root, self.home)
+        self.addCleanup(backend.close)
+        app = tui.MonitorApp(backend, task_id="old")
+        app.refresh_sync()
+        self.assertTrue(app.selected_goal["archived"])
+        app.handle_key("t", 1)
+        app.refresh_sync()
+        self.assertEqual(app.detail["selected_round_id"], first["round_id"])
+        self.assertEqual({m["round_id"] for m in app.detail["messages"]}, {first["round_id"], peer["round_id"]})
+        app.handle_key("A", 2)
+        request = app.requests.popleft()
+        self.assertEqual(request.args, dict(goal_id=goal_id, archived=False, expected_round_id=latest["round_id"]))
+        app.complete(request, tui.execute_request(backend, request))
+        self.assertFalse(self.goal(first)["archived"])
+        app.handle_key("g", 3)
+        self.assertNotIn("task_id", app._poll_args())
+        app.refresh_sync()
+        self.assertEqual(app.goal_id, peer["goal_id"])
+        app.handle_key("esc", 4)
+        self.assertFalse(app._poll_args()["include_detail"])
+
+
 class BackendTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -371,7 +452,7 @@ class BackendTests(unittest.TestCase):
     def test_monitor_settings_feedback_and_cancel_delegate(self):
         other = tui.MonitorBackend(self.root / "other", self.root / "other-codex")
         self.addCleanup(other.close)
-        original = server.STATE_ROOT, server.CONVERSATION_RESOLVER, os.environ.get("CODEX_HOME")
+        original = server.STATE_ROOT, os.environ.get("CODEX_HOME")
         with mock.patch.object(server, "handle_codex_monitor", wraps=server.handle_codex_monitor) as monitor, \
              mock.patch.object(server, "refresh_codex_quota") as refresh, \
              mock.patch.object(server, "handle_codex_cancel", return_value=({"cancelled": True}, False)) as cancel:
@@ -389,7 +470,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(other.load_settings(), {"fast_mode": False, "permission_mode": "full_access",
                                                  "routing_policy": default_policy})
         self.assertFalse((self.root / "other").exists())
-        self.assertEqual((server.STATE_ROOT, server.CONVERSATION_RESOLVER, os.environ.get("CODEX_HOME")), original)
+        self.assertEqual((server.STATE_ROOT, os.environ.get("CODEX_HOME")), original)
 
         with mock.patch.object(server, "handle_codex_feedback", return_value=({}, False)) as feedback:
             self.backend.save_feedback("r", quality="fail", fail_cause="codex", note="feedback", excluded=False)
@@ -397,6 +478,8 @@ class BackendTests(unittest.TestCase):
                                                   excluded=False, channel="tui"))
             self.backend.save_feedback(goal_id="g", batch_excluded=True)
             feedback.assert_called_with(dict(goal_id="g", batch_excluded=True, channel="tui"))
+            self.backend.save_feedback(goal_id="g", expected_round_id="r", archived=False)
+            feedback.assert_called_with(dict(goal_id="g", expected_round_id="r", archived=False, channel="tui"))
 
     def test_saved_policy_refreshes_catalog_and_survives_backend_reload(self):
         self.home.mkdir()
