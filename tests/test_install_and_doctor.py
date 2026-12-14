@@ -10,10 +10,12 @@ import sys
 import tempfile
 import unittest
 from argparse import Namespace
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
 from platform_fixture import WINDOWS, environment, platform_shell, script_executable
+from test_v2_core import MODELS, routing, store
 
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL = ROOT / "scripts" / "install.py"
@@ -444,8 +446,7 @@ Use the `codex-orchestrator` skill and `codex-castor` MCP server for implementat
         self.assertEqual(backup.read_bytes(), before_removal)
         self.assertFalse((self.install_dir / "statusline.py").exists())
 
-    @unittest.skipUnless(WINDOWS, "Windows Antigravity command shell")
-    def test_windows_hook_and_statusline_keep_literal_shell_paths(self):
+    def test_hook_and_statusline_keep_literal_shell_paths(self):
         self.gemini = self.home / "Gemini %CASTOR_TEST_MARKER%! '审阅"
         self.env["CASTOR_TEST_MARKER"] = "must not expand"
         self.run_script(INSTALL, "--install-statusline")
@@ -463,10 +464,16 @@ Use the `codex-orchestrator` skill and `codex-castor` MCP server for implementat
         self.assertEqual(hook.stdout, "{}\n")
         saved = read_json(state / "v2" / "hook_state" / "windows-shell.json")
         self.assertEqual(saved["transcript_path"], str(transcript))
-        task = state / "tasks" / "live" / "meta.json"
-        task.parent.mkdir(parents=True)
-        task.write_text(json.dumps({"status": "running", "pid": os.getpid(), "current_activity": "审阅"}),
-                        encoding="utf-8")
+        (self.home / "models_cache.json").write_text(json.dumps({"models": MODELS}), encoding="utf-8")
+        with closing(store.open_db(state)) as db:
+            decision = routing.route_decision(db, workdir=self.root, kind="dispatch", intent="new_goal",
+                                              work_kind="analysis_review", complexity="standard", codex_home=self.home)
+            row, _ = store.admit_round(
+                db, decision_id=decision["decision_id"], operation_key=decision["operation_key"],
+                task_id="live", requested_workdir=self.root, selection_origin="recommended",
+                selected_model=decision["recommended_model"], selected_effort=decision["recommended_effort"])
+            store.mark_round_running(db, row["round_id"], pid=os.getpid())
+            store.update_round_progress(db, row["round_id"], current_activity="审阅")
         line = subprocess.run(platform_shell(status_command), input='{"terminal_width":120}', cwd=self.root,
                               env=self.env, capture_output=True, encoding="utf-8", timeout=10, check=True)
         self.assertIn("审阅", line.stdout)
