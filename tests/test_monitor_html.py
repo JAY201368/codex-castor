@@ -78,8 +78,6 @@ class MonitorTests(unittest.TestCase):
                       'var(--dots)', 'backdrop-filter: blur', 'compositionstart', 'compositionend',
                       'captureDisclosures', 'preventScroll', 'detailState.roundId', 'expandedProjects'):
             self.assertIn(token, self.html)
-        self.assertIn('.round-choice[aria-pressed="true"]', self.html)
-        self.assertIn("Select a round in this goal", self.html)
         self.assertIn("excluded-card", self.html)
         self.assertNotIn("select", [tag for tag, _ in self.document.tags])
 
@@ -103,11 +101,26 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("event.stopPropagation()", footer)
         self.assertIn("expected_round_id: goal.latest_round.round_id", footer)
         self.assertIn("if (!goal.alive) footer.append(archiveButton(goal, true))", footer)
-        self.assertIn("actions.append(batchExclusion(goal)", script)
+
+    def test_goal_and_execution_cards_frame_the_round_picker(self):
+        script, = self.document.scripts
+        overview = script[script.index("function goalOverview("):script.index("function sessionId(")]
+        execution = script[script.index("function roundPanel("):script.index("function metricGrid(")]
+        for card, title in ((overview, "Goal details, usage and exclusions"),
+                            (execution, "Execution details and routing")):
+            self.assertIn(title, card)
+            self.assertIn("panel(", card)
+            self.assertNotIn("inspector(", card)
+            self.assertNotIn('node("details"', card)
+        self.assertIn('historyButton("goal"', overview)
+        self.assertIn("batchExclusion(goal)", overview)
+        sections = re.findall(r'detailSection\("([^"]+)"', script[script.index("function renderDetail("):])
+        self.assertLess(sections.index("overview"), sections.index("rounds"))
+        self.assertLess(sections.index("rounds"), sections.index("execution"))
 
     def test_conditional_details_and_analytics(self):
         for token in ('historyButton("session"', 'switchView("detail", item.goal_id, {roundId: item.round_id',
-                      'historyButton("goal"', "Session round ", "Goal round ", "session_reset",
+                      "Session round ", "Goal round ", "session_reset",
                       "Disagreement: You vs Gemini", "assessment_history", "quality_rework_count",
                       "baseline_model", "by_bucket_route", "observations", "if (observations.length)",
                       "Judged / All", "Quality metrics omit open and abandoned goals.", "r.lesson",
@@ -361,7 +374,7 @@ assert.deepEqual(monitorRequest(), {limit: 200});
         functions = "".join(script[script.index(start):script.index(end)] for start, end in [
             ("function setSnapshot(", "function schedule("),
             ("function streamScope(", "async function refresh("),
-            ("function selectRound(", "function roundPanel("),
+            ("function roundList(", "function roundPanel("),
             ("function currentRound(", "function historyButton("),
             ("function streamItems(", "function streamPanel("),
             ("function hostTarget(", 'window.addEventListener("message"'),
@@ -381,13 +394,25 @@ const refresh = () => {}, render = () => {}, clearConfirm = () => {};
 const snapshot = incoming => setSnapshot({schema_version: 2, goals: [], selected_goal: goal,
   goal_detail: incoming}, {detailOnly: true, settingsCurrent: false});
 const ids = () => [...new Set(streamItems().map(item => item.round_id))];
+let picker;
+function node() { return {append() {}}; }
+function choiceGroup(label, values, current, choose) {
+  picker = {label, values, current, choose};
+  return node();
+}
 const latest = demoDetail(goal);
 snapshot(latest);
 assert.equal(currentRound(), last);
 assert.deepEqual(ids(), [last.round_id]);
 assert(currentPrompt().text.includes("Follow-up"));
-selectRound(first.round_id);
+roundList();
+assert.equal(picker.label, "Select a round in this goal");
+assert.deepEqual(picker.values, [[first.round_id, "1"], [last.round_id, "2"]]);
+assert.equal(picker.current, last.round_id);
+picker.choose(picker.values[0][0]);
 assert.equal(currentRound(), first);
+roundList();
+assert.equal(picker.current, first.round_id);
 assert.equal(currentPrompt(), undefined);
 assert.deepEqual(ids(), []);
 snapshot(latest);  // A stale poll cannot reselect the latest round.
@@ -426,6 +451,10 @@ subView = "session";
 selectRound(last.round_id);
 snapshot(demoDetail(goal));
 assert.deepEqual(ids(), [last.round_id]);
+detail = {rounds: [first]};
+picker = undefined;
+roundList();
+assert.equal(picker, undefined);
 """
         subprocess.run(["node"], input=functions + probe, encoding="utf-8", check=True, timeout=10)
 

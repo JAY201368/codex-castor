@@ -265,32 +265,20 @@ th, td { padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap
 .goal-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; color: var(--secondary);
   margin-top: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .goal-scope { margin: 12px 0 0; color: var(--secondary); overflow-wrap: anywhere; }
-.inspector { margin-top: 10px; overflow-wrap: anywhere; }
-.inspector summary { width: fit-content; color: var(--secondary); cursor: pointer; font-size: 12px; font-weight: 550; }
-.inspector[open] summary { margin-bottom: 8px; }
-.round-list { display: grid; gap: 4px; max-height: 255px; overflow: auto; padding: 3px; margin: -3px; }
-.round-choice { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); text-align: start;
-  padding: 8px 10px; gap: 6px 12px; font-size: 12px; border-color: transparent; background: var(--subtle);
-  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.round-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--wash); }
-.round-choice[aria-pressed="true"] strong { color: var(--accent); }
-.round-choice > span { display: grid; align-content: start; gap: 1px; }
-.round-choice .muted { font-weight: 400; font-size: 11.5px; }
-.round-choice .warning { color: var(--warning); }
+.round-switcher { margin-top: 14px; }
+.round-switcher .group { flex-wrap: wrap; min-width: 0; }
+.round-switcher button { min-width: 28px; font-variant-numeric: tabular-nums; }
 .round-context { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; }
 .round-context button { overflow-wrap: anywhere; }
-.inspector h3 { margin: 12px 0 6px; }
+#execution > h3 { margin: 12px 0 6px; }
 .round-heading strong { overflow-wrap: anywhere; }
-.round-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.round-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 10px; }
 .history-round { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap;
   padding: 10px 0 6px; border-bottom: 1px solid var(--line); }
 .history-round button { color: var(--accent); background: transparent; text-align: left;
   border: none; padding: 0; overflow-wrap: anywhere; }
 .history-round button:hover { text-decoration: underline; }
 .history-round .muted { margin-left: auto; }
-@media (min-width: 840px) {
-  .round-choice { grid-template-columns: 1fr 1.55fr 1.25fr 1.25fr; }
-}
 .prose { line-height: 1.6; overflow-wrap: anywhere; }
 .prose > * { max-width: 78ch; } .prose > * + * { margin-top: .65em; }
 .prose h3 { font-size: 16px; } .prose h4, .prose h5 { margin-bottom: 0; font-size: 14px; }
@@ -1555,12 +1543,6 @@ function detailHeader(goal) {
   if (goal && !goal.alive) bar.append(archiveButton(goal));
   return bar;
 }
-function inspector(label, key) {
-  const box = node("details", "inspector");
-  box.append(node("summary", "", label));
-  rememberOpen(box, key);
-  return box;
-}
 function fieldList(pairs) {
   const list = node("dl", "config");
   for (const [name, value] of pairs) list.append(node("dt", "", name), node("dd", "", value ?? "—"));
@@ -1580,7 +1562,8 @@ function goalOverview(goal) {
   const section = node("div");
   if (goal.scope_summary) section.append(node("p", "goal-scope", goal.scope_summary));
   if (goal.stop_reason) section.append(node("p", "banner", enumLabel(goal.stop_kind) + " · " + goal.stop_reason));
-  const info = inspector("Goal details, usage and exclusions", "goal-info");
+  const info = panel("Goal details, usage and exclusions");
+  if (goal.round_count > 1) info.firstChild.append(historyButton("goal", "View goal history"));
   info.append(fieldList([
     ["Goal ID", goal.goal_id], ["Repository", goal.repo_key], ["Created", localTime(goal.created_at)],
     ["Profile", [enumLabel(goal.work_kind), enumLabel(goal.complexity), enumLabel(goal.risk_level) + " risk",
@@ -1609,31 +1592,10 @@ const roundIntent = round => (round.retry_of_round_id ? "Retry · " : "") + enum
 const routeLabel = round => [round.effective_model || "—", round.effective_effort || "—"].join(" · ");
 function roundList() {
   if (detail.rounds.length === 1) return node("div");
-  const section = panel("Rounds");
-  section.firstChild.append(historyButton("goal", "View goal history"));
-  const list = node("div", "round-list");
-  list.setAttribute("role", "group");
-  list.setAttribute("aria-label", "Select a round in this goal");
-  for (const r of detail.rounds) {
-    const choice = button("", () => selectRound(r.round_id), "round-choice");
-    choice.dataset.focus = "round-" + r.round_id;
-    pressed(choice, r.round_id === detailState.roundId);
-    const pair = (label, value, highlight = false) => {
-      const cell = node("span");
-      cell.append(node("strong", "", label), node("span", highlight ? "muted warning" : "muted", value));
-      choice.append(cell);
-    };
-    const live = ["reserved", "running"].includes(r.exec_status);
-    const review = r.has_conflict ? "Review conflict" : !r.has_deliverable ? enumLabel(r.exec_status) :
-      enumLabel(r.effective_acceptance === "unknown" ? r.review_status : r.effective_acceptance);
-    pair(roundLabel(r), roundIntent(r));
-    pair(routeLabel(r), live ? "Live" : number(r.usage?.total_tokens) + " tokens · " + readableDuration(r.duration_seconds));
-    pair(sessionName(r), "Session round " + r.task_seq);
-    pair(review, r.excluded ? "Excluded" : r.mixed_scope ? "Mixed scope" : live ? "In progress" :
-      "Fit · " + fitLabel(r.effective_fit), r.has_conflict || r.excluded);
-    list.append(choice);
-  }
-  section.append(list);
+  const section = node("div", "row round-switcher");
+  const values = detail.rounds.map(r => [r.round_id, String(r.goal_seq)]);
+  section.append(node("strong", "", "Rounds"),
+    choiceGroup("Select a round in this goal", values, detailState.roundId, selectRound));
   return section;
 }
 function selectRound(id) {
@@ -1646,7 +1608,7 @@ function selectRound(id) {
   refresh();
 }
 function roundPanel(goal, round) {
-  const section = panel("Goal round " + round.goal_seq + " · " + roundIntent(round));
+  const section = panel("Execution details and routing");
   const context = node("div", "round-context");
   const shared = detail.shared_session_goals.some(p => p.stream_key === round.stream_key);
   const open = historyButton("session", "View " + sessionName(round).replace(/^Session/, "session"));
@@ -1658,14 +1620,14 @@ function roundPanel(goal, round) {
   const stats = round.excluded || round.mixed_scope ? "Excluded" : active ? "In progress" :
     goal.goal_status === "open" || goal.stop_kind === "abandoned" ? "Usage & fit" : "Included";
   const facts = node("div", "round-heading");
-  facts.append(statusBadge(round.exec_status), node("strong", "", routeLabel(round)));
+  facts.append(node("strong", "", "Goal round " + round.goal_seq + " · " + roundIntent(round)),
+    statusBadge(round.exec_status), node("strong", "", routeLabel(round)));
   if (round.fast_mode) facts.append(pill("Fast", "", "fast-pill"));
   facts.append(node("span", "secondary", number(usage?.total_tokens) + " tokens"),
     active ? clockFor(goal) : node("span", "secondary", readableDuration(round.duration_seconds)));
   section.append(facts);
   if (round.error_message) section.append(node("p", "banner", round.error_message));
-  const info = inspector("Execution details and routing", "execution-" + round.round_id);
-  info.append(fieldList([
+  section.append(fieldList([
     ["Round ID", round.round_id], ["Session ID", sessionId(round)],
     ["Started", localTime(round.started_at)], ["Finished", active ? "Live" : localTime(round.finished_at)],
     ["Workspace", round.effective_workdir || round.requested_workdir],
@@ -1682,8 +1644,7 @@ function roundPanel(goal, round) {
     if (label === "Selected" && round.override_reason) value.append(node("span", "secondary", round.override_reason));
     routes.append(node("dt", "", label), value);
   }
-  info.append(node("h3", "", "Routing decision"), routes);
-  section.append(info);
+  section.append(node("h3", "", "Routing decision"), routes);
   return section;
 }
 function metricGrid(cls, tiles) {
@@ -2073,12 +2034,12 @@ function detailSection(id, dependencies, build, parent = detailView) {
   const anchor = scrollTop && Array.from(old?.querySelectorAll("[data-stream-key]") || [])
     .find(row => row.getBoundingClientRect().bottom > top);
   const anchorTop = anchor ? anchor.getBoundingClientRect().top - top : 0;
-  const positions = [...(old?.querySelectorAll(".table-scroll, .output, .round-list") || [])]
+  const positions = [...(old?.querySelectorAll(".table-scroll, .output") || [])]
     .map(n => [n.scrollLeft, n.scrollTop]);
   const el = build(); el.id = id;
   if (old) old.replaceWith(el); else parent.append(el);
   sectionKeys.set(id, key);
-  el.querySelectorAll(".table-scroll, .output, .round-list").forEach((n, i) => {
+  el.querySelectorAll(".table-scroll, .output").forEach((n, i) => {
     if (positions[i]) [n.scrollLeft, n.scrollTop] = positions[i];
   });
   if (scrollTop) {
@@ -2164,14 +2125,7 @@ function renderDetail(goal) {
   const overview = detailSection("overview", [goal.scope_summary, goal.stop_kind, goal.stop_reason, goal.known_usage,
     goal.cost_complete, goal.quality_rework_count, goal.excluded_count, goal.round_count], () => goalOverview(goal));
   overview.querySelector('[data-focus="exclude"]').update();
-  const oldList = byId("rounds");
-  const list = detailSection("rounds", [id, detail.shared_session_goals, detail.rounds.map(r => [r.round_id, r.session_id,
-    r.exec_status, r.duration_seconds, r.usage, r.revision_heads, r.effective_model, r.effective_effort, r.review_status])], roundList);
-  if (!oldList) {
-    const active = list.querySelector('[aria-pressed="true"]');
-    const viewport = list.querySelector(".round-list");
-    if (active) viewport.scrollTop = active.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 3;
-  }
+  detailSection("rounds", [id, detail.rounds.map(r => [r.round_id, r.goal_seq])], roundList);
   const execution = detailSection("execution", [round, sessionId(round), goal.goal_status, goal.stop_kind, detail.shared_session_goals],
     () => roundPanel(goal, round));
   syncCancel(execution.querySelector(".round-heading"), goal.active_round?.round_id === id ? goal : null, false);
