@@ -98,17 +98,100 @@ def safe_conversation_id(conversation_id):
     return re.sub(r"[^a-zA-Z0-9._-]+", "_", conversation_id).strip("._")[:120] or "default"
 
 
+def _format_duration(seconds):
+    if seconds is None:
+        return None
+    if seconds < 60:
+        rounded = round(seconds, 1)
+        if rounded >= 60:
+            return "1m"
+        return f"{int(rounded)}s" if rounded == int(rounded) else f"{rounded:.1f}s"
+    total = round(seconds)
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours}h")
+    if minutes:
+        parts.append(f"{minutes}m")
+    if secs:
+        parts.append(f"{secs}s")
+    return " ".join(parts)
+
+
+def _format_tokens(tokens):
+    if tokens is None:
+        return None
+    if tokens >= 999_950:
+        text = f"{tokens / 1_000_000:.2f}".rstrip("0").rstrip(".")
+        return f"{text}M tokens"
+    if tokens >= 10_000:
+        text = f"{tokens / 1_000:.1f}".rstrip("0").rstrip(".")
+        return f"{text}K tokens"
+    return f"{tokens:,} tokens"
+
+
+def _format_subject(row, goal):
+    title = " ".join((row.get("title") or goal.get("title") or "").split())
+    task_id = row["task_id"]
+    if title and title != task_id:
+        if len(title) > 80:
+            title = title[:79].rstrip() + "…"
+        return f'"{title}"'
+    return f"`{task_id}`"
+
+
 def format_wakeup_summary(row, goal):
-    duration = row["duration_seconds"]
-    tokens = (row["usage"] or {}).get("total_tokens")
-    seconds = f"{duration:.2f}s" if duration is not None else "duration —"
-    usage = f"{tokens:,} tokens" if tokens is not None else "tokens —"
-    count = goal["quality_rework_count"]
-    return (
-        f"> **Codex Castor** `{row['task_id']}` · Goal attempt {row['goal_seq']} · "
-        f"{row['exec_status']} · {row['effective_model'] or '—'} ({row['effective_effort'] or '—'}) · "
-        f"{row['intent']} · {count} {'rework' if count == 1 else 'reworks'} · {seconds} · {usage}"
-    )
+    subject = _format_subject(row, goal)
+    status = row["exec_status"]
+    intent = row["intent"]
+    seq = row["goal_seq"]
+    reworks = goal["quality_rework_count"]
+
+    details = []
+    if intent != "new_goal" or seq > 1:
+        details.append(f"attempt {seq}")
+    if reworks > 0:
+        details.append(f"{reworks} {'rework' if reworks == 1 else 'reworks'}")
+    qualifier = f" ({', '.join(details)})" if details else ""
+
+    if intent == "repair":
+        target = f"a repair round for {subject}{qualifier}"
+    elif intent == "continue":
+        target = f"a follow-up round for {subject}{qualifier}"
+    else:
+        target = f"{subject}{qualifier}"
+
+    if status == "completed":
+        lead = f"finished {target}"
+    elif status == "failed":
+        lead = f"failed {target}" if intent != "new_goal" else f"failed on {target}"
+    elif status == "cancelled":
+        lead = f"cancelled {target}"
+    elif status == "interrupted":
+        lead = f"was interrupted during {target}" if intent != "new_goal" else f"was interrupted on {target}"
+    else:
+        lead = f"ended ({status}) on {target}"
+
+    parts = [f"> **Codex Castor** {lead}"]
+    model, effort = row.get("effective_model"), row.get("effective_effort")
+    if model and effort:
+        parts.append(f"with {model} ({effort})")
+    elif model:
+        parts.append(f"with {model}")
+    elif effort:
+        parts.append(f"at {effort} effort")
+
+    duration = _format_duration(row.get("duration_seconds"))
+    if duration is not None:
+        prep = "in" if status == "completed" else "after"
+        parts.append(f"{prep} {duration}")
+
+    tokens = _format_tokens((row.get("usage") or {}).get("total_tokens"))
+    if tokens is not None:
+        parts.append(f"using {tokens}")
+
+    return " ".join(parts) + "."
 
 
 def scan(stream, state):

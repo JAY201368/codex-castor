@@ -87,6 +87,52 @@ class HookUnitTests(unittest.TestCase):
             self.assertIsNone(hook.result_round(json.dumps({**value, **changes})))
         self.assertIsNone(hook.result_round('{"task_id":"old","round":1,"status":"completed","artifacts":{}}'))
 
+    def test_format_wakeup_summary_natural_language(self):
+        base_row = dict(
+            task_id="20261216-010456-5664f8", title="Refactor auth middleware", goal_seq=1,
+            exec_status="completed", intent="new_goal", effective_model="gpt-6.3-astra",
+            effective_effort="high", duration_seconds=431.06, usage={"total_tokens": 1_472_276},
+        )
+        base_goal = dict(title="Refactor auth middleware", quality_rework_count=0)
+        self.assertEqual(
+            hook.format_wakeup_summary(base_row, base_goal),
+            '> **Codex Castor** finished "Refactor auth middleware" with gpt-6.3-astra (high) in 7m 11s using 1.47M tokens.',
+        )
+        self.assertEqual(
+            hook.format_wakeup_summary(
+                {**base_row, "title": None, "intent": "continue", "goal_seq": 2,
+                 "duration_seconds": 125.0, "usage": {"total_tokens": 42_500}},
+                {"title": None, "quality_rework_count": 0},
+            ),
+            "> **Codex Castor** finished a follow-up round for `20261216-010456-5664f8` (attempt 2) "
+            "with gpt-6.3-astra (high) in 2m 5s using 42.5K tokens.",
+        )
+        self.assertEqual(
+            hook.format_wakeup_summary(
+                {**base_row, "exec_status": "failed", "intent": "repair", "goal_seq": 3,
+                 "duration_seconds": 18.2, "usage": None},
+                {**base_goal, "quality_rework_count": 2},
+            ),
+            '> **Codex Castor** failed a repair round for "Refactor auth middleware" (attempt 3, 2 reworks) '
+            "with gpt-6.3-astra (high) after 18.2s.",
+        )
+        self.assertEqual(
+            hook.format_wakeup_summary(
+                {**base_row, "exec_status": "cancelled", "effective_model": None,
+                 "effective_effort": None, "duration_seconds": None, "usage": None},
+                base_goal,
+            ),
+            '> **Codex Castor** cancelled "Refactor auth middleware".',
+        )
+        self.assertEqual(
+            hook.format_wakeup_summary(
+                {**base_row, "exec_status": "interrupted", "effective_effort": None,
+                 "duration_seconds": 3665.0, "usage": {"total_tokens": 999_950}},
+                base_goal,
+            ),
+            '> **Codex Castor** was interrupted on "Refactor auth middleware" with gpt-6.3-astra after 1h 1m 5s using 1M tokens.',
+        )
+
 
 class HookSubprocessTests(unittest.TestCase):
     def setUp(self):
@@ -143,8 +189,7 @@ class HookSubprocessTests(unittest.TestCase):
     def test_wakeup_announced_once_without_modifying_round_or_storing_user_text(self):
         row = self.complete(usage={"input_tokens": 1000, "output_tokens": 25}, duration=3.5)
         self.append(user("original request"), launch("conv/bg"), wakeup("conv/bg", result(row)))
-        self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
-                             "new_goal · 0 reworks · 3.50s · 1,025 tokens")
+        self.invoke(markdown="> **Codex Castor** finished `task` with fixture (medium) in 3.5s using 1,025 tokens.")
         self.assertEqual(v2_store.decode_round(self.db.execute("SELECT * FROM rounds").fetchone()), row)
         self.invoke("sensitive reply")
         self.append(user("sensitive reply"), wakeup("conv/bg", result(row)))
@@ -166,10 +211,9 @@ class HookSubprocessTests(unittest.TestCase):
         repair = self.complete(goal=first["goal_id"], intent="repair", usage={"total_tokens": 0})
         fresh = self.complete(usage={"output_tokens": 3}, duration=None)
         self.append(wakeup("conv/a", result(repair)), wakeup("conv/b", result(fresh), sender_only=True))
-        self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 2 · completed · fixture (medium) · "
-                             "repair · 1 rework · 0.00s · 0 tokens\n\n"
-                             "> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
-                             "new_goal · 0 reworks · duration — · tokens —")
+        self.invoke(markdown="> **Codex Castor** finished a repair round for `task` (attempt 2, 1 rework) "
+                             "with fixture (medium) in 0s using 0 tokens.\n\n"
+                             "> **Codex Castor** finished `task` with fixture (medium).")
         self.assertEqual(fresh["task_seq"], 3)
         self.assertEqual(read(self.state_path())["announced"], {"task": [2, 3]})
 
@@ -195,16 +239,14 @@ class HookSubprocessTests(unittest.TestCase):
         first = self.complete()
         second = self.complete()
         self.append(wakeup("conv/first", result(first)), launch("conv/second", "codex_resume"))
-        self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
-                             "new_goal · 0 reworks · 0.00s · tokens —")
+        self.invoke(markdown="> **Codex Castor** finished `task` with fixture (medium) in 0s.")
         cursor = read(self.state_path())
         cursor.update(dispatched_tasks=["unrelated"], linked_rounds=[first["round_id"]], expect_sync_result=True)
         self.state_path().write_text(json.dumps(cursor))
         payload = json.loads(result(second))
         del payload["workdir"], payload["artifacts"]
         self.append(wakeup("conv/first", result(first)), wakeup("conv/second", json.dumps(payload)))
-        self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
-                             "new_goal · 0 reworks · 0.00s · tokens —")
+        self.invoke(markdown="> **Codex Castor** finished `task` with fixture (medium) in 0s.")
         cursor = read(self.state_path())
         self.assertEqual(cursor["announced"], {"task": [1, 2]})
         self.assertFalse({"dispatched_tasks", "linked_rounds", "expect_sync_result"} & cursor.keys())
@@ -231,8 +273,7 @@ class HookSubprocessTests(unittest.TestCase):
         self.assertEqual(read(self.state_path())["transcript_offset"], len(b"broken\n"))
         with self.transcript.open("ab") as stream:
             stream.write(b"\n")
-        self.invoke(markdown="> **Codex Castor** `task` · Goal attempt 1 · completed · fixture (medium) · "
-                             "new_goal · 0 reworks · 0.00s · tokens —")
+        self.invoke(markdown="> **Codex Castor** finished `task` with fixture (medium) in 0s.")
         self.assertEqual(read(self.state_path())["transcript_offset"], self.transcript.stat().st_size)
 
     def test_colliding_safe_ids_have_independent_cursors(self):
