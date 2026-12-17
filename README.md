@@ -95,6 +95,8 @@ py -3 scripts/install.py --install-statusline
 
 Restart Antigravity and verify with `py -3 scripts/doctor.py`. If `codex.exe` is outside `PATH`, pass `--codex-bin 'C:\path\to\codex.exe'`.
 
+If MCP works but the composer widget is missing, check [Windows relaunch diagnostics](docs/windows-testing.md#composer-widget). If Antigravity stays in the background, save your work, press **Ctrl+Q**, confirm quit, then start it with `--remote-debugging-port=0`.
+
 <details>
 <summary><strong>Installation options, manual setup, upgrading &amp; uninstalling</strong></summary>
 

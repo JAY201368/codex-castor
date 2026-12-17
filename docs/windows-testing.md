@@ -13,6 +13,28 @@ py -3 scripts/doctor.py --repo-only
 
 GitHub Actions runs these checks on Windows Server 2025 x64 with Python 3.9 and 3.14, and on macOS and Linux. The Windows CI job exercises the native APIs. Run the following checks on Windows 11 x64 with the actual Antigravity clients before declaring that baseline verified.
 
+## Composer widget
+
+MCP dispatch can work while the widget is missing. The widget also needs an Antigravity page reachable over the local Chrome DevTools Protocol (CDP). To inspect the last automatic relaunch attempt, run this in PowerShell.
+
+```powershell
+$state = if ($env:CODEX_CASTOR_STATE_DIR) { $env:CODEX_CASTOR_STATE_DIR } else { "$HOME\.gemini\codex-castor" }
+Get-Content (Join-Path $state 'cdp-relaunch.json') -Raw
+```
+
+Check `pid` and `attempted_at` against the affected session. The file only tracks the latest attempt. Older versions recorded just those two fields.
+
+| Last `status` | What happened |
+| --- | --- |
+| `helper_failed` or stuck at `helper_pending` | The helper failed to start or never reported back. |
+| `host_unverified` | The helper could not confirm the same Antigravity host without a CDP flag. It left the process alone. |
+| `exit_request_failed`, `taskkill_timeout`, `taskkill_failed` | The graceful close command could not run, exceeded 5 seconds, or returned a nonzero `taskkill_returncode` and the host stayed alive. |
+| `exit_timeout` or `exit_unknown` | The original PID was still alive after 10 seconds or its exit could not be verified. Check the tray and any quit confirmation. Castor stops here without forcing exit or opening a second instance. |
+| `launch_failed` or `cdp_timeout` | The replacement could not start, or no eligible CDP page appeared within 20 seconds of launch. Check `new_pid` if present. |
+| `cdp_ready` | Castor found an eligible page. If the widget is still missing, check the MCP logs for attach errors. |
+
+To recover, save your work, press **Ctrl+Q** in Antigravity and confirm quit. Wait for the original PID to exit. In a copy of the Windows shortcut, append a space and `--remote-debugging-port=0` after the closing quote of the executable path in **Target**. Launch that shortcut and check the chat bar. This requests a dynamic local port. To skip automatic relaunch while keeping the widget enabled, set `CODEX_CASTOR_DISABLE_AUTO_RELAUNCH=1` in the MCP server environment.
+
 ## Windows 11 x64 end-to-end checks
 
 1. Sign in to the native Codex CLI and to Antigravity App and CLI. Use a standard Windows account and a disposable Git repository. Include spaces and non-ASCII characters in the repository path. Verify `Get-Command git.exe, codex.exe` and `agy --version` in PowerShell.
@@ -34,6 +56,28 @@ py -3 scripts/doctor.py --repo-only
 ```
 
 GitHub Actions 在 Windows Server 2025 x64 上用 Python 3.9、3.14 检查原生 API，并回归 macOS 和 Linux。Windows 11 x64 验收还需用真实的 Antigravity App 和 CLI 执行以下流程。
+
+### 输入栏组件
+
+MCP 派发正常时，输入栏组件仍可能缺失。组件还需要通过本机 Chrome DevTools Protocol（CDP）连接 Antigravity 页面。在 PowerShell 中查看最近一次自动重启记录。
+
+```powershell
+$state = if ($env:CODEX_CASTOR_STATE_DIR) { $env:CODEX_CASTOR_STATE_DIR } else { "$HOME\.gemini\codex-castor" }
+Get-Content (Join-Path $state 'cdp-relaunch.json') -Raw
+```
+
+先核对 `pid` 和 `attempted_at` 是否对应本次启动。文件只保留最近一次尝试，旧版只记录这两个字段。
+
+| 最后的 `status` | 含义 |
+| --- | --- |
+| `helper_failed` 或一直停在 `helper_pending` | 辅助进程启动失败或没有回报进度。 |
+| `host_unverified` | 无法确认目标仍是原来未带 CDP 参数的 Antigravity 主进程，已跳过关闭。 |
+| `exit_request_failed`、`taskkill_timeout`、`taskkill_failed` | 关闭命令无法执行、执行超过 5 秒，或 `taskkill_returncode` 非零且原进程仍在运行。 |
+| `exit_timeout` 或 `exit_unknown` | 等待 10 秒后原 PID 仍在运行，或无法确认它已退出。检查系统托盘和退出确认框。Castor 会停止尝试，不会强制结束进程或启动第二个实例。 |
+| `launch_failed` 或 `cdp_timeout` | 新进程启动失败，或启动后 20 秒内没找到符合条件的 CDP 页面。若有 `new_pid`，可据此检查新进程。 |
+| `cdp_ready` | 已找到符合条件的页面。如果组件仍未出现，检查 MCP 日志中的连接错误。 |
+
+手动恢复时，先保存工作，在 Antigravity 中按 **Ctrl+Q** 并确认退出。等原 PID 退出后，复制一份 Windows 快捷方式，在“目标”中可执行文件路径的右引号后加一个空格和 `--remote-debugging-port=0`。通过这个快捷方式启动，检查聊天输入栏。该参数会请求动态分配本机端口。如需保留组件并停用自动重启，可在 MCP 服务的环境变量中设置 `CODEX_CASTOR_DISABLE_AUTO_RELAUNCH=1`。
 
 ### Windows 11 x64 实机检查
 

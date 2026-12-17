@@ -95,6 +95,8 @@ py -3 scripts/install.py --install-statusline
 
 重启 Antigravity 后运行 `py -3 scripts/doctor.py`。如果 `codex.exe` 不在 `PATH` 中，安装时通过 `--codex-bin 'C:\path\to\codex.exe'` 指定路径。
 
+如果 MCP 正常但输入栏组件没有出现，请查看 [Windows 重启诊断](docs/windows-testing.md#输入栏组件)。如果 Antigravity 仍在后台运行，保存工作后按 **Ctrl+Q** 并确认退出，再带 `--remote-debugging-port=0` 启动。
+
 <details>
 <summary><strong>安装选项、手动接入、升级与卸载说明</strong></summary>
 

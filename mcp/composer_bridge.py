@@ -22,9 +22,9 @@ import urllib.request
 from pathlib import Path
 
 if __package__:
-    from .castor_platform import POWERSHELL, POWERSHELL_UTF8, file_lock, read_json_file
+    from .castor_platform import POWERSHELL, POWERSHELL_UTF8, file_lock, read_json_file, replace_file
 else:
-    from castor_platform import POWERSHELL, POWERSHELL_UTF8, file_lock, read_json_file
+    from castor_platform import POWERSHELL, POWERSHELL_UTF8, file_lock, read_json_file, replace_file
 
 BINDING = "__codexCastorHost"
 WORLD = "codex-castor-composer"
@@ -234,7 +234,14 @@ def should_skip_relaunch(state_path: Path, host_pid: int, now: float, cooldown_s
         return False
 
 
-def record_relaunch_attempt(state_path: Path, host_pid: int, now: float) -> None:
+def record_relaunch_attempt(state_path: Path, host_pid: int, now: float, *, status=None) -> None:
+    state = {"pid": host_pid, "attempted_at": now}
+    if status is not None:
+        state["status"] = status
+    _write_relaunch_state(state_path, state)
+
+
+def _write_relaunch_state(state_path: Path, state: dict) -> None:
     state_path.parent.mkdir(parents=True, exist_ok=True)
     stream = tempfile.NamedTemporaryFile(
         mode="w", encoding="utf-8", dir=state_path.parent, prefix=f".{state_path.name}.", delete=False,
@@ -242,10 +249,25 @@ def record_relaunch_attempt(state_path: Path, host_pid: int, now: float) -> None
     temp_path = Path(stream.name)
     try:
         with stream:
-            json.dump({"pid": host_pid, "attempted_at": now}, stream)
-        os.replace(temp_path, state_path)
+            json.dump(state, stream)
+        replace_file(temp_path, state_path)
     finally:
         temp_path.unlink(missing_ok=True)
+
+
+def _update_relaunch_state(state_path, pid, attempted_at, status, **details):
+    # A detached helper may outlive the MCP server or a newer attempt.
+    if state_path is None:
+        return
+    try:
+        with file_lock(state_path.with_name(f"{state_path.name}.lock")):
+            state = read_json_file(state_path)
+            if not isinstance(state, dict) or state.get("pid") != pid or state.get("attempted_at") != attempted_at:
+                return
+            state.update(status=status, updated_at=time.time(), **details)
+            _write_relaunch_state(state_path, state)
+    except (OSError, ValueError, RecursionError):
+        pass  # A diagnostic write must never prevent restarting an app that has already quit.
 
 
 def _is_process_alive(platform: str, pid: int) -> bool | None:
@@ -256,7 +278,7 @@ def _is_process_alive(platform: str, pid: int) -> bool | None:
             else:
                 import windows_process
 
-            return bool(windows_process.process_alive(pid))
+            return windows_process.process_alive(pid, strict=True)
         if platform in ("darwin", "linux"):
             os.kill(pid, 0)
             return True
@@ -272,15 +294,21 @@ def _windows_detached_process_flags() -> int:
             | getattr(subprocess, "DETACHED_PROCESS", 0x00000008))
 
 
-def _relaunch_antigravity(platform: str, pid: int, path: str) -> None:
+def _relaunch_antigravity(platform: str, pid: int, path: str, state_path=None, attempted_at=None) -> None:
     """Run in the detached helper because quitting can stop the MCP server."""
+    def report(status, **details):
+        _update_relaunch_state(state_path, pid, attempted_at, status, **details)
+
     def is_original_host():
         current = find_ancestor_antigravity_host(start_pid=pid, max_depth=1)
         return (current and current["platform"] == platform and not current["has_cdp_flag"]
                 and (current.get("app_path") or current.get("exe_path")) == path)
 
+    report("checking_host")
     if not is_original_host():
+        report("host_unverified")
         return
+    taskkill_code = None
     try:
         if platform == "darwin":
             try:
@@ -292,16 +320,24 @@ def _relaunch_antigravity(platform: str, pid: int, path: str) -> None:
                 if is_original_host():
                     os.kill(pid, signal.SIGTERM)
         elif platform == "win32":
-            subprocess.run(
+            # A successful close request can still leave the app running in the tray.
+            report("requesting_exit")
+            result = subprocess.run(
                 ["taskkill", "/PID", str(pid)], timeout=5.0,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
+            taskkill_code = result.returncode
+            report("waiting_for_exit", taskkill_returncode=taskkill_code)
         else:
             os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
         pass  # The host exited before the signal was delivered.
-    except (OSError, subprocess.SubprocessError):
+    except subprocess.TimeoutExpired:
+        report("taskkill_timeout")
+        return
+    except (OSError, subprocess.SubprocessError) as exc:
+        report("exit_request_failed", error=type(exc).__name__, winerror=getattr(exc, "winerror", None))
         return
 
     deadline = time.monotonic() + 10.0
@@ -310,9 +346,11 @@ def _relaunch_antigravity(platform: str, pid: int, path: str) -> None:
         if alive is False:
             break
         if alive is None:
+            report("exit_unknown")
             return
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            report("taskkill_failed" if taskkill_code else "exit_timeout")
             return
         time.sleep(min(0.2, remaining))
 
@@ -323,24 +361,45 @@ def _relaunch_antigravity(platform: str, pid: int, path: str) -> None:
         else:
             detach = ({"creationflags": _windows_detached_process_flags()} if platform == "win32"
                       else {"start_new_session": True})
-            subprocess.Popen(
+            process = subprocess.Popen(
                 [path, "--remote-debugging-port=0"], close_fds=True,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 **detach,
             )
-    except (OSError, subprocess.SubprocessError):
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        report("launch_failed", error=type(exc).__name__, winerror=getattr(exc, "winerror", None))
+        return
+    if platform == "win32" and state_path is not None:
+        report("launched", new_pid=process.pid)
+        # Popen alone cannot confirm that the new host exposes a usable hub.
+        report("cdp_ready" if _wait_for_cdp_target() else "cdp_timeout")
+
+
+def _wait_for_cdp_target() -> bool:
+    port_file = devtools_port_file()
+    deadline = time.monotonic() + 20.0
+    while time.monotonic() < deadline:
+        port = read_devtools_port(port_file)
+        try:
+            if port and discover_targets(port):
+                return True
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.5)
+    return False
 
 
 _RELAUNCH_HELPER = """\
 import sys
 sys.path.insert(0, sys.argv[1])
+from pathlib import Path
 from composer_bridge import _relaunch_antigravity
-_relaunch_antigravity(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+state = (Path(sys.argv[5]), float(sys.argv[6])) if len(sys.argv) > 5 else ()
+_relaunch_antigravity(sys.argv[2], int(sys.argv[3]), sys.argv[4], *state)
 """
 
 
-def spawn_antigravity_relaunch(host: dict) -> bool:
+def spawn_antigravity_relaunch(host: dict, state_path=None, attempted_at=None) -> bool:
     platform, pid = host.get("platform"), host.get("pid")
     if platform not in ("darwin", "linux", "win32") or type(pid) is not int or pid <= 1:
         return False
@@ -351,6 +410,8 @@ def spawn_antigravity_relaunch(host: dict) -> bool:
         args = [sys.executable, "-c", _RELAUNCH_HELPER, str(Path(__file__).resolve().parent), platform, str(pid), path]
         options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
         if platform == "win32":
+            if state_path is not None:
+                args.extend([str(state_path), str(attempted_at)])
             base_flags = _windows_detached_process_flags() | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             breakaway_flag = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
             try:
@@ -718,6 +779,7 @@ class ComposerBridge:
             return False
 
         state_path = self.relaunch_state_path
+        now = None
         if state_path is not None:
             try:
                 state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -727,14 +789,18 @@ class ComposerBridge:
                     if should_skip_relaunch(state_path, host["pid"], now, self.relaunch_cooldown_seconds):
                         self.log("Skipping Antigravity relaunch because a recent attempt or this PID is already recorded")
                         return False
-                    record_relaunch_attempt(state_path, host["pid"], now)
+                    status = "helper_pending" if host.get("platform") == "win32" else None
+                    record_relaunch_attempt(state_path, host["pid"], now, status=status)
             except OSError as exc:
                 self.log(f"Skipping Antigravity relaunch because the attempt could not be recorded: {exc}")
                 return False
 
-        if (self._spawn_relaunch or spawn_antigravity_relaunch)(host):
+        started = self._spawn_relaunch(host) if self._spawn_relaunch else spawn_antigravity_relaunch(host, state_path, now)
+        if started:
             self.log("Antigravity launched without CDP. Triggering a one-shot graceful relaunch with --remote-debugging-port=0")
             return True
+        if host.get("platform") == "win32":
+            _update_relaunch_state(state_path, host["pid"], now, "helper_failed")
         self.log("Could not start the detached Antigravity CDP relaunch helper")
         return False
 
