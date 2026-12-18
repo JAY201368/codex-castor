@@ -8,7 +8,6 @@ import os
 import shlex
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -16,14 +15,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "mcp"))
 
+import windows_process
 from castor_platform import (
-    WINDOWS, POWERSHELL, POWERSHELL_UTF8, command_targets, configure_stdio, executable_path,
-    find_codex as discover_codex, powershell_literal, python_shell_command, read_json_file, replace_file,
+    WINDOWS, command_targets, configure_stdio, executable_path,
+    find_codex as discover_codex, python_shell_command, read_json_file, replace_file,
 )
 
 SERVER_NAME = "codex-castor"
 WINDOWS_CDP_SHORTCUT_NAME = "Antigravity (Codex Castor).lnk"
 WINDOWS_CDP_ARGUMENTS = "--remote-debugging-port=0"
+WINDOWS_CDP_SHORTCUT_DESCRIPTION = "Launch Antigravity with local CDP enabled for Codex Castor"
 START_MARKER = "<!-- codex-castor:start -->"
 END_MARKER = "<!-- codex-castor:end -->"
 LEGACY_REPLY_RULE = (
@@ -297,18 +298,23 @@ def windows_start_menu():
     return appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs"
 
 
-def run_windows_powershell(script):
-    powershell = os.path.expandvars(POWERSHELL)
-    if not os.path.isfile(powershell):
-        powershell = "powershell.exe"
-    result = subprocess.run(
-        [powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
-         POWERSHELL_UTF8 + "$ErrorActionPreference = 'Stop'; " + script],
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
-        stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-        timeout=15, check=True,
-    )
-    return result.stdout
+def probe_antigravity_shortcuts():
+    try:
+        directories = windows_process.shortcut_search_dirs()
+    except OSError:
+        return None
+    for directory in directories:
+        try:
+            for shortcut in directory.rglob("Antigravity.lnk"):
+                try:
+                    path = Path(windows_process.read_shortcut(shortcut)["target_path"])
+                    if path.name.lower() == "antigravity.exe" and path.is_file():
+                        return path.resolve()
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return None
 
 
 def find_antigravity_exe(explicit=None, *, probe_shortcuts=True):
@@ -335,42 +341,21 @@ def find_antigravity_exe(explicit=None, *, probe_shortcuts=True):
     if not probe_shortcuts:
         # A dry run may defer shortcut-based discovery until the actual install.
         return None
-    # Resolve shell folders through Windows so redirected desktops are included.
-    script = (
-        "$shell = New-Object -ComObject WScript.Shell; "
-        "foreach ($folder in @('Programs', 'AllUsersPrograms', 'Desktop', 'AllUsersDesktop')) { "
-        "$directory = $shell.SpecialFolders.Item($folder); "
-        "if ($directory) { "
-        "Get-ChildItem -LiteralPath $directory -Filter 'Antigravity.lnk' -File -Recurse "
-        "-ErrorAction SilentlyContinue | ForEach-Object { "
-        "try { $shell.CreateShortcut($_.FullName).TargetPath } catch {} } } }"
-    )
-    try:
-        targets = run_windows_powershell(script).splitlines()
-    except (OSError, subprocess.SubprocessError):
-        targets = []
-    for target in targets:
-        path = Path(target)
-        if path.name.lower() == "antigravity.exe" and path.is_file():
-            return path.resolve()
+    target = probe_antigravity_shortcuts()
+    if target is not None:
+        return target
     raise ValueError(r"Antigravity.exe not found. Specify --antigravity-exe 'C:\path\to\Antigravity.exe'.")
 
 
 def create_windows_cdp_shortcut(shortcut_path, target_exe):
-    shortcut_path.parent.mkdir(parents=True, exist_ok=True)
-    script = (
-        "$shell = New-Object -ComObject WScript.Shell; "
-        f"$shortcut = $shell.CreateShortcut({powershell_literal(shortcut_path)}); "
-        f"$shortcut.TargetPath = {powershell_literal(target_exe)}; "
-        f"$shortcut.Arguments = {powershell_literal(WINDOWS_CDP_ARGUMENTS)}; "
-        f"$shortcut.WorkingDirectory = {powershell_literal(target_exe.parent)}; "
-        f"$shortcut.IconLocation = {powershell_literal(f'{target_exe},0')}; "
-        "$shortcut.Description = 'Launch Antigravity with local CDP enabled for Codex Castor'; "
-        "$shortcut.Save()"
-    )
     try:
-        run_windows_powershell(script)
-    except subprocess.SubprocessError as exc:
+        shortcut_path.parent.mkdir(parents=True, exist_ok=True)
+        windows_process.create_shortcut(
+            shortcut_path, target_exe, arguments=WINDOWS_CDP_ARGUMENTS,
+            working_directory=target_exe.parent, icon_path=target_exe,
+            icon_index=0, description=WINDOWS_CDP_SHORTCUT_DESCRIPTION,
+        )
+    except OSError as exc:
         raise ValueError(f"Could not create Windows CDP shortcut {shortcut_path}: {exc}") from exc
 
 
