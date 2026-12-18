@@ -667,6 +667,23 @@ class AntigravityRelaunchTests(unittest.TestCase):
     windows_detached_flags = 0x00000200 | 0x00000008
     windows_helper_flags = windows_detached_flags | 0x08000000
 
+    def test_default_auto_relaunch_by_platform_and_environment(self):
+        for platform in ("win32", "darwin", "linux"):
+            for env, expected in (
+                ({}, platform != "win32"),
+                ({"CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH": "1"}, True),
+                ({"CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH": "0"}, platform != "win32"),
+                ({"CODEX_CASTOR_DISABLE_AUTO_RELAUNCH": "1"}, False),
+                ({"CODEX_CASTOR_DISABLE_AUTO_RELAUNCH": "1",
+                  "CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH": "1"}, False),
+                ({"CODEX_CASTOR_DISABLE_AUTO_RELAUNCH": "0",
+                  "CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH": "1"}, True),
+            ):
+                with self.subTest(platform=platform, env=env):
+                    self.assertIs(bridge.default_auto_relaunch(env, platform), expected)
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(bridge.default_auto_relaunch())
+
     def test_relaunch_state(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory) / "state" / "cdp-relaunch.json"
@@ -763,36 +780,133 @@ class AntigravityRelaunchTests(unittest.TestCase):
              mock.patch.object(bridge.subprocess, "Popen") as popen, \
              mock.patch.object(bridge.os, "kill") as kill, \
              mock.patch.object(bridge.time, "sleep") as sleep:
+            run.return_value.returncode = 0
             bridge._relaunch_antigravity("win32", 22, self.windows_exe)
         find.assert_called_once_with(start_pid=22, max_depth=1)
         run.assert_called_once_with(["taskkill", "/PID", "22"], timeout=5.0, creationflags=0x08000000,
                                     **self.redirected)
-        self.assertEqual(windows_process.process_alive.call_args_list, [mock.call(22), mock.call(22)])
+        self.assertEqual(windows_process.process_alive.call_args_list, [mock.call(22, strict=True)] * 2)
         self.assertEqual(sleep.call_args_list, [mock.call(0.2), mock.call(0.4)])
         popen.assert_called_once_with([self.windows_exe, "--remote-debugging-port=0"],
                                       creationflags=self.windows_detached_flags, close_fds=True, **self.redirected)
         kill.assert_not_called()
 
     def test_windows_aborts_when_liveness_is_unknown_or_shutdown_times_out(self):
-        for alive, probes in ((True, 2), (None, 1)):
-            with self.subTest(alive=alive), \
+        for alive, probes, code, status in ((True, 2, 0, "exit_timeout"), (None, 1, 0, "exit_unknown"),
+                                             (True, 2, 128, "taskkill_failed")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory, \
                  mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=self.windows_host), \
                  mock.patch.object(bridge, "_is_process_alive", return_value=alive) as is_alive, \
                  mock.patch.object(bridge.subprocess, "run") as run, \
                  mock.patch.object(bridge.subprocess, "Popen") as popen, \
                  mock.patch.object(bridge.os, "kill") as kill, \
-                 mock.patch.object(bridge.time, "monotonic", side_effect=(0.0, 0.0, 10.0)), \
-                 mock.patch.object(bridge.time, "sleep") as sleep:
-                bridge._relaunch_antigravity("win32", 22, self.windows_exe)
+                 mock.patch.object(bridge, "time") as clock:
+                clock.monotonic.side_effect = (0.0, 0.0, 10.0)
+                clock.time.return_value = 1010
+                state = Path(directory) / "cdp-relaunch.json"
+                bridge.record_relaunch_attempt(state, 22, 1000)
+                run.return_value.returncode = code
+                bridge._relaunch_antigravity("win32", 22, self.windows_exe, state, 1000)
+                data = json.loads(state.read_text(encoding="utf-8"))
+                self.assertEqual(data["status"], status)
+                self.assertEqual(data["taskkill_returncode"], code)
+                self.assertEqual(data["attempted_at"], 1000)
+                self.assertEqual(data["updated_at"], 1010)
+                self.assertTrue(bridge.should_skip_relaunch(state, 22, 2000, 120))
+                self.assertFalse(bridge.should_skip_relaunch(state, 23, 1120, 120))
                 self.assertEqual(is_alive.call_args_list, [mock.call("win32", 22)] * probes)
                 run.assert_called_once_with(["taskkill", "/PID", "22"], timeout=5.0,
                                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **self.redirected)
-                if alive:
-                    sleep.assert_called_once_with(0.2)
+                if probes > 1:
+                    clock.sleep.assert_called_once_with(0.2)
                 else:
-                    sleep.assert_not_called()
+                    clock.sleep.assert_not_called()
                 popen.assert_not_called()
                 kill.assert_not_called()
+
+    def test_windows_reports_quit_command_errors_without_recording_private_paths(self):
+        for error, status in ((PermissionError(self.windows_exe), "exit_request_failed"),
+                              (subprocess.TimeoutExpired("taskkill", 5), "taskkill_timeout")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=self.windows_host), \
+                 mock.patch.object(bridge.subprocess, "run", side_effect=error), \
+                 mock.patch.object(bridge.subprocess, "Popen") as popen:
+                state = Path(directory) / "cdp-relaunch.json"
+                bridge.record_relaunch_attempt(state, 22, 1000)
+                bridge._relaunch_antigravity("win32", 22, self.windows_exe, state, 1000)
+                data = json.loads(state.read_text(encoding="utf-8"))
+                self.assertEqual(data["status"], status)
+                self.assertNotIn("Program Files", str(data))
+                popen.assert_not_called()
+
+    def test_windows_distinguishes_launch_from_cdp_readiness(self):
+        for launched, ready, status in ((False, False, "launch_failed"), (True, False, "cdp_timeout"),
+                                        (True, True, "cdp_ready")):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(bridge, "find_ancestor_antigravity_host", return_value=self.windows_host), \
+                 mock.patch.object(bridge.subprocess, "run") as run, \
+                 mock.patch.object(bridge, "_is_process_alive", return_value=False), \
+                 mock.patch.object(bridge.time, "sleep"), \
+                 mock.patch.object(bridge.subprocess, "Popen") as popen, \
+                 mock.patch.object(bridge, "_wait_for_cdp_target", return_value=ready) as check:
+                state = Path(directory) / "cdp-relaunch.json"
+                bridge.record_relaunch_attempt(state, 22, 1000)
+                run.return_value.returncode = 0
+                if launched:
+                    popen.return_value.pid = 33
+                else:
+                    popen.side_effect = OSError()
+                bridge._relaunch_antigravity("win32", 22, self.windows_exe, state, 1000)
+                data = json.loads(state.read_text(encoding="utf-8"))
+                self.assertEqual(data["status"], status)
+                self.assertEqual(data.get("new_pid"), 33 if launched else None)
+                self.assertEqual(check.called, launched)
+
+    def test_wait_for_cdp_retries_missing_port_and_unavailable_target_until_deadline(self):
+        for ready in (True, False):
+            with self.subTest(ready=ready), \
+                 mock.patch.object(bridge.time, "monotonic", side_effect=[0, 0, 1, 2, 3, 20]), \
+                 mock.patch.object(bridge.time, "sleep"), \
+                 mock.patch.object(bridge, "read_devtools_port", side_effect=[None, 9222, 9222, 9222]), \
+                 mock.patch.object(bridge, "discover_targets", side_effect=[OSError(), [], [{}] if ready else []]):
+                self.assertIs(bridge._wait_for_cdp_target(), ready)
+
+    def test_late_helper_cannot_overwrite_another_attempt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "cdp-relaunch.json"
+            bridge.record_relaunch_attempt(state, 22, 1200)
+            bridge._update_relaunch_state(state, 22, 1000, "exit_timeout")
+            bridge._update_relaunch_state(state, 21, 1200, "exit_timeout")
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"pid": 22, "attempted_at": 1200})
+
+    def test_detached_helper_reports_unverified_host_to_parent_state_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "state with spaces" / "cdp-relaunch.json"
+            pid = os.getpid()  # This test process cannot be an Antigravity host.
+            bridge.record_relaunch_attempt(state, pid, 1000.5)
+            subprocess.run([
+                sys.executable, "-c", bridge._RELAUNCH_HELPER, str(Path(bridge.__file__).resolve().parent),
+                "win32", str(pid), self.windows_exe, str(state), "1000.5",
+            ], check=True, timeout=15)
+            self.assertEqual(json.loads(state.read_text(encoding="utf-8"))["status"], "host_unverified")
+
+    @unittest.skipUnless(sys.platform == "win32", "requires Windows process handles")
+    def test_windows_strict_probe_rejects_failed_wait(self):
+        import windows_process
+
+        self.assertTrue(bridge._is_process_alive("win32", os.getpid()))
+        with mock.patch.object(windows_process, "wait_for_handle", return_value=0xFFFFFFFF):
+            self.assertIsNone(bridge._is_process_alive("win32", os.getpid()))
+            self.assertFalse(windows_process.process_alive(os.getpid()))
+        with mock.patch.object(windows_process, "open_process", return_value=None):
+            for error in (5, 87, 109):
+                with self.subTest(error=error), mock.patch.object(windows_process.ct, "get_last_error", return_value=error):
+                    self.assertIs(windows_process.process_alive(22), error == 5)
+                    if error == 87:
+                        self.assertFalse(windows_process.process_alive(22, strict=True))
+                    else:
+                        with self.assertRaises(OSError):
+                            windows_process.process_alive(22, strict=True)
 
     @mock.patch.object(sys, "platform", "win32")
     def test_windows_liveness_returns_none_on_os_error(self):
@@ -800,7 +914,7 @@ class AntigravityRelaunchTests(unittest.TestCase):
         windows_process.process_alive.side_effect = PermissionError
         with mock.patch.dict(sys.modules, {"windows_process": windows_process}):
             self.assertIsNone(bridge._is_process_alive("win32", 22))
-        windows_process.process_alive.assert_called_once_with(22)
+        windows_process.process_alive.assert_called_once_with(22, strict=True)
 
     @mock.patch.object(bridge.os, "kill")
     @mock.patch.object(bridge.subprocess, "run")
@@ -881,8 +995,20 @@ class ComposerRelaunchPollTests(unittest.TestCase):
         self.poll(self.composer(find_host=None, spawn_relaunch=None))
         powershell.assert_called_once()
         popen.assert_called_once()
-        self.assertEqual(popen.call_args.args[0][-3:], ["win32", "22", windows_exe])
-        self.assertEqual(json.loads(self.state_file.read_text(encoding="utf-8"))["pid"], 22)
+        state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(state["pid"], 22)
+        self.assertEqual(state["status"], "helper_pending")
+        self.assertEqual(popen.call_args.args[0][-5:], [
+            "win32", "22", windows_exe, str(self.state_file), str(state["attempted_at"]),
+        ])
+
+    def test_windows_helper_failure_is_visible_and_not_retried(self):
+        self.host["platform"] = "win32"
+        self.spawn.return_value = False
+        self.poll(self.composer())
+        self.poll(self.composer())
+        self.spawn.assert_called_once_with(self.host)
+        self.assertEqual(json.loads(self.state_file.read_text(encoding="utf-8"))["status"], "helper_failed")
 
     def test_auto_relaunch_can_be_disabled(self):
         self.poll(self.composer(auto_relaunch=False))

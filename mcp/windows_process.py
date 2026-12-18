@@ -47,6 +47,7 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SYNCHRONIZE = 0x00100000
 WAIT_TIMEOUT = 258
 ERROR_ACCESS_DENIED = 5
+ERROR_INVALID_PARAMETER = 87
 JOB_PREFIX = "Local\\CodexCastor-"
 CANCEL_EXIT_CODE = 0xC0D30001
 
@@ -167,7 +168,8 @@ def member(process, job):
     return bool(is_process_in_job(process, job, ct.byref(in_job)) and in_job.value)
 
 
-def process_alive(pid, job_name=None):
+def process_alive(pid, job_name=None, *, strict=False):
+    """In strict mode a failed probe must not be mistaken for a confirmed exit."""
     if pid > 0xFFFFFFFF:
         return False
     job = None
@@ -180,8 +182,14 @@ def process_alive(pid, job_name=None):
     process = open_process(SYNCHRONIZE | (PROCESS_QUERY_LIMITED_INFORMATION if job else 0), False, pid)
     try:
         if not process:
-            return not job and ct.get_last_error() == ERROR_ACCESS_DENIED
-        return wait_for_handle(process, 0) == WAIT_TIMEOUT and (not job or member(process, job))
+            error = ct.get_last_error()
+            if strict and error != ERROR_INVALID_PARAMETER:  # No process for this PID.
+                raise ct.WinError(error)
+            return not job and error == ERROR_ACCESS_DENIED
+        result = wait_for_handle(process, 0)
+        if strict and result not in (0, WAIT_TIMEOUT):
+            raise ct.WinError(ct.get_last_error())
+        return result == WAIT_TIMEOUT and (not job or member(process, job))
     finally:
         if process:
             close_handle(process)

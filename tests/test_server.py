@@ -383,7 +383,7 @@ class ServerHarness(unittest.TestCase):
 class ServerTests(ServerHarness):
     def test_json_rpc_protocol(self):
         initialized = self.receive(self.send("initialize", {"protocolVersion": "2025-03-26"}))
-        self.assertEqual(initialized["result"]["serverInfo"], {"name": "codex-castor", "version": "2.0.0"})
+        self.assertEqual(initialized["result"]["serverInfo"], {"name": "codex-castor", "version": "2.0.1"})
         self.assertEqual(initialized["result"]["protocolVersion"], "2025-03-26")
         self.assertEqual(initialized["result"]["capabilities"], {
             "tools": {"listChanged": False}, "resources": {"listChanged": False}, "logging": {},

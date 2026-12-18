@@ -90,10 +90,14 @@ Install [Python for Windows](https://www.python.org/downloads/windows/) (with th
 ```powershell
 git clone https://github.com/JAY201368/codex-castor.git
 Set-Location codex-castor
-py -3 scripts/install.py --install-statusline
+py -3 scripts/install.py --install-statusline --install-cdp-shortcut
 ```
 
-Restart Antigravity and verify with `py -3 scripts/doctor.py`. If `codex.exe` is outside `PATH`, pass `--codex-bin 'C:\path\to\codex.exe'`.
+Fully quit Antigravity with **Ctrl+Q** and confirm, then open **Antigravity (Codex Castor)** from the Start Menu and verify with `py -3 scripts/doctor.py`. If `codex.exe` is outside `PATH`, pass `--codex-bin 'C:\path\to\codex.exe'`.
+
+The composer widget needs local CDP. Windows has no safe app-level graceful quit signal for tray-resident Electron apps. With **Run in background** enabled, `taskkill /PID` sends WM_CLOSE and hides Antigravity in the background, while **Ctrl+Q** requires confirmation. Castor therefore disables automatic CDP relaunch by default on Windows to avoid closing the window or force-killing Antigravity.
+
+Use the installed launcher or launch Antigravity with `--remote-debugging-port=0` after fully quitting. Alternatively, turn off **Run in background** in Antigravity Settings (**Ctrl+,**) and set `CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH=1` in the MCP server env.
 
 <details>
 <summary><strong>Installation options, manual setup, upgrading &amp; uninstalling</strong></summary>
@@ -101,7 +105,7 @@ Restart Antigravity and verify with `py -3 scripts/doctor.py`. If `codex.exe` is
 <br>
 
 - **Upgrading:** Pull the latest changes (or download a [release archive](https://github.com/JAY201368/codex-castor/releases/latest)) and re-run `./scripts/install.sh` (or `py -3 scripts/install.py` on Windows). Include `--install-statusline` when upgrading the optional CLI status line, and add `--force-statusline` only when replacing an existing custom status line. Restart Antigravity to load the updated tools and orchestration rules. On first open, Castor upgrades older v2 assessments in a single transaction, preserving their history and revision links. Goals previously hidden only because their Gemini conversations were archived reappear after the upgrade.
-- **Common flags:** `--symlink` (link installed files to your checkout; requires Developer Mode / symlink permission on Windows), `--gemini-dir PATH`, `--python PATH`, `--codex-bin PATH`, `--skip-gemini-md`, `--dry-run`. Pass the same `--gemini-dir` to `doctor.py`; add `--json` for machine-readable diagnostics.
+- **Common flags:** `--symlink` (link installed files to your checkout; requires Developer Mode / symlink permission on Windows), `--gemini-dir PATH`, `--python PATH`, `--codex-bin PATH`, `--skip-gemini-md`, `--dry-run`. On Windows, `--install-cdp-shortcut` creates the Castor launcher, with optional `--antigravity-exe PATH` and `--shortcut-dir PATH` to choose the executable and shortcut location. Pass the same `--gemini-dir` to `doctor.py`; add `--json` for machine-readable diagnostics.
 - **Hook backup:** The installer registers the `PreInvocation` hook in `~/.gemini/config/hooks.json` and backs up any existing file to `hooks.json.bak` before modifying it.
 - **Uninstalling:** Run `python3 scripts/install.py --uninstall` (or `py -3 scripts/install.py --uninstall` on Windows). Add `--purge-state` only if you also want to delete saved Castor telemetry and task logs.
 

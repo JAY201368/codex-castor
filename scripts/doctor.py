@@ -14,7 +14,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "mcp"))
 
-from castor_platform import WINDOWS, command_targets, configure_stdio, executable_path, find_codex
+from castor_platform import WINDOWS, command_targets, configure_stdio, executable_path, find_codex, read_json_file
 
 SERVER_NAME = "codex-castor"
 TIMEOUT = 5
@@ -163,6 +163,64 @@ def check_cli_statusline(path, target):
     if command_targets(command, target, allow_bare=True):
         return check("cli_statusline", "PASS", f"Codex Castor status line configured in {path}")
     return check("cli_statusline", "INFO", "Optional Codex Castor status line can be installed with --install-statusline")
+
+
+def read_optional_object(path):
+    try:
+        data = read_json_file(path)
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def check_composer_cdp(entry, install_dir, state_dir):
+    name = "composer_cdp"
+    env = os.environ.copy()
+    if isinstance(entry.get("env"), dict):
+        env.update(entry["env"])
+    if env.get("CODEX_CASTOR_DISABLE_COMPOSER_UI") == "1":
+        return check(name, "INFO", "Disabled by CODEX_CASTOR_DISABLE_COMPOSER_UI=1")
+
+    from composer_bridge import devtools_port_file, read_devtools_port, discover_targets
+
+    port = read_devtools_port(devtools_port_file())
+    if port:
+        try:
+            targets = discover_targets(port)
+        except (OSError, ValueError):
+            targets = []
+        if targets:
+            return check(name, "PASS", f"Connected to Antigravity CDP on 127.0.0.1:{port} ({len(targets)} page(s))")
+
+    status = read_optional_object(state_dir / "cdp-relaunch.json").get("status")
+    failed = isinstance(status, str) and status in {
+        "helper_failed", "host_unverified", "exit_request_failed", "taskkill_timeout",
+        "taskkill_failed", "exit_timeout", "exit_unknown", "launch_failed", "cdp_timeout",
+    }
+    if WINDOWS:
+        value = read_optional_object(install_dir / "windows-shortcut.json").get("shortcut_path")
+        shortcut = Path(value) if isinstance(value, str) else None
+        try:
+            installed = shortcut is not None and shortcut.suffix.lower() == ".lnk" and shortcut.is_file()
+        except (OSError, ValueError):
+            installed = False
+        if installed:
+            message = f"CDP is not active. Fully quit Antigravity (Ctrl+Q and confirm), then launch via {shortcut}."
+        else:
+            message = (
+                "CDP is not active. Windows auto-relaunch is disabled by default because Antigravity stays in "
+                "the background on window close. Run py -3 scripts/install.py --install-cdp-shortcut or launch "
+                "with --remote-debugging-port=0 after fully quitting Antigravity (Ctrl+Q and confirm). "
+                'Alternatively, turn off "Run in background" and set CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH=1 '
+                "in the MCP server env."
+            )
+    else:
+        message = "No active Antigravity CDP page detected. Start or restart Antigravity so Castor can attach the composer widget."
+    if failed:
+        message += f" Last relaunch status: {status}."
+    return check(name, "WARN" if failed else "INFO", message)
 
 
 def read_stdout(stream, output):
@@ -382,9 +440,12 @@ def main():
         check_files("repo_files" if args.repo_only else "installed_files", server, skill, analytics, hook_script),
     ]
     if not args.repo_only:
+        state_override = os.environ.get("CODEX_CASTOR_STATE_DIR")
+        state_dir = Path(state_override).expanduser().absolute() if state_override else gemini / SERVER_NAME
         checks.extend([
             config_check, check_hooks(config_dir / "hooks.json", hook_script), check_rules(gemini / "GEMINI.md"),
             check_cli_statusline(gemini / "antigravity-cli" / "settings.json", server.with_name("statusline.py")),
+            check_composer_cdp(entry, server.parent, state_dir),
         ])
     checks.append(check_handshake(server, entry))
     ok = all(item["status"] != "FAIL" for item in checks)

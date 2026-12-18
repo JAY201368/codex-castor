@@ -90,10 +90,14 @@ python3 scripts/doctor.py
 ```powershell
 git clone https://github.com/JAY201368/codex-castor.git
 Set-Location codex-castor
-py -3 scripts/install.py --install-statusline
+py -3 scripts/install.py --install-statusline --install-cdp-shortcut
 ```
 
-重启 Antigravity 后运行 `py -3 scripts/doctor.py`。如果 `codex.exe` 不在 `PATH` 中，安装时通过 `--codex-bin 'C:\path\to\codex.exe'` 指定路径。
+在 Antigravity 中按 **Ctrl+Q** 并确认完全退出，从开始菜单打开 **Antigravity (Codex Castor)**，再运行 `py -3 scripts/doctor.py`。如果 `codex.exe` 不在 `PATH` 中，安装时通过 `--codex-bin 'C:\path\to\codex.exe'` 指定路径。
+
+输入栏组件需要本机 CDP。Windows 缺少适用于驻留系统托盘的 Electron 应用的安全、优雅退出信号。启用 **Run in background**（后台运行）时，`taskkill /PID` 发送 WM_CLOSE，只会将 Antigravity 窗口隐藏到后台，而 **Ctrl+Q** 需要用户确认。因此 Castor 在 Windows 上默认关闭 CDP 自动重启，避免主动关闭窗口或强制结束 Antigravity 进程。
+
+完全退出后可使用安装好的快捷方式，或带 `--remote-debugging-port=0` 参数启动 Antigravity。也可以在 Antigravity 设置（**Ctrl+,**）中关闭 **Run in background**，并在 MCP 服务的环境变量中设置 `CODEX_CASTOR_ENABLE_WINDOWS_AUTO_RELAUNCH=1`。
 
 <details>
 <summary><strong>安装选项、手动接入、升级与卸载说明</strong></summary>
@@ -101,7 +105,7 @@ py -3 scripts/install.py --install-statusline
 <br>
 
 - **升级：** 拉取最新代码（或下载 [Release 压缩包](https://github.com/JAY201368/codex-castor/releases/latest)）后重新执行 `./scripts/install.sh`（Windows 上运行 `py -3 scripts/install.py`）。已启用状态栏时加上 `--install-statusline`；仅在需要覆盖已有自定义状态栏时再加 `--force-statusline`。重启 Antigravity 即可加载更新后的工具和编排规则，首次打开旧版 v2 账本时，Castor 在一个事务内升级验收记录，保留历史和修订关系。此前仅因 Gemini 对话归档而隐藏的目标会在升级后重新显示。
-- **常用参数：** `--symlink`（链接到本地仓库开发；Windows 上需开启开发人员模式或符号链接权限）、`--gemini-dir PATH`、`--python PATH`、`--codex-bin PATH`、`--skip-gemini-md`、`--dry-run`。自定义了目录时给 `doctor.py` 传入相同 `--gemini-dir`，加 `--json` 可输出机器可读诊断。
+- **常用参数：** `--symlink`（链接到本地仓库开发；Windows 上需开启开发人员模式或符号链接权限）、`--gemini-dir PATH`、`--python PATH`、`--codex-bin PATH`、`--skip-gemini-md`、`--dry-run`。Windows 上可用 `--install-cdp-shortcut` 创建 Castor 启动快捷方式，并通过可选参数 `--antigravity-exe PATH` 和 `--shortcut-dir PATH` 指定程序路径和快捷方式目录。自定义了目录时给 `doctor.py` 传入相同 `--gemini-dir`，加 `--json` 可输出机器可读诊断。
 - **钩子备份：** 安装器将 `PreInvocation` 钩子合并进 `~/.gemini/config/hooks.json`，改动已有文件前自动备份为 `hooks.json.bak`。
 - **卸载：** 执行 `python3 scripts/install.py --uninstall`（Windows 用 `py -3`）。仅在希望一并清空历史状态与统计数据时追加 `--purge-state`。
 
