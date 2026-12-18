@@ -136,6 +136,22 @@ class LedgerTests(CoreTest):
             self.assertEqual(projection.get_projected_goal(other, r["goal_id"]), self.goal(r))
             self.assertEqual(other.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    @unittest.skipUnless(sqlite3.sqlite_version_info >= (3, 35), "Fixture uses DROP COLUMN")
+    def test_upgrade_adds_nullable_round_owner_without_rewriting_history(self):
+        row = self.completed()
+        self.review(row)
+        before = self.goal(row)
+        self.db.execute("DROP TRIGGER immutable_round_owner")
+        self.db.execute("ALTER TABLE rounds DROP COLUMN owner_instance_id")
+        triggers = "SELECT name,sql FROM sqlite_master WHERE type='trigger'"
+        guards = dict(self.db.execute(triggers))
+        for _ in range(2):
+            with closing(store.open_db(self.root)) as db:
+                self.assertEqual(projection.get_projected_goal(db, row["goal_id"]), before)
+                self.assertIsNone(db.execute("SELECT owner_instance_id FROM rounds").fetchone()[0])
+                self.assertTrue(guards.items() <= dict(db.execute(triggers)).items())
+                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_upgrade_preserves_legacy_links_without_using_them(self):
         row = self.completed()
         self.review(row)
@@ -370,6 +386,35 @@ class LedgerTests(CoreTest):
             self.review(c)
         with self.error("NO_DELIVERABLE"):
             self.human(c, quality="pass")
+
+    def test_reservation_owner_replay_and_reconciliation_without_a_pid(self):
+        params = self.params(self.route())
+        live, _ = store.admit_round(self.db, **params, owner_instance_id="live")
+        replay, reused = store.admit_round(self.db, **params, owner_instance_id="another")
+        self.assertTrue(reused)
+        self.assertEqual(replay, live)
+        self.assertEqual(live["owner_instance_id"], "live")
+        self.assertNotIn("owner_instance_id", json.loads(self.db.execute("SELECT admission_json FROM rounds").fetchone()[0]))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE rounds SET owner_instance_id='another'")
+        dead = self.admit(self.route(), owner_instance_id="dead")
+        missing = [self.admit(self.route()) for _ in range(3)]
+        for row, pid in zip(missing, (None, 0, -1)):
+            store.mark_round_running(self.db, row["round_id"], pid=pid)
+        self.assertEqual(store.reconcile_stale_rounds(self.db, is_alive_fn=self.fail), [])
+
+        def alive(row):
+            self.assertIn("recent_activities", row)
+            return row["owner_instance_id"] == "live"
+
+        settled = store.reconcile_stale_rounds(self.db, is_alive_fn=self.fail, is_reservation_alive_fn=alive)
+        self.assertCountEqual(settled, [r["round_id"] for r in [dead, *missing]])
+        self.assertEqual(self.goal(live)["latest_round"]["exec_status"], "reserved")
+        for row in [dead, *missing]:
+            latest = self.goal(row)["latest_round"]
+            self.assertEqual((latest["exec_status"], latest["failure_stage"], latest["error_category"],
+                              latest["has_deliverable"]),
+                             ("interrupted", "pre_launch" if row is dead else "runtime", "process_interrupted", 0))
 
     def test_runtime_fields_round_trip_through_progress_and_settlement(self):
         r = self.admit(self.route())

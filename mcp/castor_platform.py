@@ -135,6 +135,60 @@ def command_targets(command, target, *, allow_bare=False):
         return False
 
 
+def _instance_lock(stream, *, unlock=False):
+    if WINDOWS:
+        import msvcrt
+
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK if unlock else msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(stream, fcntl.LOCK_UN if unlock else fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class ServerInstanceLock:
+    """A non-inheritable handle keeps this instance alive until close or process exit."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = self.path.open("a+b")
+        try:
+            _instance_lock(self.stream)
+        except BaseException:
+            self.stream.close()
+            raise
+
+    def release(self, unlink=True):
+        if self.stream.closed:
+            return
+        try:
+            _instance_lock(self.stream, unlock=True)
+        finally:
+            self.stream.close()
+        if unlink:
+            try:
+                self.path.unlink(missing_ok=True)
+            except OSError:
+                pass  # Another server may still have the file open for probing.
+
+
+def is_instance_lock_held(path) -> bool:
+    try:
+        with open(path, "r+b") as stream:
+            _instance_lock(stream)
+            _instance_lock(stream, unlock=True)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        if (exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK)
+                or getattr(exc, "winerror", None) in (32, 33)):
+            return True
+        raise
+    return False
+
+
 @contextmanager
 def file_lock(path):
     with open(path, "a+b") as stream:
@@ -200,6 +254,14 @@ def pid_alive(pid, job_name=None):
         return True
     except (OSError, OverflowError):
         return False
+    if sys.platform.startswith("linux"):
+        # An orphan can remain a zombie under a slow reaper. kill(pid, 0)
+        # still succeeds, but the process can no longer write to the workspace.
+        try:
+            if Path(f"/proc/{pid}/stat").read_bytes().rpartition(b") ")[2].startswith(b"Z "):
+                return False
+        except OSError:
+            pass
     return True
 
 
@@ -240,3 +302,27 @@ def enable_terminal_sequences():
 
         return enable_virtual_terminal(msvcrt.get_osfhandle(sys.stdout.fileno()))
     return True
+
+
+def _exec_posix_worker(prompt_path, command):
+    """Run in a fresh, single-threaded session leader, keeping its PID across exec."""
+    import signal
+
+    if os.getsid(0) != os.getpid():
+        raise RuntimeError("Codex requires a private session")
+    # Only the server holds the pipe's write end. On host death the guard is
+    # still a member of the original group, so its target cannot be recycled.
+    if os.fork() == 0:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        os.close(1)
+        os.close(2)
+        os.read(0, 1)
+        os.killpg(os.getpgrp(), signal.SIGKILL)
+        os._exit(0)
+    with open(prompt_path, "rb") as prompt:
+        os.dup2(prompt.fileno(), 0)
+    os.execv(command[0], command)
+
+
+if __name__ == "__main__" and not WINDOWS:
+    _exec_posix_worker(sys.argv[1], sys.argv[2:])

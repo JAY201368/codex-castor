@@ -175,7 +175,7 @@ CREATE TABLE IF NOT EXISTS rounds(
     config_model TEXT, config_effort TEXT, use_worktree INTEGER, is_parallel_same_repo INTEGER,
     worktree_info TEXT, base_commit TEXT, base_root TEXT, prompt_file TEXT, prompt_summary TEXT,
     prompt_title TEXT, prompt_preview TEXT, report_file TEXT, events_file TEXT, stderr_file TEXT,
-    pid INTEGER, windows_job TEXT, exec_generation TEXT NOT NULL,
+    pid INTEGER, windows_job TEXT, owner_instance_id TEXT, exec_generation TEXT NOT NULL,
     created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT, cancel_requested_at TEXT,
     exec_status TEXT NOT NULL CHECK(exec_status IN {EXEC_STATUSES}),
     failure_stage TEXT CHECK(failure_stage IN {FAILURE_STAGES}),
@@ -364,6 +364,10 @@ def connect_db(db_path: Path) -> sqlite3.Connection:
         conn.executescript("BEGIN IMMEDIATE;\n" + _SCHEMA)
         # Keep previously created Phase 1 ledgers usable without rewriting their facts.
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(rounds)")}
+        if "owner_instance_id" not in existing:
+            conn.execute("ALTER TABLE rounds ADD COLUMN owner_instance_id TEXT")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS immutable_round_owner BEFORE UPDATE OF owner_instance_id ON rounds
+            BEGIN SELECT RAISE(ABORT,'immutable round identity'); END""")
         if not existing.issuperset(_RUNTIME_COLUMNS):
             for name, spec in _RUNTIME_COLUMNS.items():
                 if name not in existing:
@@ -509,7 +513,10 @@ def resolve_goal(conn, *, repo_key, goal_id, intent, target_round_id, retry_of_r
     if intent == "continue":
         if latest["exec_status"] in ACTIVE_EXEC_STATUSES:
             raise V2Error("ROUND_ACTIVE", "Goal already has an active round")
-        if goal["status_reason"] != "awaiting_next_phase" or (not retry_of_round_id and not latest["has_deliverable"]):
+        # A lost reservation never started the next phase of the accepted work.
+        unlaunched = latest["exec_status"] == "interrupted" and latest["failure_stage"] == "pre_launch"
+        if goal["status_reason"] != "awaiting_next_phase" or not (
+                retry_of_round_id or latest["has_deliverable"] or unlaunched):
             raise V2Error("INVALID_CONTINUE", "Continue requires the latest phase to be accepted. "
                           "Review pending work, repair rejected work, retry failed attempts or start a new goal.")
     if goal["risk_level"] == "high" or any(r["risk_level"] == "high" for r in goal["rounds"]):
@@ -566,7 +573,7 @@ def admit_round(conn: sqlite3.Connection, *, decision_id, operation_key, task_id
                 permission_mode="full_access", permission_mode_source="castor_settings", config_model=None,
                 config_effort=None, use_worktree=False, is_parallel_same_repo=False, worktree_info=None,
                 title=None, scope_summary=None, delivery_group_id=None, mixed_scope=False, now=None,
-                revalidate_fn=None) -> tuple[dict, bool]:
+                revalidate_fn=None, owner_instance_id=None) -> tuple[dict, bool]:
     params = dict(
         decision_id=decision_id, operation_key=operation_key, task_id=task_id,
         requested_workdir=str(Path(requested_workdir).resolve()), selected_model=selected_model,
@@ -645,7 +652,7 @@ def admit_round(conn: sqlite3.Connection, *, decision_id, operation_key, task_id
             goal_seq=previous["goal_seq"]+1 if previous else 1, intent=intent, kind=d["kind"],
             context_mode="same_session" if parent else "external_session" if session else "fresh",
             context_parent_round_id=parent["round_id"] if parent else None, model_shift=shift,
-            target_round_id=target, retry_of_round_id=retry, exec_status="reserved",
+            target_round_id=target, retry_of_round_id=retry, exec_status="reserved", owner_instance_id=owner_instance_id,
             exec_generation=uuid.uuid4().hex, effective_model=selected_model, effective_effort=selected_effort,
         ))
         return _round(conn, round_id), False
@@ -786,11 +793,17 @@ def request_cancel(conn: sqlite3.Connection, round_id, *, exec_generation=None, 
         return _round(conn, round_id)
 
 
-def reconcile_stale_rounds(conn: sqlite3.Connection, *, is_alive_fn) -> list[str]:
+def reconcile_stale_rounds(conn: sqlite3.Connection, *, is_alive_fn, is_reservation_alive_fn=None) -> list[str]:
     settled = []
     with transaction(conn):
-        for row in conn.execute("SELECT * FROM rounds WHERE exec_status='running' AND pid>0").fetchall():
-            if is_alive_fn(row["pid"], row["windows_job"]) is False:
+        for row in conn.execute(f"SELECT * FROM rounds WHERE exec_status IN {ACTIVE_EXEC_STATUSES}").fetchall():
+            if row["exec_status"] == "running" and (row["pid"] or 0) > 0:
+                alive = is_alive_fn(row["pid"], row["windows_job"])
+            elif is_reservation_alive_fn is not None:
+                alive = is_reservation_alive_fn(decode_round(row))
+            else:
+                continue
+            if alive is False:
                 _settle(conn, row, exec_status="interrupted", has_deliverable=False)
                 settled.append(row["round_id"])
     return settled
