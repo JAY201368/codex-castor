@@ -135,6 +135,60 @@ def command_targets(command, target, *, allow_bare=False):
         return False
 
 
+def _instance_lock(stream, *, unlock=False):
+    if WINDOWS:
+        import msvcrt
+
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK if unlock else msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(stream, fcntl.LOCK_UN if unlock else fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class ServerInstanceLock:
+    """A non-inheritable handle keeps this instance alive until close or process exit."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.stream = self.path.open("a+b")
+        try:
+            _instance_lock(self.stream)
+        except BaseException:
+            self.stream.close()
+            raise
+
+    def release(self, unlink=True):
+        if self.stream.closed:
+            return
+        try:
+            _instance_lock(self.stream, unlock=True)
+        finally:
+            self.stream.close()
+        if unlink:
+            try:
+                self.path.unlink(missing_ok=True)
+            except OSError:
+                pass  # Another server may still have the file open for probing.
+
+
+def is_instance_lock_held(path) -> bool:
+    try:
+        with open(path, "r+b") as stream:
+            _instance_lock(stream)
+            _instance_lock(stream, unlock=True)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        if (exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES, errno.EDEADLK)
+                or getattr(exc, "winerror", None) in (32, 33)):
+            return True
+        raise
+    return False
+
+
 @contextmanager
 def file_lock(path):
     with open(path, "a+b") as stream:
@@ -200,6 +254,14 @@ def pid_alive(pid, job_name=None):
         return True
     except (OSError, OverflowError):
         return False
+    if sys.platform.startswith("linux"):
+        # An orphan can remain a zombie under a slow reaper. kill(pid, 0)
+        # still succeeds, but the process can no longer write to the workspace.
+        try:
+            if Path(f"/proc/{pid}/stat").read_bytes().rpartition(b") ")[2].startswith(b"Z "):
+                return False
+        except OSError:
+            pass
     return True
 
 
