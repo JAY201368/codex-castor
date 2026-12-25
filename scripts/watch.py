@@ -13,6 +13,9 @@ import sqlite3
 import sys
 import time
 
+# Own alias so a caller can stub the wait without touching the global time module.
+_sleep = time.sleep
+
 HERE = Path(__file__).resolve().parent
 MCP_DIR = HERE if (HERE / "server.py").is_file() else HERE.parent / "mcp"
 for directory in (MCP_DIR, HERE):
@@ -416,7 +419,7 @@ def follow(args, color):
             cursor = None
         if matches and not matches[-1]["alive"] and not args.keep_open:
             return 0
-        time.sleep(args.interval)
+        _sleep(args.interval)
         rows = [t for _, t in scan_tasks(args.state_dir, all_rounds=True)]
 
 
@@ -437,7 +440,7 @@ def dashboard(args, color, tty):
         sys.stdout.flush()
         if args.once:
             return 0
-        time.sleep(args.interval)
+        _sleep(args.interval)
 
 
 def main():
