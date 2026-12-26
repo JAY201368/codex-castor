@@ -5,12 +5,14 @@ import json
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from unittest import mock
@@ -24,7 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SERVER = ROOT / "mcp" / "server.py"
 sys.path.insert(0, str(SERVER.parent))
 
-from castor_platform import read_json_file
+from castor_platform import ServerInstanceLock, is_instance_lock_held, read_json_file
 import v2_store
 
 TOOL_NAMES = {
@@ -253,6 +255,10 @@ class ServerHarness(unittest.TestCase):
         )
         self.stderr = tempfile.TemporaryFile()
         self.addCleanup(self.stderr.close)
+        self.start_server()
+        self.addCleanup(self.close_server)
+
+    def start_server(self):
         self.process = subprocess.Popen(
             [sys.executable, str(SERVER)],
             stdin=subprocess.PIPE,
@@ -266,7 +272,6 @@ class ServerHarness(unittest.TestCase):
         self.server_killed = False
         self.request_id = 0
         self.reader = threading.Thread(target=self.read_stdout, daemon=True)
-        self.addCleanup(self.close_server)
         self.reader.start()
 
     def read_stdout(self):
@@ -597,7 +602,7 @@ class ServerTests(ServerHarness):
         path = str(workdir or self.root)
         return self.call("codex_dispatch", **self.keys(self.route(workdir=path)), workdir=path, spec=spec, **kwargs)
 
-    def await_round(self, task, predicate):
+    def await_round(self, task, predicate=lambda row: True):
         deadline = time.monotonic() + TIMEOUT
         while time.monotonic() < deadline:
             with closing(v2_store.open_db(self.state)) as db:
@@ -607,6 +612,386 @@ class ServerTests(ServerHarness):
                     return v2_store.decode_round(row)
             time.sleep(.025)
         self.fail(f"Round for {task} never reached expected state. {self.server_log()}")
+
+    def reserve(self, decision, task, *, owner=None, workdir=None, now=None, use_worktree=False):
+        route = decision["recommended_route"]
+        with closing(v2_store.open_db(self.state)) as db:
+            row, _ = v2_store.admit_round(db, **self.keys(decision), task_id=task, requested_workdir=workdir or self.root,
+                                          selected_model=route["model"], selected_effort=route["effort"],
+                                          selection_origin="recommended", owner_instance_id=owner, now=now,
+                                          use_worktree=use_worktree)
+            return row
+
+    def test_instance_lock_probe_and_abrupt_owner_exit(self):
+        self.receive(self.send("ping"))
+        self.assertFalse(v2_store.v2_db_path(self.state).exists())
+        path, = (self.state / "v2" / "servers").glob("*.lock")
+        self.assertTrue(is_instance_lock_held(path))
+        row = self.reserve(self.route(), "remote", owner=path.stem)
+        with mock.patch.dict(os.environ, self.env):
+            other = load_server()
+        with closing(v2_store.open_db(self.state)) as db:
+            other.reconcile(db)
+            self.assertEqual(other.lookup_round(db, row["round_id"])["exec_status"], "reserved")
+            self.server_killed = True
+            self.process.kill()
+            self.process.wait(timeout=TIMEOUT)
+            self.assertFalse(is_instance_lock_held(path))
+            other.reconcile(db)
+            dead = other.lookup_round(db, row["round_id"])
+            self.assertEqual((dead["exec_status"], dead["failure_stage"]), ("interrupted", "pre_launch"))
+            self.assertFalse(is_instance_lock_held(path))
+            self.assertFalse(path.exists())
+
+    def test_reservation_lock_release_and_invalid_owner_path(self):
+        path = self.state / "v2" / "servers" / "other.lock"
+        lock = ServerInstanceLock(path)
+        self.addCleanup(lock.release)
+        self.assertFalse(os.get_inheritable(lock.stream.fileno()))
+        self.reserve(self.route(), "live", owner=path.stem)
+        self.route()
+        self.assertEqual(self.await_round("live")["exec_status"], "reserved")
+        lock.release(unlink=False)
+        self.assertFalse(is_instance_lock_held(path))
+        outside = path.parent.parent / "outside.lock"
+        outside.touch()
+        row = self.reserve(self.route(), "invalid", owner="../outside")
+        self.assertFalse(path.exists())
+        self.assertEqual(self.await_round("live")["exec_status"], "interrupted")
+        review = self.call("codex_review", round_id=row["round_id"], action="stop_goal", stop_reason="abandoned")
+        self.assertEqual(review["goal_status"], "stopped")
+        self.assertTrue(outside.exists())
+
+    def test_shutdown_settles_blocked_local_reservation_without_launching(self):
+        entered, release = threading.Event(), threading.Event()
+        with mock.patch.dict(os.environ, self.env):
+            server = load_server()
+            self.addCleanup(lambda: server.SERVER_INSTANCE_LOCK.release())
+            setup = server.setup_workspace
+
+            def delayed_setup(conn, row, tree):
+                entered.set()
+                release.wait(TIMEOUT)
+                return setup(conn, row, tree)
+
+            args = dict(self.keys(self.route()), task_id="blocked", workdir=str(self.root), spec="slow")
+            with mock.patch.object(server, "setup_workspace", delayed_setup), \
+                    mock.patch.object(server, "launch_codex") as launch, ThreadPoolExecutor(1) as pool:
+                worker = pool.submit(server.handle_codex_dispatch, 1, args)
+                try:
+                    self.assertTrue(entered.wait(TIMEOUT))
+                    local = server.handle_codex_status({"task_id": "blocked"})[0]["round"]
+                    self.assertEqual(local["exec_status"], "reserved")
+                    self.assertEqual(local["owner_instance_id"], server.SERVER_INSTANCE_ID)
+                    self.route()
+                    self.assertEqual(self.await_round("blocked")["exec_status"], "reserved")
+                    server.cleanup_all_active()
+                    row = self.await_round("blocked")
+                    self.assertEqual((row["exec_status"], row["failure_stage"]), ("interrupted", "pre_launch"))
+                finally:
+                    release.set()
+                self.assertEqual(worker.result(timeout=TIMEOUT)[0]["status"], "interrupted")
+                launch.assert_not_called()
+                self.assertFalse(server.ACTIVE_BY_ROUND_ID)
+
+    def crash_resume_before_setup(self, task, decision):
+        crash = """import json, os, server, sys
+server.setup_workspace = lambda *args: os._exit(17)
+server.handle_codex_resume(1, json.loads(sys.argv[1]))
+"""
+        args = dict(self.keys(decision), task_id=task, feedback="lost")
+        proc = subprocess.run([sys.executable, "-c", crash, json.dumps(args)], cwd=SERVER.parent,
+                              env=self.env, timeout=TIMEOUT)
+        self.assertEqual(proc.returncode, 17)
+        lost = self.await_round(task)
+        self.assertEqual((lost["exec_status"], lost["use_worktree"]), ("reserved", 1))
+        self.assertNotIn("enabled", lost["worktree_info"])
+        return lost
+
+    def test_worktree_survives_interrupted_resume_reservation(self):
+        root = self.make_repo()
+        for task in ("retry", "new_goal", "continue"):
+            with self.subTest(task=task):
+                first = self.dispatch("phase one", workdir=root, task_id=task, use_worktree=True)
+                self.call("codex_review", round_id=first["round_id"], action="accept_phase",
+                          verification_result="verified_pass")
+                resume = dict(kind="resume", task_id=task, workdir=str(root))
+                phase = dict(intent="continue", goal_id=first["goal_id"])
+                # A plain continue is valid only if the interruption was in a different goal.
+                attempt = self.route(**resume, **({} if task == "continue" else phase))
+                # Exercise an owner disappearing between routing and admission as well.
+                decision = self.route(**resume) if task == "new_goal" else None
+                lost = self.crash_resume_before_setup(task, attempt)
+                if task == "retry":
+                    self.assertEqual(self.route(**resume, **phase, error=True)["code"], "INVALID_CONTINUE")
+                    decision = self.route(**resume, retry_of_round_id=lost["round_id"])
+                elif task == "continue":
+                    decision = self.route(**resume, **phase)
+                result = self.call("codex_resume", **self.keys(decision), task_id=task, feedback="phase two")
+                self.assertEqual(result["status"], "completed")
+                self.assertEqual(result["goal_id"] == first["goal_id"], task != "new_goal")
+                self.assertTrue(result["worktree"]["enabled"])
+                self.assertEqual(result["worktree"], first["worktree"])
+                self.assertEqual(self.await_round(task)["use_worktree"], 1)
+                path = Path(first["worktree"]["path"])
+                self.assertEqual((path / "tracked.txt").read_text(), "original\nphase one\nphase two\n")
+                self.assertEqual(self.git(root, "status", "--porcelain"), "")
+                row = self.call("codex_status", round_id=lost["round_id"])["round"]
+                self.assertEqual((row["exec_status"], row["failure_stage"]), ("interrupted", "pre_launch"))
+
+    def test_task_cleanup_after_interrupted_resume_reservation(self):
+        root = self.make_repo()
+        first = self.dispatch("phase one", workdir=root, task_id="cleanup", use_worktree=True)
+        path = Path(first["worktree"]["path"])
+        self.call("codex_review", round_id=first["round_id"], action="accept_phase",
+                  verification_result="verified_pass")
+        decision = self.route(kind="resume", task_id="cleanup", workdir=str(root),
+                              intent="continue", goal_id=first["goal_id"])
+        lost = self.crash_resume_before_setup("cleanup", decision)
+        self.route()
+        self.assertEqual(self.await_round("cleanup")["exec_status"], "interrupted")
+        self.assertTrue(path.is_dir())
+        failure = self.call("codex_cleanup_worktree", round_id=lost["round_id"], force=True, error=True)
+        self.assertEqual(failure["error"], "Round has no managed worktree")
+        # Task history identifies the old branch, even if the checkout has since switched.
+        self.git(path, "checkout", "-qb", "other-work")
+        self.call("codex_cleanup_worktree", task_id="cleanup", force=True, error=True)
+        self.assertEqual((path / "tracked.txt").read_text(), "original\nphase one\n")
+        self.git(path, "checkout", "-q", first["worktree"]["branch"])
+        cleaned = self.call("codex_cleanup_worktree", task_id="cleanup", force=True)
+        self.assertTrue(cleaned["cleaned"])
+        self.assertEqual(cleaned["round_id"], first["round_id"])
+        self.assertFalse(path.exists())
+
+    def test_resume_requires_managed_worktree_identity(self):
+        root = self.make_repo()
+        decision = self.route(workdir=str(root), kind="resume", session_id=SESSION)
+        self.reserve(decision, "lost", owner="dead", workdir=root, use_worktree=True)
+        decision = self.route(kind="resume", workdir=str(root), task_id="lost")
+        result = self.call("codex_resume", **self.keys(decision), task_id="lost", feedback="unsafe", error=True)
+        self.assertIn("Managed worktree", result["error"])
+        self.assertEqual(self.git(root, "status", "--porcelain"), "")
+
+    def test_remote_route_during_git_summary_preserves_delivery(self):
+        self.check_delivery_during_git_summary(legacy=False)
+
+    def test_legacy_remote_route_during_git_summary_preserves_delivery(self):
+        self.check_delivery_during_git_summary(legacy=True)
+
+    def check_delivery_during_git_summary(self, *, legacy):
+        root = self.make_repo()
+        args = dict(self.keys(self.route(workdir=str(root))), task_id="finishing", workdir=str(root), spec="edit")
+        with mock.patch.dict(os.environ, self.env):
+            server = load_server()
+            if legacy:
+                server.SERVER_INSTANCE_ID = None
+                server.ensure_server_lock = lambda: None
+            else:
+                self.addCleanup(lambda: server.SERVER_INSTANCE_LOCK.release())
+            summary = server.collect_git_summary
+
+            def route_before_settlement(workdir, base):
+                row = self.await_round("finishing")
+                self.assertEqual(read_json(row["report_file"])["status"], "completed")
+                self.assertEqual(row["exec_status"], "running")
+                self.assertGreater(row["pid"], 0)
+                self.assertFalse(server.pid_alive(row["pid"], row["windows_job"]))
+                if legacy:
+                    self.assertIsNone(row["owner_instance_id"])
+                else:
+                    self.assertTrue(is_instance_lock_held(server.server_lock_path(row["owner_instance_id"])))
+                self.route()
+                return summary(workdir, base)
+
+            with mock.patch.object(server, "collect_git_summary", route_before_settlement), \
+                    mock.patch.object(server, "refresh_codex_quota"):
+                result, error = server.handle_codex_dispatch(1, args)
+        self.assertFalse(error, result)
+        self.assertEqual((result["status"], result["has_deliverable"]), ("completed", True))
+        row = self.await_round("finishing")
+        self.assertEqual((row["exec_status"], row["has_deliverable"]), ("completed", 1))
+
+    def test_legacy_reservation_grace_during_upgrade(self):
+        old = "2000-01-01T00:00:00Z"
+        self.reserve(self.route(), "fresh")
+        active = self.reserve(self.route(), "active", now=old)
+        with closing(v2_store.open_db(self.state)) as db:
+            v2_store.mark_round_running(db, active["round_id"], started_at=old)
+            v2_store.update_round_progress(db, active["round_id"], last_activity_at=v2_store.utc_now())
+            for task, pid, start in (("started", 2147483646, v2_store.utc_now()),
+                                     ("live", os.getpid(), old), ("dead", 2147483646, old)):
+                row = self.reserve(self.route(), task, now=old)
+                v2_store.mark_round_running(db, row["round_id"], pid=pid, started_at=start)
+        self.reserve(self.route(), "old", now=old)
+        self.route()
+        self.assertEqual(self.await_round("fresh")["exec_status"], "reserved")
+        self.assertEqual(self.await_round("active")["exec_status"], "running")
+        self.assertEqual(self.await_round("started")["exec_status"], "running")
+        self.assertEqual(self.await_round("live")["exec_status"], "running")
+        stale = self.await_round("old")
+        self.assertEqual((stale["exec_status"], stale["failure_stage"]), ("interrupted", "pre_launch"))
+        dead = self.await_round("dead")
+        self.assertEqual((dead["exec_status"], dead["failure_stage"]), ("interrupted", "runtime"))
+
+    def test_dispatch_reconciles_unowned_pidless_running_round(self):
+        decision = self.route()
+        row = self.reserve(self.route(), "pidless", now="2000-01-01T00:00:00Z")
+        with closing(v2_store.open_db(self.state)) as db:
+            v2_store.mark_round_running(db, row["round_id"], started_at=row["created_at"])
+        self.call("codex_dispatch", **self.keys(decision), workdir=str(self.root), task_id="next", spec="next")
+        stale = self.await_round("pidless")
+        self.assertEqual((stale["exec_status"], stale["failure_stage"]), ("interrupted", "runtime"))
+        self.assertFalse(self.await_round("next")["is_parallel_same_repo"])
+
+    def test_stdio_shutdown_settles_before_restart_then_resume_and_cleanup(self):
+        root = str(self.make_repo())
+        self.send_tool("codex_dispatch", **self.keys(self.route(workdir=root)), task_id="close",
+                       workdir=root, spec="slow", use_worktree=True)
+        live = self.await_round("close", lambda r: r["session_id"] and r["pid"])
+        self.close_server()
+        row = self.await_round("close")
+        self.start_server()
+        self.assertEqual((row["exec_status"], row["failure_stage"], row["has_deliverable"]),
+                         ("interrupted", "runtime", 0))
+        self.assertFalse((self.state / "v2" / "servers" / (live["owner_instance_id"] + ".lock")).exists())
+        decision = self.route(kind="resume", task_id="close", workdir=root)
+        follow = self.call("codex_resume", **self.keys(decision), task_id="close", feedback="next")
+        self.assertEqual((follow["status"], follow["session_id"]), ("completed", live["session_id"]))
+        self.assertTrue(self.call("codex_cleanup_worktree", task_id="close", force=True)["cleaned"])
+
+    def test_host_crash_reconciles_at_startup_before_review_cleanup_and_resume(self):
+        root = str(self.make_repo())
+        self.send_tool("codex_dispatch", **self.keys(self.route(workdir=root)), task_id="crash",
+                       workdir=root, spec="slow", use_worktree=True)
+        live = self.await_round("crash", lambda r: r["session_id"] and r["pid"])
+        self.server_killed = True
+        self.process.kill()
+        if not WINDOWS:
+            os.kill(live["pid"], signal.SIGKILL)
+        self.close_server()
+        self.wait_for_pid_exit(load_server(), live["pid"])
+        self.start_server()
+        self.receive(self.send("ping"))
+        row = self.await_round("crash")
+        self.assertEqual((row["exec_status"], row["failure_stage"]), ("interrupted", "runtime"))
+        stopped = self.call("codex_review", round_id=live["round_id"], action="stop_goal", stop_reason="host crash")
+        self.assertEqual(stopped["goal_status"], "stopped")
+        self.assertTrue(self.call("codex_cleanup_worktree", task_id="crash", force=True)["cleaned"])
+        d = self.route(kind="resume", task_id="crash", workdir=root)
+        follow = self.call("codex_resume", **self.keys(d), task_id="crash", feedback="new goal", error=True)
+        self.assertEqual(follow["error_summary"], "Managed worktree no longer exists")
+        self.assertEqual(follow["failure_stage"], "pre_launch")
+        self.assertFalse(Path(live["worktree_info"]["path"]).exists())
+        self.assertEqual(self.git(root, "status", "--porcelain"), "")
+
+    def test_cleanup_after_crash_either_side_of_worktree_add(self):
+        root = self.make_repo()
+        env = {**self.env, "CODEX_CASTOR_STATE_DIR": str(self.sync / ".." / "state")}
+        crash = """import json, os, server, sys
+run_git = server.run_git
+setup = server.setup_workspace
+
+def before_add(args, *a, **kw):
+    if args[:2] == ["worktree", "add"]:
+        os._exit(17)
+    return run_git(args, *a, **kw)
+
+def after_setup(*args):
+    setup(*args)
+    os._exit(17)
+
+if sys.argv[1] == "before":
+    server.run_git = before_add
+else:
+    server.setup_workspace = after_setup
+server.handle_codex_dispatch(1, json.loads(sys.argv[2]))
+"""
+        for task in ("before", "after"):
+            with self.subTest(task=task):
+                args = dict(self.keys(self.route(workdir=str(root))), task_id=task, workdir=str(root),
+                            spec="never launched", use_worktree=True)
+                proc = subprocess.run([sys.executable, "-c", crash, task, json.dumps(args)], cwd=SERVER.parent,
+                                      env=env, timeout=TIMEOUT)
+                self.assertEqual(proc.returncode, 17)
+                if task == "before":
+                    # Give the task a session so the resume reaches worktree validation.
+                    rid = self.await_round(task)["round_id"]
+                    with closing(v2_store.open_db(self.state)) as db:
+                        v2_store.update_round_progress(db, rid, session_id=SESSION)
+                self.route()
+                row = self.await_round(task)
+                self.assertEqual((row["exec_status"], row["failure_stage"]), ("interrupted", "pre_launch"))
+                info = row["worktree_info"]
+                self.assertTrue(info["enabled"])
+                path, branch = Path(info["path"]), info["branch"]
+                self.assertEqual(path.is_dir(), task == "after")
+                self.assertEqual(bool(self.git(root, "branch", "--list", branch)), task == "after")
+                if task == "before":
+                    decision = self.route(workdir=str(root), kind="resume", task_id=task, session_id=SESSION)
+                    failure = self.call("codex_resume", **self.keys(decision), task_id=task, feedback="edit", error=True)
+                    self.assertIn("Managed worktree", failure["error"])
+                    self.assertEqual(self.git(root, "status", "--porcelain"), "")
+                cleaned = self.call("codex_cleanup_worktree", round_id=row["round_id"], delete_branch=True, force=True)
+                self.assertTrue(cleaned["cleaned"])
+                self.assertEqual(cleaned["branch_deleted"], task == "after")
+                self.assertFalse(path.exists())
+                self.assertEqual(self.git(root, "branch", "--list", branch), "")
+                self.assertNotIn(branch, self.git(root, "worktree", "list", "--porcelain"))
+
+    def test_forced_cleanup_preserves_unregistered_directory(self):
+        root = self.make_repo()
+        first = self.dispatch("work", task_id="tree", workdir=root, use_worktree=True)
+        path = Path(first["worktree"]["path"])
+        args = dict(round_id=first["round_id"], force=True)
+        self.assertTrue(self.call("codex_cleanup_worktree", **args)["cleaned"])
+        self.assertFalse(path.exists())
+        self.assertTrue(self.call("codex_cleanup_worktree", **args)["cleaned"])
+        path.mkdir()
+        manual = path / "manual.txt"
+        manual.write_text("keep me", encoding="utf-8")
+        self.assertNotIn(path.as_posix(), self.git(root, "worktree", "list", "--porcelain"))
+        failure = self.call("codex_cleanup_worktree", **args, error=True)
+        self.assertIn("not registered with Git", failure["error"])
+        self.assertEqual(manual.read_text(encoding="utf-8"), "keep me")
+
+    def test_reused_worktree_path_rejects_cleanup_and_resume(self):
+        root = self.make_repo()
+        first = self.dispatch("work", task_id="tree", workdir=root, use_worktree=True)
+        path = Path(first["worktree"]["path"])
+        args = dict(round_id=first["round_id"], force=True)
+        self.call("codex_cleanup_worktree", **args)
+        self.git(root, "worktree", "add", "-b", "other-work", str(path), "HEAD")
+        manual = path / "manual.txt"
+        manual.write_text("keep me", encoding="utf-8")
+
+        decision = self.route(kind="resume", task_id="tree", workdir=str(root))
+        result = self.call("codex_resume", **self.keys(decision), task_id="tree", feedback="edit", error=True)
+        self.assertEqual(result["failure_stage"], "pre_launch")
+        self.assertIn("recorded branch", result["error_summary"])
+        self.assertEqual((path / "tracked.txt").read_text(), "original\n")
+        for detached in (False, True):
+            with self.subTest(detached=detached):
+                if detached:
+                    self.git(path, "checkout", "--detach", "HEAD")
+                failure = self.call("codex_cleanup_worktree", **args, delete_branch=True, error=True)
+                self.assertIn("recorded branch", failure["error"])
+                self.assertEqual(manual.read_text(encoding="utf-8"), "keep me")
+                self.assertTrue(self.git(root, "branch", "--list", first["worktree"]["branch"]))
+
+    def test_cleanup_checks_running_pid_even_without_a_server_lock(self):
+        root = self.make_repo()
+        first = self.dispatch("work", task_id="tree", workdir=root, use_worktree=True)
+        options = dict(kind="resume", task_id="tree", workdir=str(root))
+        row = self.reserve(self.route(**options), "tree", workdir=root, owner="dead")
+        with closing(v2_store.open_db(self.state)) as db:
+            v2_store.mark_round_running(db, row["round_id"], pid=os.getpid())
+            self.call("codex_cleanup_worktree", round_id=first["round_id"], force=True, error=True)
+            failure = self.call("codex_cleanup_worktree", task_id="tree", force=True, error=True)
+            self.assertEqual(failure["error"], "Cannot remove an active worktree")
+            self.assertEqual(self.await_round("tree")["exec_status"], "running")
+            v2_store.update_round_progress(db, row["round_id"], pid=2147483646)
+            self.assertTrue(self.call("codex_cleanup_worktree", round_id=first["round_id"], force=True)["cleaned"])
+            self.assertEqual(self.await_round("tree")["exec_status"], "interrupted")
 
     def test_v1_isolation_pure_consultation_and_strict_admission(self):
         old = self.state / "tasks" / "legacy" / "meta.json"
@@ -914,18 +1299,28 @@ class ServerTests(ServerHarness):
         self.assertEqual(retry["goal_seq"], 2)
         self.assertEqual(self.call("codex_status", goal_id=retry["goal_id"])["goal"]["quality_rework_count"], 0)
 
+    def test_broken_codex_executable_is_a_pre_launch_failure(self):
+        Path(self.env["CODEX_BIN"]).write_text("#!/missing/codex-interpreter\n", encoding="utf-8")
+        result = self.dispatch("never launched", error=True)
+        self.assertEqual((result["failure_stage"], result["error_category"]), ("pre_launch", "tool_or_cli_error"))
+        self.assertIsNone(self.await_round(result["task_id"])["started_at"])
+
     def test_launch_and_mark_exceptions_settle_and_unregister(self):
         with mock.patch.dict(os.environ, self.env):
             server = load_server()
+            self.addCleanup(lambda: server.SERVER_INSTANCE_LOCK.release())
             for method, owner in (("launch_codex", server), ("mark_round_running", v2_store)):
-                with self.subTest(method=method), mock.patch.object(owner, method, side_effect=OSError("setup failed")), \
+                denied = PermissionError("permission denied")
+                with self.subTest(method=method), mock.patch.object(owner, method, side_effect=denied), \
                         mock.patch.object(server, "refresh_codex_quota"):
                     args = dict(self.keys(self.route()), workdir=str(self.root), spec="slow")
                     result, error = server.handle_codex_dispatch(77, args)
                     self.assertTrue(error)
                     self.assertEqual(result["failure_stage"], "pre_launch")
                     self.assertFalse(result["has_deliverable"])
-                    self.assertEqual(result["error_summary"], "setup failed")
+                    self.assertEqual(result["error_summary"], "permission denied")
+                    self.assertEqual(result["error_category"],
+                                     "tool_or_cli_error" if method == "launch_codex" else "sandbox_permission")
                     self.assertFalse(server.ACTIVE_BY_REQ_ID)
                     self.assertFalse(server.ACTIVE_BY_ROUND_ID)
             with mock.patch.object(server, "STATE_ROOT", self.root / "other"):
@@ -974,10 +1369,7 @@ class ServerTests(ServerHarness):
     def test_other_process_cancellation_and_stale_reconciliation(self):
         with closing(v2_store.open_db(self.state)) as db:
             for task in ("orphan", "stale"):
-                d = self.route()
-                row, _ = v2_store.admit_round(db, **self.keys(d), task_id=task, requested_workdir=self.root,
-                                              selected_model="daily", selected_effort="medium",
-                                              selection_origin="recommended")
+                row = self.reserve(self.route(), task, owner="dead")
                 v2_store.mark_round_running(db, row["round_id"], pid=2147483646)
                 if task == "orphan":
                     self.call("codex_cancel", round_id=row["round_id"])
@@ -1199,7 +1591,7 @@ class ServerTests(ServerHarness):
 
     def test_direct_git_facts_report_settings_and_cli(self):
         root = self.make_repo()
-        self.state.mkdir()
+        self.state.mkdir(exist_ok=True)
         (self.state / "settings.json").write_text('{"fast_mode":true,"permission_mode":"read_only"}')
         prompt = self.root / "source.md"
         prompt.write_text("commit: implement")
