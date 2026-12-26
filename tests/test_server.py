@@ -1228,6 +1228,41 @@ class ServerTests(ServerHarness):
         self.assertIn('service_tier="default"', flags)
         self.assertFalse(second["fast_mode"])
 
+    def test_failed_post_checkout_keeps_worktree_available_for_cleanup(self):
+        root = self.make_repo()
+        hook = root / ".git" / "hooks" / "post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_bytes(b"#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+
+        failed = self.dispatch("never launched", workdir=root, task_id="hook", use_worktree=True, error=True)
+        self.assertEqual((failed["status"], failed["failure_stage"]), ("failed", "pre_launch"))
+        self.assertIn("git worktree add failed", failed["error_summary"])
+        self.assertFalse(failed["has_deliverable"])
+        path = self.worktrees / "hook-r1"
+        branch = "codex/hook-r1"
+        self.assertTrue(path.is_dir())
+        self.assertIn("branch refs/heads/" + branch, self.git(root, "worktree", "list", "--porcelain"))
+        self.assertTrue(failed["worktree"]["enabled"])
+        self.assertEqual(Path(failed["worktree"]["path"]), path)
+        self.assertEqual(failed["worktree"]["branch"], branch)
+        cleaned = self.call("codex_cleanup_worktree", task_id="hook", delete_branch=True)
+        self.assertTrue(cleaned["branch_deleted"])
+        self.assertFalse(path.exists())
+        self.assertEqual(self.git(root, "branch", "--list", branch), "")
+
+    def test_failed_worktree_add_does_not_claim_an_existing_checkout(self):
+        root = self.make_repo()
+        path = self.worktrees / "existing-r1"
+        branch = "codex/existing-r1"
+        self.git(root, "worktree", "add", "-b", branch, str(path), "HEAD")
+        failed = self.dispatch("never launched", workdir=root, task_id="existing", use_worktree=True, error=True)
+        self.assertEqual(failed["failure_stage"], "pre_launch")
+        self.assertFalse(failed["worktree"]["enabled"])
+        self.call("codex_cleanup_worktree", task_id="existing", force=True, delete_branch=True, error=True)
+        self.assertTrue((path / "tracked.txt").is_file())
+        self.assertEqual(self.git(path, "branch", "--show-current"), branch)
+
     def test_parallel_worktrees_resume_and_idempotent_cleanup(self):
         root = self.make_repo()
         jobs = {}

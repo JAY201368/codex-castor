@@ -172,6 +172,21 @@ def detect_git_root(workdir: Path) -> Optional[Path]:
     return None
 
 
+def is_registered_worktree(root, path, branch):
+    if path.is_symlink() or not path.is_dir():
+        return False
+    rc, listing, _ = run_git(["worktree", "list", "--porcelain", "-z"], root)
+    if rc:
+        return False
+    expected = path.resolve()
+    for record in listing.split("\0\0"):
+        location, *fields = record.split("\0")
+        if (location.startswith("worktree ") and Path(location.removeprefix("worktree ")) == expected
+                and "branch refs/heads/" + branch in fields):
+            return True
+    return False
+
+
 def resolve_git_diff_base(root: Path) -> Optional[str]:
     rc, commit, _ = run_git(["rev-parse", "--verify", "HEAD"], root)
     if rc == 0 and commit:
@@ -1173,10 +1188,15 @@ def setup_workspace(row, tree):
     path = v2_store.v2_root(STATE_ROOT) / "worktrees" / name
     if path.parent.is_symlink() or path.is_symlink():
         raise ValueError("Managed worktrees must remain under v2/worktrees")
+    path_existed = path.exists()
     path.parent.mkdir(parents=True, exist_ok=True)
     branch = "codex/" + name
     rc, _, error = run_git(["worktree", "add", "-b", branch, str(path), commit], root, timeout=60)
     if rc:
+        # A post-checkout hook can fail after Git has registered the new tree.
+        if not path_existed and is_registered_worktree(root, path, branch):
+            info = dict(enabled=True, repo_root=str(root), path=str(path), branch=branch, base_commit=commit)
+            raise v2_store.V2Error("WORKTREE_ADD_FAILED", f"git worktree add failed: {error}", info)
         raise ValueError(f"git worktree add failed: {error}")
     info = dict(enabled=True, repo_root=str(root), path=str(path), branch=branch, base_commit=commit)
     return path / workdir.relative_to(root), path, commit, info
@@ -1402,6 +1422,8 @@ def execute_codex_round(conn, row, tree, prompt, req_id, token):
                                   **counts, **progress_facts(meta))
         notify_activity(meta, token, meta["event_count"] + 1)
     except Exception as exc:
+        if isinstance(exc, v2_store.V2Error) and exc.code == "WORKTREE_ADD_FAILED":
+            setup["worktree_info"] = exc.details
         # A process can exist even if recording its PID failed. Always settle
         # the reservation, including when terminating the partial launch fails.
         try:
