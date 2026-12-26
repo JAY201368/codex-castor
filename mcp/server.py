@@ -42,8 +42,8 @@ import v2_store
 import v2_projection
 import v2_routing
 import composer_bridge
-from castor_platform import (WINDOWS, build_env, configure_stdio, executable_path, file_lock,
-                             find_codex, pid_alive, read_json_file)
+from castor_platform import (WINDOWS, ServerInstanceLock, build_env, configure_stdio, executable_path, file_lock,
+                             find_codex, is_instance_lock_held, pid_alive, read_json_file)
 from composer_bridge import ComposerBridge
 
 if WINDOWS:
@@ -58,6 +58,9 @@ MONITOR_HTML_PATH = Path(os.environ.get("CODEX_CASTOR_MONITOR_HTML", str(BASE_DI
 MCP_APPS_EXTENSION = "io.modelcontextprotocol/ui"
 
 STATE_ROOT = telemetry.default_state_root()
+SERVER_INSTANCE_ID = uuid.uuid4().hex
+SERVER_INSTANCE_LOCK: Optional[ServerInstanceLock] = None
+SHUTTING_DOWN = threading.Event()
 QUOTA_PATH = STATE_ROOT / "quota.json"
 QUOTA_LOCK = threading.Lock()
 QUOTA_STOPPING = threading.Event()
@@ -85,6 +88,18 @@ def open_v2_db():
     return v2_store.open_db(STATE_ROOT)
 
 
+def server_lock_path(owner_id):
+    if not isinstance(owner_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", owner_id):
+        raise ValueError("Invalid server instance ID")
+    return v2_store.v2_root(STATE_ROOT) / "servers" / f"{owner_id}.lock"
+
+
+def ensure_server_lock():
+    global SERVER_INSTANCE_LOCK
+    if SERVER_INSTANCE_LOCK is None:
+        SERVER_INSTANCE_LOCK = ServerInstanceLock(server_lock_path(SERVER_INSTANCE_ID))
+
+
 def log_err(msg: str) -> None:
     ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     sys.stderr.write(f"[{ts}] [codex-castor] {msg}\n")
@@ -92,6 +107,8 @@ def log_err(msg: str) -> None:
 
 
 def send_json(payload: Dict[str, Any]) -> None:
+    if SHUTTING_DOWN.is_set():
+        return
     line = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
     with STDOUT_LOCK:
         sys.stdout.write(line)
@@ -598,10 +615,9 @@ def launch_codex(args, *, cwd=None, input_path=None, stderr=subprocess.DEVNULL, 
         from windows_process import launch_in_job
 
         return launch_in_job(command, input_path=input_path, keep_job_open=keep_job_open, **options)
-    if input_path is None:
-        return subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=True, **options)
-    with input_path.open("rb") as prompt:
-        return subprocess.Popen(command, stdin=prompt, start_new_session=True, **options)
+    if input_path is not None:
+        command = [sys.executable, "-I", "-S", str(BASE_DIR / "castor_platform.py"), str(input_path), *command]
+    return subprocess.Popen(command, stdin=subprocess.PIPE, start_new_session=True, **options)
 
 
 class PipeReader:
@@ -1048,6 +1064,7 @@ def handle_codex_route(args):
     fast_mode_override(options)
     permission_mode_override(options)
     with closing(open_v2_db()) as conn:
+        reconcile(conn)
         decision = v2_routing.route_decision(conn, **{**load_settings(), **options}, codex_home=codex_home_dir())
     result = fields(decision, "decision_id operation_key issued_at expires_at repo_key project goal_id task_id "
                     "session_id kind intent target_round_id retry_of_round_id work_kind complexity risk_level "
@@ -1149,7 +1166,7 @@ def admit_execution(conn, kind, args, prompt):
         scope_summary=args.get("scope_summary", decision.get("scope_summary")),
         delivery_group_id=args.get("delivery_group_id"),
         mixed_scope=args.get("mixed_scope", False), use_worktree=use_tree, worktree_info=setup,
-        revalidate_fn=revalidate, **facts)
+        revalidate_fn=revalidate, owner_instance_id=SERVER_INSTANCE_ID, **facts)
     return row, replayed, tree
 
 
@@ -1158,7 +1175,7 @@ def setup_workspace(row, tree):
     root = detect_git_root(workdir)
     if not row["use_worktree"]:
         return workdir, root, resolve_git_diff_base(root) if root else None, {"enabled": False}
-    if tree:
+    if tree and Path(tree["path"]).exists():
         path = Path(tree["path"])
         if not path.is_dir() or not root:
             raise ValueError("Managed worktree no longer exists")
@@ -1166,6 +1183,11 @@ def setup_workspace(row, tree):
     if not root:
         raise ValueError("use_worktree requires a Git repository")
     ref = row["worktree_info"]["base_ref"]
+    if tree:
+        # Cleanup can precede a resume. Keep the new round isolated even if its old tree is gone.
+        branch_ref = "refs/heads/" + tree["branch"]
+        rc, _, _ = run_git(["show-ref", "--verify", "--quiet", branch_ref], root)
+        ref = tree["base_commit"] if rc else branch_ref
     rc, commit, error = run_git(["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"], root)
     if rc or not commit:
         raise ValueError(f"Cannot resolve base_ref {ref}: {error}")
@@ -1334,12 +1356,21 @@ def bucket_benchmark(conn, row):
         return dict(p50_duration_seconds=median(0), p50_tokens=median(1))
 
 
-def execute_codex_round(conn, row, tree, prompt, req_id, token):
+def execute_codex_round(conn, row, tree, prompt, entry, token):
     rid, seq = row["round_id"], row["task_seq"]
     proc = report = git = None
     launched = False
     setup = {"worktree_info": tree or {"enabled": False}}
-    flag = threading.Event()
+    flag = entry["cancel_flag"]
+
+    def stop_status(exit_code=None):
+        if lookup_round(conn, rid)["cancel_requested_at"]:
+            return "cancelled"
+        if SHUTTING_DOWN.is_set():
+            return "interrupted"
+        if flag.is_set() or (WINDOWS and exit_code == CANCEL_EXIT_CODE):
+            return "cancelled"
+
     try:
         directory = v2_store.v2_tasks_root(STATE_ROOT) / row["task_id"]
         if directory.is_symlink() or directory.parent.is_symlink():
@@ -1372,9 +1403,10 @@ def execute_codex_round(conn, row, tree, prompt, req_id, token):
             with ACTIVE_LOCK:
                 if lookup_round(conn, rid)["exec_status"] != "reserved":
                     return execution_result(lookup_round(conn, rid))
+                if flag.is_set():
+                    raise InterruptedError("Execution stopped before launch")
                 proc = launch_codex(cmd, cwd=workdir, input_path=prompt_path, stderr=stderr)
-                entry = dict(req_id=req_id, task_id=row["task_id"], round_id=rid, proc=proc, cancel_flag=flag)
-                ACTIVE_BY_REQ_ID[req_id] = ACTIVE_BY_ROUND_ID[rid] = entry
+                entry["proc"] = proc
                 v2_store.mark_round_running(conn, rid, pid=proc.pid,
                                             windows_job=proc.castor_job.name if WINDOWS else None, **setup)
                 launched = True
@@ -1389,9 +1421,7 @@ def execute_codex_round(conn, row, tree, prompt, req_id, token):
         if (errors or proc.returncode) and not failure:
             failure = _extract_stderr_error_summary(stderr_path) or f"Codex exited with code {proc.returncode}"
         with ACTIVE_LOCK:
-            cancelled = flag.is_set() or lookup_round(conn, rid)["cancel_requested_at"] or (
-                WINDOWS and proc.returncode == CANCEL_EXIT_CODE)
-            status = "cancelled" if cancelled else "failed" if errors or proc.returncode else "completed"
+            status = stop_status(proc.returncode) or ("failed" if errors or proc.returncode else "completed")
             meta.update(current_activity=f"{status} ({duration:g}s)", last_activity_at=utc_now_iso())
             settled = settle_once(conn, rid, exec_status=status, has_deliverable=status == "completed",
                                   exit_code=proc.returncode, duration_seconds=duration, duration_source="monotonic",
@@ -1409,19 +1439,21 @@ def execute_codex_round(conn, row, tree, prompt, req_id, token):
                 terminate_process_group(proc)
                 proc.wait(timeout=5)
         finally:
-            cancelled = flag.is_set() or lookup_round(conn, rid)["cancel_requested_at"]
-            settled = settle_once(conn, rid, exec_status="cancelled" if cancelled else "failed",
+            settled = settle_once(conn, rid, exec_status=stop_status() or "failed",
                                   failure_stage="runtime" if launched else "pre_launch", has_deliverable=False,
                                   error_message=str(exc), exit_code=proc.returncode if proc else None,
                                   **({} if launched else setup))
     finally:
         with ACTIVE_LOCK:
-            if ACTIVE_BY_REQ_ID.get(req_id, {}).get("round_id") == rid:
-                ACTIVE_BY_REQ_ID.pop(req_id)
+            if ACTIVE_BY_REQ_ID.get(entry["req_id"]) is entry:
+                ACTIVE_BY_REQ_ID.pop(entry["req_id"])
             ACTIVE_BY_ROUND_ID.pop(rid, None)
+        if proc and proc.stdin:
+            proc.stdin.close()
         if proc and proc.stdout:
             proc.stdout.close()
-    refresh_codex_quota(wait=False)
+    if not SHUTTING_DOWN.is_set():
+        refresh_codex_quota(wait=False)
     result = execution_result(settled, report, git)
     if benchmark := bucket_benchmark(conn, settled):
         result["bucket_benchmark"] = benchmark
@@ -1439,10 +1471,19 @@ def run_execution(kind, req_id, args, token):
     prompt = read_prompt(args, "spec" if kind == "dispatch" else "feedback")
     with closing(open_v2_db()) as conn:
         with ADMISSION_LOCK, SETTINGS_LOCK, file_lock(STATE_ROOT / ".settings.lock"):
-            row, replayed, tree = admit_execution(conn, kind, args, prompt)
-        if replayed:
-            return execution_result(row, replayed=True), False
-        result = execute_codex_round(conn, row, tree, prompt, req_id, token)
+            reconcile(conn)
+            # Publish the reservation before another local reconciliation or shutdown can see it.
+            with ACTIVE_LOCK:
+                if SHUTTING_DOWN.is_set():
+                    raise InterruptedError("Server is shutting down")
+                ensure_server_lock()
+                row, replayed, tree = admit_execution(conn, kind, args, prompt)
+                if replayed:
+                    return execution_result(row, replayed=True), False
+                entry = dict(req_id=req_id, task_id=row["task_id"], round_id=row["round_id"], proc=None,
+                             cancel_flag=threading.Event(), thread=threading.current_thread())
+                ACTIVE_BY_REQ_ID[req_id] = ACTIVE_BY_ROUND_ID[row["round_id"]] = entry
+        result = execute_codex_round(conn, row, tree, prompt, entry, token)
         return result, result["status"] == "failed"
 
 
@@ -1470,6 +1511,7 @@ def monitor_settings():
 
 def handle_codex_review(args):
     with closing(open_v2_db()) as conn:
+        reconcile(conn)
         event = v2_store.record_orchestrator_review(conn, **args)
         goal = v2_projection.get_projected_goal(conn, event["goal_id"])
         return dict(event=event, round=projected_round(goal, event["round_id"]),
@@ -1537,7 +1579,7 @@ def handle_codex_cancel(args):
             entry = ACTIVE_BY_ROUND_ID.get(rid)
             if entry:
                 entry["cancel_flag"].set()
-        if entry:
+        if entry and entry["proc"] is not None:
             terminate_process_group(entry["proc"])
         else:
             pid, job = row["pid"], row["windows_job"]
@@ -1549,15 +1591,45 @@ def handle_codex_cancel(args):
                     cancelled=True, cancel_requested_at=row["cancel_requested_at"]), False
 
 
-def reconcile(conn):
-    # A local process can exit while the worker is collecting Git facts.
+def is_reservation_alive(row):
+    # reconcile holds ACTIVE_LOCK throughout the SQLite transaction.
+    if row["round_id"] in ACTIVE_BY_ROUND_ID:
+        return True
+    owner = row.get("owner_instance_id")
+    if not owner or owner == SERVER_INSTANCE_ID:
+        return False
+    try:
+        path = server_lock_path(owner)
+    except ValueError:
+        return False
+    if is_instance_lock_held(path):
+        return True
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return False
+
+
+def reconcile(conn, *, embedded_monitor=False):
+    def reservation_alive(row):
+        # The standalone TUI can simulate running work without a PID or an
+        # owner. Leave that case to the MCP host, even for older ledgers.
+        if embedded_monitor and row["exec_status"] == "running" and not row["owner_instance_id"]:
+            return None
+        return is_reservation_alive(row)
+
+    # Take locks in the same order as launch and cancellation. A local process
+    # can exit while its worker is still collecting Git facts.
     with ACTIVE_LOCK:
-        tracked = {entry["proc"].pid for entry in ACTIVE_BY_ROUND_ID.values()}
-    v2_store.reconcile_stale_rounds(conn, is_alive_fn=lambda pid, job: pid in tracked or pid_alive(pid, job))
+        tracked = {e["proc"].pid for e in ACTIVE_BY_ROUND_ID.values() if e["proc"] is not None}
+        v2_store.reconcile_stale_rounds(conn, is_alive_fn=lambda pid, job: pid in tracked or pid_alive(pid, job),
+                                        is_reservation_alive_fn=reservation_alive)
 
 
 def handle_codex_cleanup_worktree(args):
     with closing(open_v2_db()) as conn:
+        reconcile(conn)
         row = find_round(conn, args)
         info = row["worktree_info"] or {}
         if not info.get("enabled"):
@@ -1958,7 +2030,7 @@ def handle_codex_monitor(args):
     detail = None
     preferences, catalog = monitor_settings()
     with closing(open_v2_db()) as conn:
-        reconcile(conn)
+        reconcile(conn, embedded_monitor=SERVER_INSTANCE_LOCK is None)
         with v2_store.transaction(conn, read_only=True):
             goals = sort_goals(v2_projection.list_projected_goals(conn))
             gid, rid = monitor_selection(conn, args)
@@ -2235,7 +2307,8 @@ def handle_message(msg: Dict[str, Any]) -> None:
         if entry is not None:
             log_err(f"Cancellation received for requestId={cancel_id} (task={entry['task_id']})")
             entry["cancel_flag"].set()
-            terminate_process_group(entry["proc"])
+            if entry["proc"] is not None:
+                terminate_process_group(entry["proc"])
         return
 
     if method == "ping":
@@ -2305,10 +2378,24 @@ def handle_message(msg: Dict[str, Any]) -> None:
 
 def cleanup_all_active() -> None:
     with ACTIVE_LOCK:
-        entries = list(ACTIVE_BY_REQ_ID.values())
+        SHUTTING_DOWN.set()
+        entries = list(ACTIVE_BY_ROUND_ID.values())
+        for entry in entries:
+            entry["cancel_flag"].set()
+    if not entries:
+        return
     for entry in entries:
-        entry["cancel_flag"].set()
-        terminate_process_group(entry["proc"])
+        if entry["proc"] is not None:
+            terminate_process_group(entry["proc"])
+    deadline = time.monotonic() + 3
+    for entry in entries:
+        entry["thread"].join(timeout=max(0, deadline - time.monotonic()))
+    with closing(open_v2_db()) as conn:
+        for entry in entries:
+            row = lookup_round(conn, entry["round_id"])
+            if row["exec_status"] in v2_store.ACTIVE_EXEC_STATUSES:
+                status = "cancelled" if row["cancel_requested_at"] else "interrupted"
+                settle_once(conn, row["round_id"], exec_status=status, has_deliverable=False)
 
 
 def main() -> int:
@@ -2323,6 +2410,10 @@ def main() -> int:
     signal.signal(signal.SIGINT, _on_signal)
 
     try:
+        ensure_server_lock()
+        if v2_store.v2_db_path(STATE_ROOT).is_file():
+            with closing(open_v2_db()) as conn:
+                reconcile(conn)
         if os.environ.get("CODEX_CASTOR_DISABLE_COMPOSER_UI") != "1":
             COMPOSER_BRIDGE = ComposerBridge(
                 get_state=composer_state,
@@ -2346,11 +2437,15 @@ def main() -> int:
             if isinstance(msg, dict):
                 handle_message(msg)
     finally:
-        if COMPOSER_BRIDGE is not None:
-            bridge, COMPOSER_BRIDGE = COMPOSER_BRIDGE, None
-            bridge.stop()
-        cleanup_all_active()
-        stop_quota_refresh()
+        try:
+            cleanup_all_active()
+            if COMPOSER_BRIDGE is not None:
+                bridge, COMPOSER_BRIDGE = COMPOSER_BRIDGE, None
+                bridge.stop()
+            stop_quota_refresh()
+        finally:
+            if SERVER_INSTANCE_LOCK is not None:
+                SERVER_INSTANCE_LOCK.release()
     return 0
 
 
