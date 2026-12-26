@@ -190,19 +190,21 @@ def detect_git_root(workdir: Path) -> Optional[Path]:
     return None
 
 
+def registered_worktree_ref(listing, path):
+    """Return the branch ref, HEAD for a detached checkout, or None for an unregistered path."""
+    expected = path.resolve()
+    for record in listing.split("\0\0"):
+        location, *fields = record.split("\0")
+        if location.startswith("worktree ") and Path(location.removeprefix("worktree ")) == expected:
+            return next((f.removeprefix("branch ") for f in fields if f.startswith("branch ")), "HEAD")
+    return None
+
+
 def is_registered_worktree(root, path, branch):
     if path.is_symlink() or not path.is_dir():
         return False
     rc, listing, _ = run_git(["worktree", "list", "--porcelain", "-z"], root)
-    if rc:
-        return False
-    expected = path.resolve()
-    for record in listing.split("\0\0"):
-        location, *fields = record.split("\0")
-        if (location.startswith("worktree ") and Path(location.removeprefix("worktree ")) == expected
-                and "branch refs/heads/" + branch in fields):
-            return True
-    return False
+    return rc == 0 and registered_worktree_ref(listing, path) == "refs/heads/" + branch
 
 
 def resolve_git_diff_base(root: Path) -> Optional[str]:
@@ -1216,6 +1218,8 @@ def setup_workspace(conn, row, tree):
         path = Path(tree["path"])
         if not path.is_dir() or not root:
             raise ValueError("Managed worktree no longer exists")
+        if not is_registered_worktree(root, path, tree["branch"]):
+            raise ValueError("Managed worktree no longer matches the recorded branch")
         return path / workdir.relative_to(root), path, tree["base_commit"], tree
     if not root:
         raise ValueError("use_worktree requires a Git repository")
@@ -1667,7 +1671,8 @@ def reconcile(conn, *, embedded_monitor=False):
     def reservation_alive(row):
         # The standalone TUI can simulate running work without a PID or an
         # owner. Leave that case to the MCP host, even for older ledgers.
-        if embedded_monitor and row["exec_status"] == "running" and not row["owner_instance_id"]:
+        if (embedded_monitor and row["exec_status"] == "running" and not row["owner_instance_id"]
+                and (row["pid"] or 0) <= 0):
             return None
         return is_reservation_alive(row)
 
@@ -1720,9 +1725,10 @@ def handle_codex_cleanup_worktree(args):
     rc, listing, err = run_git(["worktree", "list", "--porcelain", "-z"], root)
     if rc:
         raise ValueError(f"git worktree list failed: {err}")
-    registered = {Path(field.removeprefix("worktree ")).resolve() for field in listing.split("\0")
-                  if field.startswith("worktree ")}
-    if path.resolve() in registered:
+    registered = registered_worktree_ref(listing, path)
+    if registered is not None:
+        if registered != "refs/heads/" + branch:
+            raise ValueError("Managed worktree no longer matches the recorded branch")
         rc, _, err = run_git(["worktree", "remove", *(["--force"] if force else []), str(path)], root, timeout=60)
         if rc:
             raise ValueError(f"git worktree remove failed: {err}")

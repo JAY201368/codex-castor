@@ -409,6 +409,24 @@ class MonitorAppTests(unittest.TestCase):
         self.assertEqual(self.app.catalog["allowed_pair_count"], 1)
 
 
+class MonitorReconciliationTests(CoreTest):
+    def test_snapshot_respects_legacy_finalization_grace_and_pidless_simulations(self):
+        backend = tui.MonitorBackend(self.root, self.home)
+        self.addCleanup(backend.close)
+        old = "2000-01-01T00:00:00Z"
+        recent, expired, simulated = [self.admit(self.route()) for _ in range(3)]
+        store.mark_round_running(self.db, recent["round_id"], pid=2147483646)
+        store.mark_round_running(self.db, expired["round_id"], pid=2147483646, started_at=old)
+        store.mark_round_running(self.db, simulated["round_id"], started_at=old)
+
+        backend.fetch_snapshot()
+        self.assertEqual(self.goal(recent)["latest_round"]["exec_status"], "running")
+        self.assertEqual(self.goal(expired)["latest_round"]["exec_status"], "interrupted")
+        self.assertEqual(self.goal(simulated)["latest_round"]["exec_status"], "running")
+        store.settle_round(self.db, recent["round_id"], exec_status="completed")
+        self.assertTrue(self.goal(recent)["latest_round"]["has_deliverable"])
+
+
 class TaskSelectionTests(CoreTest):
     def test_old_task_keeps_session_view_but_restores_entire_goal(self):
         peer = self.completed(task_id="old")

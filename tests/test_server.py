@@ -753,6 +753,11 @@ server.handle_codex_resume(1, json.loads(sys.argv[1]))
         self.assertTrue(path.is_dir())
         failure = self.call("codex_cleanup_worktree", round_id=lost["round_id"], force=True, error=True)
         self.assertEqual(failure["error"], "Round has no managed worktree")
+        # Task history identifies the old branch, even if the checkout has since switched.
+        self.git(path, "checkout", "-qb", "other-work")
+        self.call("codex_cleanup_worktree", task_id="cleanup", force=True, error=True)
+        self.assertEqual((path / "tracked.txt").read_text(), "original\nphase one\n")
+        self.git(path, "checkout", "-q", first["worktree"]["branch"])
         cleaned = self.call("codex_cleanup_worktree", task_id="cleanup", force=True)
         self.assertTrue(cleaned["cleaned"])
         self.assertEqual(cleaned["round_id"], first["round_id"])
@@ -948,6 +953,30 @@ server.handle_codex_dispatch(1, json.loads(sys.argv[2]))
         failure = self.call("codex_cleanup_worktree", **args, error=True)
         self.assertIn("not registered with Git", failure["error"])
         self.assertEqual(manual.read_text(encoding="utf-8"), "keep me")
+
+    def test_reused_worktree_path_rejects_cleanup_and_resume(self):
+        root = self.make_repo()
+        first = self.dispatch("work", task_id="tree", workdir=root, use_worktree=True)
+        path = Path(first["worktree"]["path"])
+        args = dict(round_id=first["round_id"], force=True)
+        self.call("codex_cleanup_worktree", **args)
+        self.git(root, "worktree", "add", "-b", "other-work", str(path), "HEAD")
+        manual = path / "manual.txt"
+        manual.write_text("keep me", encoding="utf-8")
+
+        decision = self.route(kind="resume", task_id="tree", workdir=str(root))
+        result = self.call("codex_resume", **self.keys(decision), task_id="tree", feedback="edit", error=True)
+        self.assertEqual(result["failure_stage"], "pre_launch")
+        self.assertIn("recorded branch", result["error_summary"])
+        self.assertEqual((path / "tracked.txt").read_text(), "original\n")
+        for detached in (False, True):
+            with self.subTest(detached=detached):
+                if detached:
+                    self.git(path, "checkout", "--detach", "HEAD")
+                failure = self.call("codex_cleanup_worktree", **args, delete_branch=True, error=True)
+                self.assertIn("recorded branch", failure["error"])
+                self.assertEqual(manual.read_text(encoding="utf-8"), "keep me")
+                self.assertTrue(self.git(root, "branch", "--list", first["worktree"]["branch"]))
 
     def test_cleanup_checks_running_pid_even_without_a_server_lock(self):
         root = self.make_repo()
