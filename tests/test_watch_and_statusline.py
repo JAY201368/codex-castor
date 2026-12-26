@@ -156,7 +156,7 @@ class WatchTests(CoreTest):
             raise KeyboardInterrupt
 
         output = io.StringIO()
-        with mock.patch.object(watch.time, "sleep", side_effect=step), redirect_stdout(output):
+        with mock.patch.object(watch, "_sleep", side_effect=step), redirect_stdout(output):
             with self.assertRaises(KeyboardInterrupt):
                 watch.follow(args, False)
         self.assertEqual(output.getvalue().count("partial"), 1)
